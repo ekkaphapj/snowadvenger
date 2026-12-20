@@ -13,6 +13,10 @@ signal avalanche_warning(active: bool)
 signal interact_prompt_changed(visible: bool, prompt_text: String, sub_text: String)
 signal interior_action_performed(action_id: String)
 signal sleep_transition_started(hours: float)
+signal touch_interact_pressed
+signal touch_flare_pressed
+signal touch_lights_pressed
+signal mobile_controls_toggled(enabled: bool)
 signal request_restart
 signal request_sleep_skip(hours: float)
 
@@ -72,6 +76,37 @@ var player_world_pos: Vector3 = Vector3.ZERO
 var is_in_warehouse: bool = false
 var is_in_abandoned_station: bool = false
 var current_room_name: String = "ลานศูนย์วิจัย Alpha"
+
+# Mobile / Touch Controls State (multi-touch joystick + drag look + buttons)
+var mobile_controls_enabled: bool = false
+var touch_move: Vector2 = Vector2.ZERO
+var touch_look_delta: Vector2 = Vector2.ZERO
+var touch_sprint_or_low_gear: bool = false
+var touch_brake: bool = false
+var current_interact_visible: bool = false
+var current_interact_text: String = ""
+
+func _ready() -> void:
+	# Auto-enable touch controls on phones, tablets, or touchscreens!
+	mobile_controls_enabled = (
+		DisplayServer.is_touchscreen_available() or
+		OS.has_feature("mobile") or
+		OS.has_feature("web_android") or
+		OS.has_feature("web_ios")
+	)
+
+func consume_touch_look() -> Vector2:
+	var d := touch_look_delta
+	touch_look_delta = Vector2.ZERO
+	return d
+
+func set_mobile_controls(enabled: bool) -> void:
+	mobile_controls_enabled = enabled
+	touch_move = Vector2.ZERO
+	touch_look_delta = Vector2.ZERO
+	touch_sprint_or_low_gear = false
+	touch_brake = false
+	mobile_controls_toggled.emit(enabled)
 
 # Environment & Weather
 var weather: int = Weather.CLEAR

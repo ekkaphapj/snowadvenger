@@ -29,6 +29,8 @@ func _ready() -> void:
 	GameState.player_mode_changed.connect(_on_player_mode_changed)
 	GameState.camera_view_changed.connect(_on_camera_view_changed)
 	GameState.phase_changed.connect(_on_phase_changed)
+	GameState.touch_interact_pressed.connect(_on_touch_interact)
+	GameState.touch_lights_pressed.connect(_on_touch_lights)
 
 func _find_anim_player(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
@@ -135,6 +137,20 @@ func _update_visibility() -> void:
 	else:
 		body_root.visible = (GameState.camera_view == GameState.CameraView.THIRD_PERSON)
 
+func _on_touch_interact() -> void:
+	if GameState.phase != GameState.Phase.PLAYING or GameState.player_mode == GameState.PlayerMode.DRIVING:
+		return
+	if not GameState.can_switch_mode():
+		return
+	_trigger_current_interact()
+
+func _on_touch_lights() -> void:
+	if GameState.phase != GameState.Phase.PLAYING or GameState.player_mode == GameState.PlayerMode.DRIVING:
+		return
+	GameState.headlights_on = not GameState.headlights_on
+	AudioManager.play_sfx("click")
+	GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
+
 func _unhandled_input(event: InputEvent) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
 		return
@@ -149,7 +165,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-			if GameState.player_mode != GameState.PlayerMode.DRIVING and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			if not GameState.mobile_controls_enabled and GameState.player_mode != GameState.PlayerMode.DRIVING and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			_rmb_held = event.pressed
@@ -181,15 +197,23 @@ func _process(delta: float) -> void:
 		carried_props[k].visible = (k == GameState.carrying_type)
 
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		var tlook := GameState.consume_touch_look()
+		if tlook != Vector2.ZERO:
+			yaw -= tlook.x * 0.0052
+			pitch = clampf(pitch - tlook.y * 0.0046, deg_to_rad(-65.0), deg_to_rad(58.0))
 		_process_outside_walk(delta)
 		_scan_outside_interactables()
 	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
+		var tlook2 := GameState.consume_touch_look()
+		if tlook2 != Vector2.ZERO:
+			yaw -= tlook2.x * 0.0052
+			pitch = clampf(pitch - tlook2.y * 0.0046, deg_to_rad(-65.0), deg_to_rad(58.0))
 		_process_cruiser_interior_walk(delta)
 		_scan_interior_interactables()
 
 func _get_walk_input() -> Vector2:
-	var fwd := Input.get_axis("move_backward", "move_forward")
-	var strafe := Input.get_axis("turn_left", "turn_right")
+	var fwd := Input.get_axis("move_backward", "move_forward") + GameState.touch_move.y
+	var strafe := Input.get_axis("turn_left", "turn_right") + GameState.touch_move.x
 	var v := Vector2(strafe, fwd)
 	if v.length() > 1.0:
 		v = v.normalized()
@@ -208,7 +232,7 @@ func _update_human_animation(moving: bool, sprinting: bool) -> void:
 func _process_outside_walk(delta: float) -> void:
 	camera.current = true
 	var inp := _get_walk_input()
-	var sprinting := Input.is_action_pressed("low_gear") and GameState.carrying_type == "" and GameState.crew_stamina > 12.0
+	var sprinting := (Input.is_action_pressed("low_gear") or GameState.touch_sprint_or_low_gear) and GameState.carrying_type == "" and GameState.crew_stamina > 12.0
 	var fatigue_mul := 0.58 if GameState.crew_stamina < 18.0 else 1.0
 	var speed := (5.8 if sprinting else 3.6) * (0.82 if GameState.carrying_type != "" else 1.0) * fatigue_mul
 	if sprinting and inp.length() > 0.1:
@@ -470,8 +494,12 @@ func _scan_interior_interactables() -> void:
 func _apply_interact_prompt(best: Dictionary) -> void:
 	_current_interact = best
 	if best.is_empty():
+		GameState.current_interact_visible = false
+		GameState.current_interact_text = ""
 		GameState.interact_prompt_changed.emit(false, "", "")
 	else:
+		GameState.current_interact_visible = true
+		GameState.current_interact_text = best["prompt"]
 		GameState.interact_prompt_changed.emit(true, best["prompt"], best["sub"])
 
 func _trigger_current_interact() -> void:

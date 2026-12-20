@@ -81,8 +81,11 @@ func _ready() -> void:
 	GameState.camera_view_changed.connect(func(v):
 		if GameState.player_mode == GameState.PlayerMode.DRIVING:
 			cam_yaw_offset = 0.0
-			cam_pitch_deg = -5.0 if v == GameState.CameraView.FIRST_PERSON else 15.0
+			cam_pitch_deg = -7.0 if v == GameState.CameraView.FIRST_PERSON else 15.0
 	)
+	GameState.touch_interact_pressed.connect(_on_touch_exit_seat)
+	GameState.touch_flare_pressed.connect(_on_touch_flare)
+	GameState.touch_lights_pressed.connect(_on_touch_lights)
 
 func _create_materials() -> void:
 	# Real photographed Poly Haven 1K PBR Materials!
@@ -916,13 +919,46 @@ func _process(delta: float) -> void:
 	GameState.vehicle_heading_rad = heading_rad
 	GameState.vehicle_heading_deg = rad_to_deg(heading_rad)
 
+func _on_touch_exit_seat() -> void:
+	if GameState.phase != GameState.Phase.PLAYING or GameState.player_mode != GameState.PlayerMode.DRIVING:
+		return
+	if not GameState.can_switch_mode():
+		return
+	if absf(velocity_fwd) < 4.5:
+		velocity_fwd = 0.0
+		AudioManager.play_sfx("click")
+		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
+		GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินสำรวจห้องในรถได้", "info")
+	else:
+		GameState.notify("กรุณากดเบรกให้รถหยุดก่อนลุกจากเบาะคนขับ!", "warn")
+
+func _on_touch_flare() -> void:
+	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
+		_launch_flare()
+
+func _on_touch_lights() -> void:
+	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
+		GameState.headlights_on = not GameState.headlights_on
+		AudioManager.play_sfx("click")
+		GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
+
 func _update_driving(delta: float) -> void:
 	crevasse_recover_cooldown = maxf(0.0, crevasse_recover_cooldown - delta)
 
-	var throttle := Input.get_axis("move_backward", "move_forward")
-	var steer_in := Input.get_axis("turn_right", "turn_left")
-	var braking := Input.is_action_pressed("handbrake")
-	GameState.low_gear = Input.is_action_pressed("low_gear")
+	# Touch camera drag while driving
+	var tlook := GameState.consume_touch_look()
+	if tlook != Vector2.ZERO:
+		cam_yaw_offset -= tlook.x * 0.0055
+		if GameState.camera_view == GameState.CameraView.FIRST_PERSON:
+			cam_yaw_offset = clampf(cam_yaw_offset, -1.1, 1.1)
+			cam_pitch_deg = clampf(cam_pitch_deg - tlook.y * 0.16, -22.0, 14.0)
+		else:
+			cam_pitch_deg = clampf(cam_pitch_deg + tlook.y * 0.18, 6.0, 42.0)
+
+	var throttle := clampf(Input.get_axis("move_backward", "move_forward") + GameState.touch_move.y, -1.0, 1.0)
+	var steer_in := clampf(Input.get_axis("turn_right", "turn_left") - GameState.touch_move.x, -1.0, 1.0)
+	var braking := Input.is_action_pressed("handbrake") or GameState.touch_brake
+	GameState.low_gear = Input.is_action_pressed("low_gear") or GameState.touch_sprint_or_low_gear
 
 	var has_fuel := GameState.fuel > 0.05
 	var engine_factor := lerpf(0.30, 1.0, GameState.engine_integrity / 100.0)

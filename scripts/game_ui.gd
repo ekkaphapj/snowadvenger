@@ -26,6 +26,10 @@ var _bar_hull: ProgressBar
 var _bar_engine: ProgressBar
 var _bar_tires: ProgressBar
 var _hud_radar_panel: PanelContainer
+var _vit_panel: PanelContainer
+var _mode_panel: PanelContainer
+var _btn_touch_toggle: Button
+var _mobile_controls: MobileControls
 var _sleep_overlay: ColorRect
 var _sleep_label: Label
 var _lbl_fuel_txt: Label
@@ -60,6 +64,7 @@ func _ready() -> void:
 	GameState.avalanche_warning.connect(_on_avalanche_warning)
 	GameState.interact_prompt_changed.connect(_on_interact_prompt)
 	GameState.sleep_transition_started.connect(_on_sleep_transition)
+	GameState.mobile_controls_toggled.connect(func(_e): _apply_mobile_layout())
 
 	_on_phase_changed(GameState.phase)
 
@@ -150,11 +155,12 @@ func _build_title_screen() -> void:
 	spacer.custom_minimum_size = Vector2(0, 6)
 	vb.add_child(spacer)
 
-	var btn_start := _make_button("  เริ่มภารกิจ ณ ศูนย์วิจัย Alpha  ➔  ", Color(0.74, 0.16, 0.18), 19)
+	var btn_start := _make_button("  เริ่มภารกิจ ณ ศูนย์วิจัย Alpha  >>  ", Color(0.74, 0.16, 0.18), 19)
 	btn_start.pressed.connect(func():
 		AudioManager.play_sfx("click")
 		GameState.start_new_expedition()
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if not GameState.mobile_controls_enabled:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	)
 	vb.add_child(btn_start)
 
@@ -257,17 +263,17 @@ func _build_hud() -> void:
 	ivb.add_child(_lbl_interact_sub)
 	_hud_root.add_child(_interact_banner)
 
-	# BOTTOM LEFT: Vitals & Cargo Inventory Summary
-	var vit_panel := PanelContainer.new()
-	vit_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.84), Color(0.35, 0.62, 0.85, 0.45), 12, 14))
-	vit_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	vit_panel.position = Vector2(18, -290)
-	vit_panel.custom_minimum_size = Vector2(372, 272)
-	_hud_root.add_child(vit_panel)
+	# BOTTOM LEFT (or TOP LEFT on Mobile): Vitals & Cargo Inventory Summary
+	_vit_panel = PanelContainer.new()
+	_vit_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.84), Color(0.35, 0.62, 0.85, 0.45), 12, 12))
+	_vit_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_vit_panel.position = Vector2(18, -290)
+	_vit_panel.custom_minimum_size = Vector2(360, 266)
+	_hud_root.add_child(_vit_panel)
 
 	var vroot := VBoxContainer.new()
-	vroot.add_theme_constant_override("separation", 7)
-	vit_panel.add_child(vroot)
+	vroot.add_theme_constant_override("separation", 6)
+	_vit_panel.add_child(vroot)
 
 	var vgrid := GridContainer.new()
 	vgrid.columns = 2
@@ -336,17 +342,17 @@ func _build_hud() -> void:
 	sc.add_child(_sleep_label)
 	add_child(_sleep_overlay)
 
-	# BOTTOM RIGHT: Mode, Speedometer & Camera Perspective Card
-	var mode_panel := PanelContainer.new()
-	mode_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.84), Color(0.88, 0.68, 0.22, 0.55), 12, 14))
-	mode_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	mode_panel.position = Vector2(-362, -198)
-	mode_panel.custom_minimum_size = Vector2(344, 180)
-	_hud_root.add_child(mode_panel)
+	# BOTTOM RIGHT: Mode, Speedometer & Camera Perspective Card (hidden when Mobile Touch buttons are active!)
+	_mode_panel = PanelContainer.new()
+	_mode_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.84), Color(0.88, 0.68, 0.22, 0.55), 12, 14))
+	_mode_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_mode_panel.position = Vector2(-362, -198)
+	_mode_panel.custom_minimum_size = Vector2(344, 180)
+	_hud_root.add_child(_mode_panel)
 
 	var mvb := VBoxContainer.new()
 	mvb.add_theme_constant_override("separation", 6)
-	mode_panel.add_child(mvb)
+	_mode_panel.add_child(mvb)
 
 	_lbl_mode_title = _make_label("โหมดเดินเท้า", 20, Color(0.98, 0.84, 0.36), true)
 	_lbl_speed_or_cam = _make_label("มุมมองบุคคลที่ 3 (Third-Person)", 15, Color(0.72, 0.92, 1.0), true)
@@ -356,6 +362,49 @@ func _build_hud() -> void:
 	mvb.add_child(_lbl_mode_title)
 	mvb.add_child(_lbl_speed_or_cam)
 	mvb.add_child(_lbl_controls_hint)
+
+	# TOP-LEFT COMPACT TOUCH CONTROLS TOGGLE (Auto-ON on mobile/tablets, toggleable anytime!)
+	_btn_touch_toggle = _make_button("ปุ่มสัมผัส: ปิด", Color(0.12, 0.24, 0.36, 0.85), 13)
+	_btn_touch_toggle.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_btn_touch_toggle.position = Vector2(16, 14)
+	_btn_touch_toggle.focus_mode = Control.FOCUS_NONE
+	_btn_touch_toggle.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		GameState.set_mobile_controls(not GameState.mobile_controls_enabled)
+	)
+	_hud_root.add_child(_btn_touch_toggle)
+
+	# MULTI-TOUCH VIRTUAL JOYSTICK & MOBILE ACTION BUTTONS LAYER
+	_mobile_controls = MobileControls.new()
+	_mobile_controls.name = "MobileControls"
+	add_child(_mobile_controls)
+	_apply_mobile_layout()
+
+func _apply_mobile_layout() -> void:
+	var mob := GameState.mobile_controls_enabled
+	if _btn_touch_toggle:
+		_btn_touch_toggle.text = "ปุ่มสัมผัสมือถือ: เปิด" if mob else "ปุ่มสัมผัสมือถือ: ปิด"
+	if _mode_panel:
+		_mode_panel.visible = not mob
+	if _vit_panel:
+		if mob:
+			# Move vitals panel to Top-Left so Bottom-Left is 100% free for the left thumbstick!
+			_vit_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+			_vit_panel.position = Vector2(14, 58)
+			_vit_panel.scale = Vector2(0.82, 0.82)
+		else:
+			_vit_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+			_vit_panel.position = Vector2(18, -290)
+			_vit_panel.scale = Vector2(1.0, 1.0)
+	if _hud_radar_panel:
+		if mob:
+			_hud_radar_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+			_hud_radar_panel.position = Vector2(-190, 90)
+			_hud_radar_panel.scale = Vector2(0.76, 0.76)
+		else:
+			_hud_radar_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+			_hud_radar_panel.position = Vector2(-248, -424)
+			_hud_radar_panel.scale = Vector2(1.0, 1.0)
 
 func _build_end_screen() -> void:
 	_end_panel = Control.new()
