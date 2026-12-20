@@ -1,0 +1,531 @@
+extends CanvasLayer
+class_name GameUI
+
+var _font_reg: Font
+var _font_bold: Font
+
+# Root layer containers
+var _frost_rect: TextureRect
+var _crosshair: ColorRect
+var _title_panel: Control
+var _hud_root: Control
+var _end_panel: Control
+
+# HUD widgets
+var _lbl_location: Label
+var _lbl_distance: Label
+var _lbl_weather: Label
+var _lbl_temps: Label
+var _progress_bar: ProgressBar
+var _bar_fuel: ProgressBar
+var _bar_warmth: ProgressBar
+var _bar_hunger: ProgressBar
+var _bar_stamina: ProgressBar
+var _bar_health: ProgressBar
+var _bar_hull: ProgressBar
+var _bar_engine: ProgressBar
+var _bar_tires: ProgressBar
+var _hud_radar_panel: PanelContainer
+var _sleep_overlay: ColorRect
+var _sleep_label: Label
+var _lbl_fuel_txt: Label
+var _lbl_cargo_summary: Label
+var _lbl_mode_title: Label
+var _lbl_speed_or_cam: Label
+var _lbl_controls_hint: Label
+var _avalanche_banner: PanelContainer
+var _interact_banner: PanelContainer
+var _lbl_interact_main: Label
+var _lbl_interact_sub: Label
+var _carry_banner: PanelContainer
+var _lbl_carry: Label
+var _notif_box: VBoxContainer
+
+# End screen widgets
+var _end_title: Label
+var _end_reason: Label
+var _end_stats: Label
+
+func _ready() -> void:
+	_font_reg = load("res://assets/fonts/ui_regular.ttf")
+	_font_bold = load("res://assets/fonts/ui_bold.ttf")
+
+	_build_frost_overlay()
+	_build_title_screen()
+	_build_hud()
+	_build_end_screen()
+
+	GameState.phase_changed.connect(_on_phase_changed)
+	GameState.notification_added.connect(_on_notification)
+	GameState.avalanche_warning.connect(_on_avalanche_warning)
+	GameState.interact_prompt_changed.connect(_on_interact_prompt)
+	GameState.sleep_transition_started.connect(_on_sleep_transition)
+
+	_on_phase_changed(GameState.phase)
+
+func _panel_style(bg: Color, border: Color = Color(0.35, 0.62, 0.82, 0.45), radius: int = 10, pad: int = 14) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = pad
+	sb.content_margin_right = pad
+	sb.content_margin_top = pad - 2
+	sb.content_margin_bottom = pad - 2
+	return sb
+
+func _make_label(text: String, size: int = 16, col: Color = Color(0.93, 0.96, 1.0), bold: bool = false) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	if bold and _font_bold:
+		l.add_theme_font_override("font", _font_bold)
+	elif _font_reg:
+		l.add_theme_font_override("font", _font_reg)
+	return l
+
+func _make_button(text: String, accent: Color = Color(0.16, 0.44, 0.68), font_size: int = 16) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.add_theme_font_size_override("font_size", font_size)
+	if _font_bold:
+		b.add_theme_font_override("font", _font_bold)
+	b.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
+	b.add_theme_stylebox_override("normal", _panel_style(accent, accent.lightened(0.35), 8, 12))
+	b.add_theme_stylebox_override("hover", _panel_style(accent.lightened(0.16), Color(0.85, 0.96, 1.0), 8, 12))
+	b.add_theme_stylebox_override("pressed", _panel_style(accent.darkened(0.18), Color(1.0, 0.85, 0.45), 8, 12))
+	return b
+
+func _make_bar(fill_col: Color, min_w: float = 165.0, h: float = 14.0) -> ProgressBar:
+	var pb := ProgressBar.new()
+	pb.custom_minimum_size = Vector2(min_w, h)
+	pb.show_percentage = false
+	pb.max_value = 100.0
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.06, 0.11, 0.18, 0.9)
+	bg.set_corner_radius_all(5)
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = fill_col
+	fg.set_corner_radius_all(5)
+	pb.add_theme_stylebox_override("background", bg)
+	pb.add_theme_stylebox_override("fill", fg)
+	return pb
+
+func _build_frost_overlay() -> void:
+	_frost_rect = TextureRect.new()
+	_frost_rect.texture = load("res://assets/textures/frost_overlay.png")
+	_frost_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_frost_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_frost_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_frost_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_frost_rect.modulate = Color(1, 1, 1, 0.0)
+	add_child(_frost_rect)
+
+func _build_title_screen() -> void:
+	_title_panel = Control.new()
+	_title_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_title_panel)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.82), Color(0.88, 0.68, 0.22, 0.78), 14, 28))
+	card.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	card.position = Vector2(48, -345)
+	card.custom_minimum_size = Vector2(640, 290)
+	_title_panel.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	card.add_child(vb)
+
+	vb.add_child(_make_label("EXPEDITION 1939 • ANTARCTICA", 14, Color(0.95, 0.78, 0.32), true))
+	vb.add_child(_make_label("ANTARCTIC SNOW CRUISER", 38, Color(0.98, 0.99, 1.0), true))
+	vb.add_child(_make_label(
+		"สวมบทนักสำรวจขั้วโลก ณ ศูนย์วิจัย Alpha — เดินเข้าโรงเก็บเสบียงเพื่อขนน้ำมันและอาหาร\nเปิดประตูเดินเข้าไปใช้ชีวิตและขับรถ Snow Cruiser ข้ามทวีปแอนตาร์กติกา (สลับมุมมอง 1st / 3rd ได้ตลอดเวลา)",
+		15, Color(0.82, 0.90, 0.97)
+	))
+
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 6)
+	vb.add_child(spacer)
+
+	var btn_start := _make_button("  เริ่มภารกิจ ณ ศูนย์วิจัย Alpha  ➔  ", Color(0.74, 0.16, 0.18), 19)
+	btn_start.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		GameState.start_new_expedition()
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	)
+	vb.add_child(btn_start)
+
+func _build_hud() -> void:
+	_hud_root = Control.new()
+	_hud_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hud_root)
+
+	# Clean Center Crosshair Dot for First/Third Person Walking
+	_crosshair = ColorRect.new()
+	_crosshair.color = Color(1.0, 1.0, 1.0, 0.78)
+	_crosshair.set_anchors_preset(Control.PRESET_CENTER)
+	_crosshair.position = Vector2(-3, -3)
+	_crosshair.custom_minimum_size = Vector2(6, 6)
+	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(_crosshair)
+
+	# TOP CENTER: Current Room/Zone + Distance to Omega + Weather
+	var top_panel := PanelContainer.new()
+	top_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.80), Color(0.42, 0.74, 0.94, 0.45), 10, 12))
+	top_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	top_panel.position = Vector2(-330, 14)
+	top_panel.custom_minimum_size = Vector2(660, 88)
+	_hud_root.add_child(top_panel)
+
+	var tvb := VBoxContainer.new()
+	tvb.add_theme_constant_override("separation", 5)
+	top_panel.add_child(tvb)
+
+	var r1 := HBoxContainer.new()
+	r1.add_theme_constant_override("separation", 16)
+	tvb.add_child(r1)
+	_lbl_location = _make_label("ตำแหน่ง: ลานศูนย์วิจัย Alpha", 16, Color(0.98, 0.86, 0.40), true)
+	_lbl_location.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_weather = _make_label("ฟ้าโปร่ง", 15, Color(0.68, 0.92, 1.0), true)
+	_lbl_temps = _make_label("นอก -18°C | ในรถ +18°C", 14, Color(0.88, 0.94, 1.0))
+	r1.add_child(_lbl_location)
+	r1.add_child(_lbl_weather)
+	r1.add_child(_lbl_temps)
+
+	var r2 := HBoxContainer.new()
+	r2.add_theme_constant_override("separation", 12)
+	tvb.add_child(r2)
+	_lbl_distance = _make_label("Station Omega อีก 2,400 ม.", 13, Color(0.75, 0.92, 0.86))
+	_progress_bar = _make_bar(Color(0.28, 0.85, 0.68), 420.0, 11.0)
+	_progress_bar.max_value = absf(GameState.DESTINATION_Z)
+	_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r2.add_child(_lbl_distance)
+	r2.add_child(_progress_bar)
+
+	# AVALANCHE WARNING BANNER
+	_avalanche_banner = PanelContainer.new()
+	_avalanche_banner.add_theme_stylebox_override("panel", _panel_style(Color(0.75, 0.10, 0.10, 0.92), Color(1.0, 0.82, 0.25), 10, 12))
+	_avalanche_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_avalanche_banner.position = Vector2(-240, 112)
+	_avalanche_banner.custom_minimum_size = Vector2(480, 48)
+	_avalanche_banner.visible = false
+	var av_lbl := _make_label("⚠️  ระวังหิมะถล่มจากภูเขา!! เร่งเครื่องหรือหักหลบเดี๋ยวนี้!  ⚠️", 18, Color(1.0, 0.96, 0.82), true)
+	av_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_avalanche_banner.add_child(av_lbl)
+	_hud_root.add_child(_avalanche_banner)
+
+	# TOP RIGHT: Toast Notification Feed
+	_notif_box = VBoxContainer.new()
+	_notif_box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_notif_box.position = Vector2(-430, 16)
+	_notif_box.custom_minimum_size = Vector2(414, 0)
+	_notif_box.add_theme_constant_override("separation", 6)
+	_notif_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(_notif_box)
+
+	# CENTER BOTTOM: Carrying Supply Pill
+	_carry_banner = PanelContainer.new()
+	_carry_banner.add_theme_stylebox_override("panel", _panel_style(Color(0.68, 0.34, 0.08, 0.92), Color(1.0, 0.84, 0.35), 10, 10))
+	_carry_banner.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_carry_banner.position = Vector2(-260, -182)
+	_carry_banner.custom_minimum_size = Vector2(520, 40)
+	_carry_banner.visible = false
+	_lbl_carry = _make_label("", 15, Color(1.0, 0.98, 0.90), true)
+	_lbl_carry.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_carry_banner.add_child(_lbl_carry)
+	_hud_root.add_child(_carry_banner)
+
+	# CENTER BOTTOM: Rich [E] Context Interaction Prompt
+	_interact_banner = PanelContainer.new()
+	_interact_banner.add_theme_stylebox_override("panel", _panel_style(Color(0.06, 0.16, 0.24, 0.92), Color(0.95, 0.78, 0.28), 12, 12))
+	_interact_banner.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_interact_banner.position = Vector2(-280, -124)
+	_interact_banner.custom_minimum_size = Vector2(560, 68)
+	_interact_banner.visible = false
+	var ivb := VBoxContainer.new()
+	ivb.add_theme_constant_override("separation", 3)
+	_interact_banner.add_child(ivb)
+	_lbl_interact_main = _make_label("[E] โต้ตอบ", 18, Color(1.0, 0.90, 0.42), true)
+	_lbl_interact_main.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_interact_sub = _make_label("", 13, Color(0.84, 0.92, 0.98))
+	_lbl_interact_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ivb.add_child(_lbl_interact_main)
+	ivb.add_child(_lbl_interact_sub)
+	_hud_root.add_child(_interact_banner)
+
+	# BOTTOM LEFT: Vitals & Cargo Inventory Summary
+	var vit_panel := PanelContainer.new()
+	vit_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.84), Color(0.35, 0.62, 0.85, 0.45), 12, 14))
+	vit_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	vit_panel.position = Vector2(18, -290)
+	vit_panel.custom_minimum_size = Vector2(372, 272)
+	_hud_root.add_child(vit_panel)
+
+	var vroot := VBoxContainer.new()
+	vroot.add_theme_constant_override("separation", 7)
+	vit_panel.add_child(vroot)
+
+	var vgrid := GridContainer.new()
+	vgrid.columns = 2
+	vgrid.add_theme_constant_override("h_separation", 12)
+	vgrid.add_theme_constant_override("v_separation", 6)
+	vroot.add_child(vgrid)
+
+	_lbl_fuel_txt = _make_label("น้ำมันดีเซล", 14, Color(0.98, 0.78, 0.28), true)
+	_bar_fuel = _make_bar(Color(0.95, 0.68, 0.18), 180.0, 14.0)
+	_bar_fuel.max_value = GameState.MAX_FUEL_TANK
+	vgrid.add_child(_lbl_fuel_txt); vgrid.add_child(_bar_fuel)
+
+	vgrid.add_child(_make_label("พลังงาน / ความสดชื่น", 14, Color(0.98, 0.90, 0.36), true))
+	_bar_stamina = _make_bar(Color(0.95, 0.85, 0.22), 180.0, 14.0)
+	vgrid.add_child(_bar_stamina)
+
+	vgrid.add_child(_make_label("ความอบอุ่นร่างกาย", 14, Color(0.45, 0.86, 1.0)))
+	_bar_warmth = _make_bar(Color(0.32, 0.78, 0.98), 180.0, 14.0)
+	vgrid.add_child(_bar_warmth)
+
+	vgrid.add_child(_make_label("ความอิ่ม / เสบียง", 14, Color(0.98, 0.76, 0.48)))
+	_bar_hunger = _make_bar(Color(0.94, 0.58, 0.24), 180.0, 14.0)
+	vgrid.add_child(_bar_hunger)
+
+	vgrid.add_child(_make_label("สุขภาพนักสำรวจ", 14, Color(0.55, 0.96, 0.65)))
+	_bar_health = _make_bar(Color(0.28, 0.86, 0.48), 180.0, 14.0)
+	vgrid.add_child(_bar_health)
+
+	vgrid.add_child(_make_label("ตัวถังรถ (Hull)", 13, Color(0.95, 0.56, 0.56)))
+	_bar_hull = _make_bar(Color(0.86, 0.28, 0.28), 180.0, 11.0)
+	vgrid.add_child(_bar_hull)
+
+	vgrid.add_child(_make_label("เครื่องยนต์ (Engine)", 13, Color(0.68, 0.92, 0.72)))
+	_bar_engine = _make_bar(Color(0.42, 0.78, 0.52), 180.0, 11.0)
+	vgrid.add_child(_bar_engine)
+
+	vgrid.add_child(_make_label("ยางล้อยักษ์ (Tires)", 13, Color(0.80, 0.86, 0.94)))
+	_bar_tires = _make_bar(Color(0.58, 0.70, 0.84), 180.0, 11.0)
+	vgrid.add_child(_bar_tires)
+
+	_lbl_cargo_summary = _make_label("อาหาร: 4 | อะไหล่: 3 | ยาง: 1 | ยา: 1 | หนัก: 600 กก.", 12, Color(0.76, 0.88, 0.96))
+	vroot.add_child(_lbl_cargo_summary)
+
+	# LIVE DRIVING HUD RADAR (Bottom-Right above Mode Card — shows Omega, Abandoned Stations, Crevasses!)
+	_hud_radar_panel = PanelContainer.new()
+	_hud_radar_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.02, 0.08, 0.12, 0.92), Color(0.20, 0.92, 0.72, 0.75), 12, 6))
+	_hud_radar_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_hud_radar_panel.position = Vector2(-248, -424)
+	_hud_radar_panel.custom_minimum_size = Vector2(230, 214)
+	_hud_radar_panel.visible = false
+	var hud_radar := RadarDisplay.new()
+	hud_radar.custom_minimum_size = Vector2(214, 200)
+	_hud_radar_panel.add_child(hud_radar)
+	_hud_root.add_child(_hud_radar_panel)
+
+	# SLEEP TRANSITION FADE OVERLAY
+	_sleep_overlay = ColorRect.new()
+	_sleep_overlay.color = Color(0.02, 0.04, 0.08, 0.0)
+	_sleep_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sleep_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sleep_overlay.visible = false
+	var sc := CenterContainer.new()
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sleep_overlay.add_child(sc)
+	_sleep_label = _make_label("กำลังนอนพักผ่อนในห้องนอน 3 ชั่วโมง... (+พลังงาน +ความอบอุ่น)", 26, Color(0.75, 0.92, 1.0), true)
+	sc.add_child(_sleep_label)
+	add_child(_sleep_overlay)
+
+	# BOTTOM RIGHT: Mode, Speedometer & Camera Perspective Card
+	var mode_panel := PanelContainer.new()
+	mode_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.84), Color(0.88, 0.68, 0.22, 0.55), 12, 14))
+	mode_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	mode_panel.position = Vector2(-362, -198)
+	mode_panel.custom_minimum_size = Vector2(344, 180)
+	_hud_root.add_child(mode_panel)
+
+	var mvb := VBoxContainer.new()
+	mvb.add_theme_constant_override("separation", 6)
+	mode_panel.add_child(mvb)
+
+	_lbl_mode_title = _make_label("โหมดเดินเท้า", 20, Color(0.98, 0.84, 0.36), true)
+	_lbl_speed_or_cam = _make_label("มุมมองบุคคลที่ 3 (Third-Person)", 15, Color(0.72, 0.92, 1.0), true)
+	_lbl_controls_hint = _make_label("", 13, Color(0.82, 0.90, 0.96))
+	_lbl_controls_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+	mvb.add_child(_lbl_mode_title)
+	mvb.add_child(_lbl_speed_or_cam)
+	mvb.add_child(_lbl_controls_hint)
+
+func _build_end_screen() -> void:
+	_end_panel = Control.new()
+	_end_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_end_panel.visible = false
+	add_child(_end_panel)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_end_panel.add_child(center)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.18, 0.92), Color(0.95, 0.78, 0.30, 0.8), 16, 28))
+	card.custom_minimum_size = Vector2(620, 380)
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 14)
+	card.add_child(vb)
+
+	_end_title = _make_label("ภารกิจสำเร็จ!", 32, Color(0.45, 1.0, 0.72), true)
+	_end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_reason = _make_label("", 17, Color(0.92, 0.95, 1.0))
+	_end_reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_end_stats = _make_label("", 15, Color(0.78, 0.88, 0.96))
+	_end_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	var btn_retry := _make_button("  กลับไปศูนย์วิจัย Alpha (เล่นใหม่อีกครั้ง)  ", Color(0.74, 0.18, 0.18), 18)
+	btn_retry.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		GameState.request_restart.emit()
+	)
+
+	vb.add_child(_end_title)
+	vb.add_child(_end_reason)
+	vb.add_child(_end_stats)
+	vb.add_child(btn_retry)
+
+func _on_phase_changed(new_phase: int) -> void:
+	_title_panel.visible = (new_phase == GameState.Phase.TITLE)
+	_hud_root.visible = (new_phase == GameState.Phase.PLAYING)
+	_end_panel.visible = (new_phase == GameState.Phase.GAME_OVER or new_phase == GameState.Phase.VICTORY)
+
+	if new_phase == GameState.Phase.VICTORY:
+		_end_title.text = "ถึงศูนย์วิจัย STATION OMEGA สำเร็จ!"
+		_end_title.add_theme_color_override("font_color", Color(0.42, 1.0, 0.72))
+		_end_reason.text = "คุณนำรถ Antarctic Snow Cruiser ฝ่าพายุหิมะ หุบเหว และหิมะถล่มข้ามทวีปได้อย่างปลอดภัย!"
+		_update_end_stats()
+	elif new_phase == GameState.Phase.GAME_OVER:
+		_end_title.text = "ภารกิจล้มเหลวกลางทวีปแอนตาร์กติกา"
+		_end_title.add_theme_color_override("font_color", Color(1.0, 0.36, 0.32))
+		_end_reason.text = GameState.game_over_reason
+		_update_end_stats()
+
+func _update_end_stats() -> void:
+	var mins := int(GameState.expedition_elapsed_sec) / 60
+	var secs := int(GameState.expedition_elapsed_sec) % 60
+	_end_stats.text = (
+		"ระยะทางขับขี่รวม: %.0f เมตร  |  เวลาเดินทาง: %02d:%02d\n" +
+		"ฝ่าพายุหิมะ: %d ครั้ง  |  หลบหิมะถล่ม: %d ครั้ง\n" +
+		"เก็บจุดเสบียง: %d จุด  |  ซ่อมแซมรถ: %d ครั้ง"
+	) % [
+		GameState.distance_traveled, mins, secs,
+		GameState.storms_survived, GameState.avalanches_dodged,
+		GameState.caches_scavenged, GameState.repairs_made
+	]
+
+func _on_avalanche_warning(active: bool) -> void:
+	_avalanche_banner.visible = active
+
+func _on_sleep_transition(hours: float) -> void:
+	_sleep_label.text = "กำลังนอนพักผ่อนในห้องนอน %.0f ชั่วโมง... (+พลังงาน +ความอบอุ่น)" % hours
+	_sleep_overlay.visible = true
+	_sleep_overlay.color.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(_sleep_overlay, "color:a", 0.92, 0.45)
+	tw.tween_interval(0.95)
+	tw.tween_property(_sleep_overlay, "color:a", 0.0, 0.55)
+	tw.tween_callback(func(): _sleep_overlay.visible = false)
+
+func _on_interact_prompt(vis: bool, prompt_text: String, sub_text: String) -> void:
+	_interact_banner.visible = vis
+	if vis:
+		_lbl_interact_main.text = prompt_text
+		_lbl_interact_sub.text = sub_text
+
+func _on_notification(text: String, kind: String) -> void:
+	var border_col := Color(0.35, 0.72, 0.95)
+	if kind == "good": border_col = Color(0.32, 0.92, 0.58)
+	elif kind == "warn": border_col = Color(0.98, 0.76, 0.24)
+	elif kind == "danger": border_col = Color(1.0, 0.28, 0.24)
+
+	var toast := PanelContainer.new()
+	toast.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.88), border_col, 8, 10))
+	var lbl := _make_label(text, 14, Color(0.96, 0.98, 1.0))
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	toast.add_child(lbl)
+	_notif_box.add_child(toast)
+
+	while _notif_box.get_child_count() > 4:
+		_notif_box.get_child(0).queue_free()
+
+	var tw := create_tween()
+	tw.tween_interval(5.5)
+	tw.tween_property(toast, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(toast.queue_free)
+
+func _process(delta: float) -> void:
+	var cold_factor := clampf((65.0 - GameState.crew_warmth) / 65.0, 0.0, 1.0)
+	var storm_frost := GameState.storm_intensity * (0.45 if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE else 0.22)
+	var target_frost := clampf(maxf(cold_factor * 0.85, storm_frost), 0.0, 0.88)
+	if GameState.phase != GameState.Phase.PLAYING:
+		target_frost = 0.0
+	_frost_rect.modulate.a = lerpf(_frost_rect.modulate.a, target_frost, delta * 3.0)
+
+	if GameState.phase == GameState.Phase.PLAYING:
+		_update_hud()
+
+func _update_hud() -> void:
+	_crosshair.visible = (GameState.player_mode != GameState.PlayerMode.DRIVING)
+	_lbl_location.text = "ตำแหน่ง: " + GameState.current_room_name
+	_lbl_distance.text = "Station Omega อีก %.0f ม. (%.0f%%)" % [
+		GameState.distance_remaining,
+		clampf((1.0 - GameState.distance_remaining / absf(GameState.DESTINATION_Z)) * 100.0, 0.0, 100.0)
+	]
+	_progress_bar.value = absf(GameState.DESTINATION_Z) - GameState.distance_remaining
+
+	var w_names: Array[String] = ["ฟ้าโปร่ง", "หิมะตกหนัก", "พายุหิมะ!!", "แสงเหนือ Aurora"]
+	var w_cols: Array[Color] = [Color(0.75, 0.94, 1.0), Color(0.82, 0.90, 0.98), Color(1.0, 0.45, 0.35), Color(0.45, 1.0, 0.78)]
+	_lbl_weather.text = w_names[GameState.weather]
+	_lbl_weather.add_theme_color_override("font_color", w_cols[GameState.weather])
+	_lbl_temps.text = "นอก %.0f°C | ในรถ %+.0f°C" % [GameState.outside_temp, GameState.cabin_temp]
+
+	_lbl_fuel_txt.text = "น้ำมัน %.0fL (+%.0fL)" % [GameState.fuel, GameState.reserve_fuel]
+	_bar_fuel.value = GameState.fuel
+	_bar_stamina.value = GameState.crew_stamina
+	_bar_warmth.value = GameState.crew_warmth
+	_bar_hunger.value = GameState.crew_hunger
+	_bar_health.value = GameState.crew_health
+	_bar_hull.value = GameState.hull_integrity
+	_bar_engine.value = GameState.engine_integrity
+	_bar_tires.value = GameState.tire_integrity
+	_hud_radar_panel.visible = (GameState.player_mode == GameState.PlayerMode.DRIVING)
+
+	_lbl_cargo_summary.text = "อาหาร: %d | อะไหล่: %d | ยาง: %d | ยา: %d | พลุ: %d | หนัก: %.0f กก." % [
+		GameState.food, GameState.spare_parts, GameState.spare_tires,
+		GameState.medkits, GameState.flares, GameState.get_current_weight_kg()
+	]
+
+	_carry_banner.visible = (GameState.carrying_type != "")
+	if _carry_banner.visible:
+		_lbl_carry.text = "กำลังถือ: %s — เดินขึ้นรถไปวางที่ 'ห้องเก็บเสบียง' ท้ายรถ" % GameState.carrying_label
+
+	var cam_str := "มุมมองบุคคลที่ 1 (1st-Person)" if GameState.camera_view == GameState.CameraView.FIRST_PERSON else "มุมมองบุคคลที่ 3 (3rd-Person)"
+	if GameState.player_mode == GameState.PlayerMode.DRIVING:
+		_lbl_mode_title.text = "ขับรถ: %.0f กม./ชม.%s" % [absf(GameState.current_speed_kmh), " [เกียร์ต่ำ]" if GameState.low_gear else ""]
+		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
+		var ht_names: Array[String] = ["ปิด", "ต่ำ", "กลาง", "สูง"]
+		_lbl_controls_hint.text = "WASD: ขับ | Shift: เกียร์ต่ำ | Space: เบรก | E: ลุกเดินในรถ\n[H] ฮีตเตอร์: %s | [L] ไฟ: %s | [F] ยิงพลุ (%d)" % [
+			ht_names[GameState.heater_level], "เปิด" if GameState.headlights_on else "ปิด", GameState.flares
+		]
+	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
+		_lbl_mode_title.text = "เดินสำรวจภายใน Snow Cruiser"
+		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
+		_lbl_controls_hint.text = "WASD: เดินระหว่าง 5 ห้อง | E: โต้ตอบ/นั่งขับรถ/เปิดประตู\nหน้า: ห้องขับรถ → นั่งเล่น → อาหาร → นอน → ท้าย: เก็บเสบียง"
+	else:
+		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
+		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
+		_lbl_controls_hint.text = "WASD: เดิน | Shift: วิ่ง | E: เปิดประตู/หยิบเสบียง/ขึ้นรถ\nคลิกซ้ายเพื่อหมุนกล้องด้วยเมาส์ | Esc ปลดล็อกเมาส์"
+
+	if _avalanche_banner.visible:
+		_avalanche_banner.modulate.a = 0.7 + 0.3 * sin(Time.get_ticks_msec() * 0.015)

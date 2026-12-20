@@ -1,0 +1,503 @@
+extends Node
+
+enum Phase { TITLE, PLAYING, GAME_OVER, VICTORY }
+enum PlayerMode { ON_FOOT_OUTSIDE, ON_FOOT_IN_CRUISER, DRIVING }
+enum CameraView { FIRST_PERSON, THIRD_PERSON }
+enum Weather { CLEAR, SNOWING, BLIZZARD, AURORA }
+
+signal phase_changed(new_phase: int)
+signal player_mode_changed(new_mode: int)
+signal camera_view_changed(new_view: int)
+signal notification_added(text: String, kind: String)
+signal avalanche_warning(active: bool)
+signal interact_prompt_changed(visible: bool, prompt_text: String, sub_text: String)
+signal interior_action_performed(action_id: String)
+signal sleep_transition_started(hours: float)
+signal request_restart
+signal request_sleep_skip(hours: float)
+
+const DESTINATION_Z: float = -2400.0
+const MAX_CARGO_KG: float = 2500.0
+const MAX_FUEL_TANK: float = 200.0
+
+var phase: int = Phase.TITLE
+var player_mode: int = PlayerMode.ON_FOOT_OUTSIDE
+var camera_view: int = CameraView.THIRD_PERSON
+var game_over_reason: String = ""
+
+# Prevent same-frame E-key double-toggle between entering & exiting driver's seat!
+var mode_switch_lock_until_ms: int = 0
+
+# Vehicle Cargo & Supplies
+var fuel: float = 95.0
+var reserve_fuel: float = 25.0
+var food: int = 4
+var spare_parts: int = 3
+var spare_tires: int = 1
+var medkits: int = 1
+var flares: int = 2
+
+# Carried item in hands
+var carrying_type: String = ""
+var carrying_label: String = ""
+var carrying_amount: float = 0.0
+
+# Vehicle Integrity (0..100)
+var hull_integrity: float = 100.0
+var engine_integrity: float = 100.0
+var tire_integrity: float = 100.0
+
+# Crew Survival (0..100)
+var crew_health: float = 100.0
+var crew_warmth: float = 96.0
+var crew_hunger: float = 95.0
+var crew_stamina: float = 100.0 # Energy / Fatigue!
+
+# Low-stat warning throttle timers
+var _warn_stamina_cd: float = 0.0
+var _warn_hunger_cd: float = 0.0
+var _warn_warmth_cd: float = 0.0
+
+# Vehicle controls state
+var heater_level: int = 1 # 0=OFF, 1=LOW, 2=MED, 3=HIGH
+var headlights_on: bool = true
+var low_gear: bool = false
+var cruiser_door_open: bool = false
+var warehouse_door_open: bool = false
+var current_speed_kmh: float = 0.0
+var vehicle_pos: Vector3 = Vector3.ZERO
+var vehicle_heading_rad: float = 0.0
+var vehicle_heading_deg: float = 0.0
+var player_world_pos: Vector3 = Vector3.ZERO
+var is_in_warehouse: bool = false
+var is_in_abandoned_station: bool = false
+var current_room_name: String = "ลานศูนย์วิจัย Alpha"
+
+# Environment & Weather
+var weather: int = Weather.CLEAR
+var storm_intensity: float = 0.0
+var aurora_intensity: float = 0.65
+var outside_temp: float = -20.0
+var cabin_temp: float = 18.0
+var time_of_day: float = 9.5
+
+# Radar live tracking references (populated by AntarcticWorld)
+var radar_stations: Array[Dictionary] = []    # {pos: Vector3, name: String, looted: bool}
+var radar_crevasses: Array[Dictionary] = []   # {z: float, bridge_x: float}
+var radar_boulders: Array[Vector3] = []       # Active avalanche boulder world positions
+
+# Expedition Progress & Stats
+var distance_traveled: float = 0.0
+var distance_remaining: float = 2400.0
+var expedition_elapsed_sec: float = 0.0
+var storms_survived: int = 0
+var avalanches_dodged: int = 0
+var caches_scavenged: int = 0
+var repairs_made: int = 0
+var active_avalanche: bool = false
+
+func get_current_weight_kg() -> float:
+	return (
+		(fuel + reserve_fuel) * 3.5 +
+		food * 22.0 +
+		spare_parts * 30.0 +
+		spare_tires * 190.0 +
+		medkits * 25.0 +
+		flares * 15.0
+	)
+
+func get_weight_ratio() -> float:
+	return clampf(get_current_weight_kg() / MAX_CARGO_KG, 0.25, 1.25)
+
+func set_phase(new_phase: int) -> void:
+	if phase == new_phase:
+		return
+	phase = new_phase
+	phase_changed.emit(phase)
+
+func can_switch_mode() -> bool:
+	return Time.get_ticks_msec() >= mode_switch_lock_until_ms
+
+func set_player_mode(new_mode: int) -> void:
+	if player_mode == new_mode:
+		return
+	mode_switch_lock_until_ms = Time.get_ticks_msec() + 380
+	player_mode = new_mode
+	player_mode_changed.emit(player_mode)
+
+func toggle_camera_view() -> void:
+	camera_view = CameraView.FIRST_PERSON if camera_view == CameraView.THIRD_PERSON else CameraView.THIRD_PERSON
+	camera_view_changed.emit(camera_view)
+	AudioManager.play_sfx("click")
+	var label := "มุมมองบุคคลที่ 1 (First-Person)" if camera_view == CameraView.FIRST_PERSON else "มุมมองบุคคลที่ 3 (Third-Person)"
+	notify("เปลี่ยนมุมกล้อง: " + label, "info")
+
+func start_new_expedition() -> void:
+	fuel = 100.0
+	reserve_fuel = 25.0
+	food = 4
+	spare_parts = 3
+	spare_tires = 1
+	medkits = 1
+	flares = 2
+	carrying_type = ""
+	carrying_label = ""
+	carrying_amount = 0.0
+
+	hull_integrity = 100.0
+	engine_integrity = 100.0
+	tire_integrity = 100.0
+
+	crew_health = 100.0
+	crew_warmth = 96.0
+	crew_hunger = 95.0
+	crew_stamina = 100.0
+	_warn_stamina_cd = 0.0
+	_warn_hunger_cd = 0.0
+	_warn_warmth_cd = 0.0
+
+	heater_level = 1
+	headlights_on = true
+	low_gear = false
+	cruiser_door_open = false
+	warehouse_door_open = false
+	is_in_warehouse = false
+	is_in_abandoned_station = false
+	current_speed_kmh = 0.0
+	cabin_temp = 18.0
+	outside_temp = -18.0
+	time_of_day = 9.0
+	weather = Weather.CLEAR
+	storm_intensity = 0.0
+	aurora_intensity = 0.55
+
+	distance_traveled = 0.0
+	distance_remaining = absf(DESTINATION_Z)
+	expedition_elapsed_sec = 0.0
+	storms_survived = 0
+	avalanches_dodged = 0
+	caches_scavenged = 0
+	repairs_made = 0
+	active_avalanche = false
+	game_over_reason = ""
+	current_room_name = "ลานศูนย์วิจัย Alpha"
+
+	mode_switch_lock_until_ms = 0
+	set_player_mode(PlayerMode.ON_FOOT_OUTSIDE)
+	set_phase(Phase.PLAYING)
+	notify("ยินดีต้อนรับสู่ศูนย์วิจัย Alpha! ขนเสบียงจากโรงเก็บเสบียงแล้วขึ้นรถขับสู่ Station Omega (ดูทิศบนจอเรดาร์)", "info")
+
+func notify(text: String, kind: String = "info") -> void:
+	notification_added.emit(text, kind)
+
+func trigger_game_over(reason: String) -> void:
+	if phase == Phase.GAME_OVER or phase == Phase.VICTORY:
+		return
+	game_over_reason = reason
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	set_phase(Phase.GAME_OVER)
+
+func trigger_victory() -> void:
+	if phase == Phase.VICTORY:
+		return
+	AudioManager.play_sfx("victory")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	set_phase(Phase.VICTORY)
+
+func pickup_supply(item_type: String, label: String, amount: float) -> bool:
+	if carrying_type != "":
+		notify("มือไม่ว่าง! กำลังถือ '%s' อยู่ — นำไปวางที่ห้องเก็บเสบียงในรถก่อน" % carrying_label, "warn")
+		return false
+	carrying_type = item_type
+	carrying_label = label
+	carrying_amount = amount
+	AudioManager.play_sfx("scavenge")
+	notify("หยิบ %s แล้ว! เดินเปิดประตูขึ้นรถ Snow Cruiser แล้ววางที่ 'ห้องเก็บเสบียง'" % label, "good")
+	return true
+
+func deposit_carried_supply() -> bool:
+	if carrying_type == "":
+		return false
+	var added_w := 0.0
+	match carrying_type:
+		"fuel": added_w = carrying_amount * 3.5
+		"food": added_w = carrying_amount * 22.0
+		"parts": added_w = carrying_amount * 30.0
+		"tire": added_w = 190.0
+		"medkit": added_w = carrying_amount * 25.0
+		"flare": added_w = carrying_amount * 15.0
+
+	if get_current_weight_kg() + added_w > MAX_CARGO_KG:
+		notify("รถบรรทุกหนักเกินพิกัด 2,500 กก. แล้ว! ไม่สามารถเพิ่ม %s ได้" % carrying_label, "warn")
+		return false
+
+	match carrying_type:
+		"fuel":
+			var space_main := MAX_FUEL_TANK - fuel
+			var to_main := minf(space_main, carrying_amount)
+			fuel += to_main
+			reserve_fuel += maxf(0.0, carrying_amount - to_main)
+		"food":
+			food += int(carrying_amount)
+		"parts":
+			spare_parts += int(carrying_amount)
+		"tire":
+			if spare_tires >= 2:
+				notify("ช่องเก็บยางอะไหล่ท้ายรถเต็มแล้ว (สูงสุด 2 เส้น)", "warn")
+				return false
+			spare_tires += 1
+		"medkit":
+			medkits += int(carrying_amount)
+		"flare":
+			flares += int(carrying_amount)
+
+	var deposited := carrying_label
+	carrying_type = ""
+	carrying_label = ""
+	carrying_amount = 0.0
+	AudioManager.play_sfx("scavenge")
+	interior_action_performed.emit("deposit")
+	notify("จัดเก็บ %s เข้าห้องเก็บเสบียงของรถเรียบร้อย!" % deposited, "good")
+	return true
+
+func quick_load_standard_kit() -> void:
+	fuel = MAX_FUEL_TANK
+	reserve_fuel = maxf(reserve_fuel, 60.0)
+	food = max(food, 14)
+	spare_parts = max(spare_parts, 10)
+	spare_tires = 2
+	medkits = max(medkits, 3)
+	flares = max(flares, 4)
+	AudioManager.play_sfx("scavenge")
+	interior_action_performed.emit("quick_load")
+	notify("ขนชุดเสบียงมาตรฐานขึ้นรถครบแล้ว! (น้ำมัน 260L, อาหาร 14, อะไหล่ 10, ยางอะไหล่ 2)", "good")
+
+func update_survival(delta: float) -> void:
+	if phase != Phase.PLAYING:
+		return
+
+	expedition_elapsed_sec += delta
+	time_of_day = fmod(time_of_day + delta * 0.085, 24.0)
+	_warn_stamina_cd = maxf(0.0, _warn_stamina_cd - delta)
+	_warn_hunger_cd = maxf(0.0, _warn_hunger_cd - delta)
+	_warn_warmth_cd = maxf(0.0, _warn_warmth_cd - delta)
+
+	# Heater fuel & cabin thermal balance
+	var effective_heater := heater_level if fuel > 0.1 else 0
+	var heater_burn_rates := [0.0, 0.07, 0.17, 0.32]
+	if effective_heater > 0:
+		fuel = maxf(0.0, fuel - heater_burn_rates[effective_heater] * delta)
+
+	var insulation := lerpf(0.40, 1.0, hull_integrity / 100.0)
+	if cruiser_door_open:
+		insulation *= 0.55
+	var heater_boost := float(effective_heater) * 18.0 * insulation
+	var target_cabin_temp := clampf(outside_temp + 15.0 * insulation + heater_boost, -32.0, 24.0)
+	cabin_temp = lerpf(cabin_temp, target_cabin_temp, delta * 0.3)
+
+	var near_alpha := player_world_pos.length() < 55.0
+	var outdoors_exposed := (player_mode == PlayerMode.ON_FOOT_OUTSIDE and not is_in_warehouse and not is_in_abandoned_station)
+
+	# Ambient temperature felt by explorer
+	var felt_temp := cabin_temp
+	if player_mode == PlayerMode.ON_FOOT_OUTSIDE:
+		if is_in_warehouse:
+			felt_temp = 15.0
+		elif is_in_abandoned_station:
+			felt_temp = maxf(outside_temp + 18.0, -4.0) # Sheltered out of the freezing wind
+		elif near_alpha:
+			felt_temp = outside_temp + 10.0
+		else:
+			felt_temp = outside_temp
+
+	# 1. WARMTH
+	if felt_temp < 4.0:
+		var chill_rate := clampf((4.0 - felt_temp) * 0.14, 0.35, 5.5)
+		crew_warmth = maxf(0.0, crew_warmth - chill_rate * delta)
+	elif felt_temp > 10.0:
+		var warm_rate := clampf((felt_temp - 10.0) * 0.25, 0.6, 3.6)
+		crew_warmth = minf(100.0, crew_warmth + warm_rate * delta)
+
+	# 2. ENERGY / STAMINA (Drains FAST outdoors in freezing cold -> exhausted & fatal if you stay outside too long!)
+	var energy_drain := 0.0
+	if outdoors_exposed:
+		# Being outside in Antarctica drains energy fast! Even at Alpha courtyard it drains gently so you don't linger forever.
+		if near_alpha:
+			energy_drain = 0.85
+		else:
+			energy_drain = 3.2 + storm_intensity * 4.2
+	elif is_in_abandoned_station:
+		energy_drain = 0.55
+	elif player_mode == PlayerMode.DRIVING:
+		energy_drain = 0.32 if absf(current_speed_kmh) > 3.0 else 0.10
+	elif player_mode == PlayerMode.ON_FOOT_IN_CRUISER:
+		# Gently drains while awake inside, must sleep in Bunk Beds to recharge!
+		energy_drain = 0.08
+
+	if crew_hunger < 20.0:
+		energy_drain *= 1.55
+	crew_stamina = maxf(0.0, crew_stamina - energy_drain * delta)
+
+	# 3. HUNGER (Must cook & eat hot meals in the Snow Cruiser's Galley/Dining room!)
+	var hunger_drain := 0.28 if outdoors_exposed else (0.20 if vehicle_pos.z < -30.0 else 0.08)
+	crew_hunger = maxf(0.0, crew_hunger - hunger_drain * delta)
+
+	# Proactive helpful alerts
+	if crew_stamina < 25.0 and _warn_stamina_cd <= 0.0:
+		_warn_stamina_cd = 14.0
+		if outdoors_exposed:
+			notify("⚠️ พลังงานกำลังจะหมดเพราะอยู่ข้างนอกนานเกินไป! รีบกลับเข้ารถ Snow Cruiser ทันที!", "danger")
+		else:
+			notify("⚠️ ร่างกายอ่อนเพลียมาก! เดินไป 'ห้องนอน' กด [E] เพื่อนอนพักผ่อน", "warn")
+	if crew_hunger < 25.0 and _warn_hunger_cd <= 0.0:
+		_warn_hunger_cd = 16.0
+		notify("⚠️ หิวมากแล้ว! เดินไป 'ห้องอาหารและครัว' ในรถ กด [E] ทำอาหารร้อนกิน", "warn")
+	if crew_warmth < 25.0 and _warn_warmth_cd <= 0.0:
+		_warn_warmth_cd = 14.0
+		notify("❄️ หนาวจัด! รีบเข้าในรถและเร่งฮีตเตอร์ [H] ด่วน!", "danger")
+
+	# 4. HEALTH DRAIN & FATAL CONDITIONS
+	var hp_drain := 0.0
+	if crew_stamina <= 0.5:
+		hp_drain += 4.2 if outdoors_exposed else 1.8
+	if crew_warmth <= 1.0:
+		hp_drain += 3.2
+	elif crew_warmth < 15.0:
+		hp_drain += 0.55
+	if crew_hunger <= 1.0:
+		hp_drain += 1.6
+
+	if hp_drain > 0.0:
+		crew_health = maxf(0.0, crew_health - hp_drain * delta)
+	elif crew_warmth > 60.0 and crew_hunger > 50.0 and crew_stamina > 30.0:
+		crew_health = minf(100.0, crew_health + 0.22 * delta)
+
+	if crew_health <= 0.0:
+		if crew_stamina <= 1.0 and outdoors_exposed:
+			trigger_game_over("คุณอยู่ด้านนอกรถนานเกินไปจนพลังงานหมดและหนาวแข็งเสียชีวิตกลางหิมะ!")
+		elif crew_stamina <= 1.0:
+			trigger_game_over("ร่างกายอ่อนเพลียหมดแรงจนเสียชีวิต (ควรนอนพักในห้องนอนเป็นระยะ)")
+		elif crew_warmth <= 5.0:
+			trigger_game_over("นักสำรวจหนาวแข็งเสียชีวิตท่ามกลางความหนาวเหน็บของแอนตาร์กติกา")
+		else:
+			trigger_game_over("นักสำรวจอดอาหารเสียชีวิต (ควรทำอาหารกินในห้องครัวของรถเป็นระยะ)")
+	elif hull_integrity <= 0.0:
+		trigger_game_over("ตัวถังรถ Snow Cruiser เสียหายหนักจนไม่สามารถกันลมหนาวได้")
+
+func apply_damage(hull_dmg: float, engine_dmg: float, tire_dmg: float, reason: String = "") -> void:
+	hull_integrity = maxf(0.0, hull_integrity - hull_dmg)
+	engine_integrity = maxf(0.0, engine_integrity - engine_dmg)
+	tire_integrity = maxf(0.0, tire_integrity - tire_dmg)
+	AudioManager.play_sfx("impact")
+	if reason != "":
+		notify(reason, "danger")
+
+# === INTERACTIVE ROOM ACTIONS ===
+func cook_and_eat() -> bool:
+	if food <= 0:
+		notify("เสบียงอาหารหมดแล้ว! ต้องแวะค้นหาอาหารใน 'สถานีวิจัยทิ้งร้าง' ระหว่างทาง", "warn")
+		return false
+	food -= 1
+	crew_hunger = minf(100.0, crew_hunger + 48.0)
+	crew_stamina = minf(100.0, crew_stamina + 24.0)
+	crew_warmth = minf(100.0, crew_warmth + 20.0)
+	crew_health = minf(100.0, crew_health + 10.0)
+	AudioManager.play_sfx("eat")
+	interior_action_performed.emit("eat")
+	notify("ทำอาหารร้อนกินในห้องครัวแล้ว! (+48% ความอิ่ม, +24% พลังงาน, +20% ความอบอุ่น)", "good")
+	return true
+
+func repair_smart() -> bool:
+	if engine_integrity >= 98.0 and hull_integrity >= 98.0 and tire_integrity >= 98.0:
+		notify("สภาพรถทุกส่วนยังสมบูรณ์ดี 100%", "info")
+		return false
+	if spare_parts < 1:
+		notify("อะไหล่ซ่อมรถหมดแล้ว! ค้นหาได้ตามสถานีวิจัยทิ้งร้าง", "warn")
+		return false
+	spare_parts -= 1
+	repairs_made += 1
+	AudioManager.play_sfx("repair")
+	if engine_integrity <= hull_integrity and engine_integrity <= tire_integrity:
+		engine_integrity = minf(100.0, engine_integrity + 38.0)
+		notify("ซ่อมเครื่องยนต์ดีเซลเรียบร้อย (เครื่องยนต์ %.0f%%)" % engine_integrity, "good")
+	elif hull_integrity <= tire_integrity:
+		hull_integrity = minf(100.0, hull_integrity + 38.0)
+		notify("เชื่อมซ่อมตัวถังรถเรียบร้อย (ตัวถัง %.0f%%)" % hull_integrity, "good")
+	else:
+		tire_integrity = minf(100.0, tire_integrity + 38.0)
+		notify("ปะซ่อมยางล้อยักษ์เรียบร้อย (ยาง %.0f%%)" % tire_integrity, "good")
+	interior_action_performed.emit("repair")
+	return true
+
+func swap_spare_tire() -> bool:
+	if tire_integrity >= 95.0:
+		notify("ยางล้อปัจจุบันยังสภาพดีมาก", "info")
+		return false
+	if spare_tires <= 0:
+		notify("ไม่มียางอะไหล่เหลือในช่องเก็บท้ายรถแล้ว!", "warn")
+		return false
+	spare_tires -= 1
+	tire_integrity = 100.0
+	repairs_made += 1
+	AudioManager.play_sfx("repair")
+	interior_action_performed.emit("swap_tire")
+	notify("เปลี่ยนยางอะไหล่ยักษ์ใหม่เรียบร้อย (สภาพยาง 100%)", "good")
+	return true
+
+func refuel_from_reserve() -> bool:
+	if reserve_fuel <= 0.5:
+		notify("ไม่มีน้ำมันสำรองเหลือในถังเสริมแล้ว! แวะหาน้ำมันที่ 'สถานีวิจัยทิ้งร้าง'", "warn")
+		return false
+	if fuel >= MAX_FUEL_TANK - 1.0:
+		notify("ถังน้ำมันหลักเต็มอยู่แล้ว", "info")
+		return false
+	var needed := MAX_FUEL_TANK - fuel
+	var transfer := minf(needed, minf(reserve_fuel, 50.0))
+	fuel += transfer
+	reserve_fuel -= transfer
+	AudioManager.play_sfx("scavenge")
+	interior_action_performed.emit("refuel")
+	notify("ถ่ายน้ำมันสำรองเข้าถังหลัก +%.0f ลิตร" % transfer, "good")
+	return true
+
+func use_medkit() -> bool:
+	if crew_health >= 98.0:
+		notify("สุขภาพยังแข็งแรงดีอยู่", "info")
+		return false
+	if medkits <= 0:
+		notify("ไม่มีชุดปฐมพยาบาลเหลือแล้ว!", "warn")
+		return false
+	medkits -= 1
+	crew_health = minf(100.0, crew_health + 45.0)
+	crew_warmth = minf(100.0, crew_warmth + 18.0)
+	AudioManager.play_sfx("eat")
+	interior_action_performed.emit("medkit")
+	notify("ใช้ชุดปฐมพยาบาลฟื้นฟูร่างกาย (+45% สุขภาพ)", "good")
+	return true
+
+func sleep_in_quarters() -> bool:
+	if absf(current_speed_kmh) > 3.0:
+		notify("กรุณาจอดรถให้สนิทก่อนนอนพักผ่อน!", "warn")
+		return false
+	var sleep_fuel := float(max(heater_level, 1)) * 4.0
+	if fuel < sleep_fuel:
+		notify("น้ำมันไม่พอเปิดฮีตเตอร์ระหว่างนอนพัก!", "warn")
+		return false
+	fuel = maxf(0.0, fuel - sleep_fuel)
+	crew_stamina = minf(100.0, crew_stamina + 68.0)
+	crew_health = minf(100.0, crew_health + 22.0)
+	crew_hunger = maxf(0.0, crew_hunger - 12.0)
+	crew_warmth = minf(100.0, crew_warmth + 28.0)
+	time_of_day = fmod(time_of_day + 3.0, 24.0)
+	AudioManager.play_sfx("eat")
+	sleep_transition_started.emit(3.0)
+	request_sleep_skip.emit(3.0)
+	interior_action_performed.emit("sleep")
+	notify("นอนหลับพักผ่อนในห้องนอน 3 ชั่วโมงแล้ว! (+68% พลังงาน, +22% สุขภาพ)", "good")
+	return true
+
+func cycle_heater() -> void:
+	heater_level = (heater_level + 1) % 4
+	AudioManager.play_sfx("click")
+	var names: Array[String] = ["ปิด", "ระดับต่ำ (ประหยัด)", "ระดับกลาง", "ระดับสูงสุด (ต้านพายุ)"]
+	notify("ฮีตเตอร์ห้องโดยสาร: " + names[heater_level], "info")
