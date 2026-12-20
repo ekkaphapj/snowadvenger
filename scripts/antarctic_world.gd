@@ -176,32 +176,33 @@ func _setup_environment() -> void:
 	sky.sky_material = sky_mat
 	env_res.sky = sky
 
-	# Realistic Cinematic Lighting + SSAO Contact Shadows + SSIL Bounce Light!
+	# Realistic Cinematic Lighting (auto-adapt Forward+ features for WebGL 2.0 browsers!)
+	var is_web := OS.has_feature("web")
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env_res.ambient_light_sky_contribution = 0.75
-	env_res.ambient_light_energy = 0.85
+	env_res.ambient_light_energy = 0.92 if is_web else 0.85
 	env_res.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_res.tonemap_exposure = 0.96
-	env_res.ssao_enabled = true
+	env_res.tonemap_exposure = 0.98
+	env_res.ssao_enabled = not is_web
 	env_res.ssao_radius = 1.6
 	env_res.ssao_intensity = 1.8
-	env_res.ssil_enabled = true
+	env_res.ssil_enabled = not is_web
 	env_res.ssil_intensity = 0.55
 
-	# Refined realistic bloom (only truly bright lights/flares bloom)
-	env_res.glow_enabled = true
+	# Refined realistic bloom
+	env_res.glow_enabled = not is_web
 	env_res.glow_intensity = 0.42
 	env_res.glow_bloom = 0.12
 	env_res.glow_hdr_threshold = 1.15
 
-	# Distance Fog + Volumetric Fog for polar depth & blizzard whiteouts
+	# Distance Fog (+ Volumetric Fog on desktop Vulkan Forward+)
 	env_res.fog_enabled = true
 	env_res.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env_res.fog_light_color = Color(0.62, 0.74, 0.86)
 	env_res.fog_density = 0.0022
 	env_res.fog_sky_affect = 0.55
 
-	env_res.volumetric_fog_enabled = true
+	env_res.volumetric_fog_enabled = not is_web
 	env_res.volumetric_fog_density = 0.0045
 	env_res.volumetric_fog_albedo = Color(0.78, 0.87, 0.96)
 	env_res.volumetric_fog_emission = Color(0.06, 0.11, 0.18)
@@ -463,10 +464,10 @@ func _spawn_gltf(parent: Node3D, path: String, pos: Vector3, rot_deg: Vector3 = 
 
 func _scatter_alpine_rocks() -> void:
 	# Scatter real photoscanned rugged Poly Haven rock crags & boulders along the Antarctic valley walls & peaks!
-	var rock_paths := [
-		"res://assets/models/boulder_01/boulder_01.gltf",
-		"res://assets/models/coast_land_rocks_02/coast_land_rocks_02.gltf",
-	]
+	# On Web, use boulder_01 only to save 35 MB of browser download size!
+	var rock_paths: Array[String] = ["res://assets/models/boulder_01/boulder_01.gltf"]
+	if not OS.has_feature("web"):
+		rock_paths.append("res://assets/models/coast_land_rocks_02/coast_land_rocks_02.gltf")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 193901
 	var rocks_root := Node3D.new()
@@ -1070,7 +1071,7 @@ func _build_supply_caches() -> void:
 func _build_snowfall_particles() -> void:
 	snow_particles = GPUParticles3D.new()
 	snow_particles.name = "BlizzardSnow"
-	snow_particles.amount = 1400
+	snow_particles.amount = 600 if OS.has_feature("web") else 1400
 	snow_particles.lifetime = 3.2
 	snow_particles.visibility_aabb = AABB(Vector3(-70, -40, -70), Vector3(140, 80, 140))
 

@@ -1,5 +1,8 @@
 # Godot 4+ specific ignores
 .godot/
+build/
+release/
+web_build/
 
 # Godot-specific ignores
 .import/
