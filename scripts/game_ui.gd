@@ -245,12 +245,17 @@ func _build_hud() -> void:
 	_carry_banner.add_child(_lbl_carry)
 	_hud_root.add_child(_carry_banner)
 
-	# CENTER BOTTOM: Rich [E] Context Interaction Prompt
+	# CENTER BOTTOM: Rich [E] Context Interaction Prompt (Tappable on Mobile too!)
 	_interact_banner = PanelContainer.new()
 	_interact_banner.add_theme_stylebox_override("panel", _panel_style(Color(0.06, 0.16, 0.24, 0.92), Color(0.95, 0.78, 0.28), 12, 12))
 	_interact_banner.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	_interact_banner.position = Vector2(-280, -124)
 	_interact_banner.custom_minimum_size = Vector2(560, 68)
+	_interact_banner.mouse_filter = Control.MOUSE_FILTER_STOP
+	_interact_banner.gui_input.connect(func(ev):
+		if GameState.mobile_controls_enabled and (ev is InputEventScreenTouch or ev is InputEventMouseButton) and ev.pressed:
+			GameState.touch_interact_pressed.emit()
+	)
 	_interact_banner.visible = false
 	var ivb := VBoxContainer.new()
 	ivb.add_theme_constant_override("separation", 3)
@@ -401,10 +406,11 @@ func _apply_mobile_layout() -> void:
 			_vit_panel.scale = Vector2(1.0, 1.0)
 	if _hud_radar_panel:
 		if mob:
+			# Place compact radar nicely at Top-Right below utility pills so bottom-right is 100% open for pedals!
 			_hud_radar_panel.anchor_left = 1.0; _hud_radar_panel.anchor_right = 1.0
 			_hud_radar_panel.anchor_top = 0.0; _hud_radar_panel.anchor_bottom = 0.0
-			_hud_radar_panel.offset_left = -205.0; _hud_radar_panel.offset_top = 86.0
-			_hud_radar_panel.offset_right = 25.0; _hud_radar_panel.offset_bottom = 300.0
+			_hud_radar_panel.offset_left = -210.0; _hud_radar_panel.offset_top = 172.0
+			_hud_radar_panel.offset_right = 20.0; _hud_radar_panel.offset_bottom = 386.0
 			_hud_radar_panel.scale = Vector2(0.76, 0.76)
 		else:
 			_hud_radar_panel.anchor_left = 1.0; _hud_radar_panel.anchor_right = 1.0
@@ -412,6 +418,24 @@ func _apply_mobile_layout() -> void:
 			_hud_radar_panel.offset_left = -248.0; _hud_radar_panel.offset_top = -424.0
 			_hud_radar_panel.offset_right = -18.0; _hud_radar_panel.offset_bottom = -210.0
 			_hud_radar_panel.scale = Vector2(1.0, 1.0)
+	if _interact_banner:
+		if mob:
+			_interact_banner.anchor_top = 1.0; _interact_banner.anchor_bottom = 1.0
+			_interact_banner.offset_top = -285.0; _interact_banner.offset_bottom = -212.0
+		else:
+			_interact_banner.anchor_top = 1.0; _interact_banner.anchor_bottom = 1.0
+			_interact_banner.offset_top = -124.0; _interact_banner.offset_bottom = -56.0
+	if _notif_box:
+		if mob:
+			_notif_box.anchor_left = 0.5; _notif_box.anchor_right = 0.5
+			_notif_box.anchor_top = 0.0; _notif_box.anchor_bottom = 0.0
+			_notif_box.offset_left = -240.0; _notif_box.offset_right = 240.0
+			_notif_box.offset_top = 108.0; _notif_box.offset_bottom = 260.0
+		else:
+			_notif_box.anchor_left = 1.0; _notif_box.anchor_right = 1.0
+			_notif_box.anchor_top = 0.0; _notif_box.anchor_bottom = 0.0
+			_notif_box.offset_left = -430.0; _notif_box.offset_right = -16.0
+			_notif_box.offset_top = 16.0; _notif_box.offset_bottom = 240.0
 
 func _build_end_screen() -> void:
 	_end_panel = Control.new()
@@ -577,7 +601,7 @@ func _update_hud() -> void:
 	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
 		_lbl_mode_title.text = "เดินสำรวจภายใน Snow Cruiser"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดินระหว่าง 5 ห้อง | E: โต้ตอบ/นั่งขับรถ/เปิดประตู\nหน้า: ห้องขับรถ → นั่งเล่น → อาหาร → นอน → ท้าย: เก็บเสบียง"
+		_lbl_controls_hint.text = "WASD: เดินระหว่าง 7 ห้อง | E: โต้ตอบ/นั่งขับรถ/เปิดประตู\nหน้า: ขับรถ→แผนที่→นั่งเล่น→ครัว→นอน→แล็บ/ยา→ท้าย: ช่าง/เสบียง"
 	else:
 		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"

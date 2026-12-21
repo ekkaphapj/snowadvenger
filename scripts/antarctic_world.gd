@@ -178,6 +178,10 @@ func _setup_environment() -> void:
 
 	# Haunting, Beautiful Polar Night Atmosphere (The Thing / The Long Dark night mood!)
 	var is_web := OS.has_feature("web")
+	var is_mobile_web := OS.has_feature("web_android") or OS.has_feature("web_ios") or OS.has_feature("mobile")
+	if is_mobile_web:
+		get_viewport().scaling_3d_scale = 0.85
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env_res.ambient_light_sky_contribution = 0.78
 	env_res.ambient_light_energy = 0.42 if is_web else 0.34
@@ -1072,7 +1076,8 @@ func _build_supply_caches() -> void:
 func _build_snowfall_particles() -> void:
 	snow_particles = GPUParticles3D.new()
 	snow_particles.name = "BlizzardSnow"
-	snow_particles.amount = 600 if OS.has_feature("web") else 1400
+	var is_mob := OS.has_feature("web_android") or OS.has_feature("web_ios") or OS.has_feature("mobile")
+	snow_particles.amount = 340 if is_mob else (620 if OS.has_feature("web") else 1400)
 	snow_particles.lifetime = 3.2
 	snow_particles.visibility_aabb = AABB(Vector3(-70, -40, -70), Vector3(140, 80, 140))
 

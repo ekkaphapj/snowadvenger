@@ -352,7 +352,7 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 		var cam_offset_local := Vector3(sin(yaw) * cos(pitch), -sin(pitch) + 0.16, cos(yaw) * cos(pitch)) * 2.10
 		var cam_local := local_eye + cam_offset_local
 		cam_local.x = clampf(cam_local.x, -2.05, 2.05)
-		cam_local.z = clampf(cam_local.z, -7.1, 7.5)
+		cam_local.z = clampf(cam_local.z, -7.1, 9.45)
 		var ceil_y := 4.45 if cam_local.z < -4.0 else 3.85
 		cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, ceil_y)
 		camera.global_position = camera.global_position.lerp(vr.to_global(cam_local), delta * 14.0)
@@ -473,6 +473,9 @@ func _scan_interior_interactables() -> void:
 				"drive_seat":
 					pr = "[E] นั่งขับรถ Snow Cruiser"
 					sub = "ควบคุมรถออกจากศูนย์วิจัย Alpha สู่ Station Omega (กด V สลับมุมกล้อง 1st/3rd)"
+				"radio_chart":
+					pr = "[E] ตรวจวิทยุและแผนที่เส้นทาง (Navigation Chart)"
+					sub = "สแกนระยะทางสถานีวิจัยร้างใกล้ที่สุดและพยากรณ์อากาศคืนนี้"
 				"heater":
 					var hnames: Array[String] = ["ปิด", "ต่ำ", "กลาง", "สูง"]
 					pr = "[E] ปรับระดับฮีตเตอร์ห้องนั่งเล่น (ตอนนี้: %s)" % hnames[GameState.heater_level]
@@ -558,6 +561,17 @@ func _trigger_current_interact() -> void:
 					AudioManager.play_sfx("click")
 					GameState.set_player_mode(GameState.PlayerMode.DRIVING)
 					GameState.notify("นั่งประจำที่คนขับแล้ว! ใช้ WASD ขับรถ | V สลับมุมกล้อง 1st/3rd | E ลุกจากเบาะ", "info")
+				"radio_chart":
+					AudioManager.play_sfx("scavenge")
+					var near_name := "Station Omega"
+					var near_d := GameState.distance_remaining
+					for st in GameState.radar_stations:
+						if not st["looted"]:
+							var dd: float = cruiser_ref.global_position.distance_to(st["pos"])
+							if dd < near_d:
+								near_d = dd
+								near_name = str(st["name"])
+					GameState.notify("วิทยุนำทาง: เหลือ %.0f ม. ถึง Omega | จุดเสบียงใกล้สุด: %s (%.0f ม.)" % [GameState.distance_remaining, near_name, near_d], "info")
 				"cruiser_door_in":
 					if not GameState.cruiser_door_open:
 						cruiser_ref.toggle_door()

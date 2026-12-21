@@ -3,6 +3,8 @@
 build/
 release/
 web_build/
+.gh_pages_tmp/
+*.zip
 
 # Godot-specific ignores
 .import/

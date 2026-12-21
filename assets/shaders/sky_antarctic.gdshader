@@ -85,9 +85,10 @@ void sky() {
 		vec3 abyss_teal = vec3(0.10, 0.55, 0.85);
 		vec3 phantom_violet = vec3(0.48, 0.18, 0.78);
 
-		vec3 aur1 = mix(ghost_green, abyss_teal, clamp(elev * 1.6, 0.0, 1.0)) * ribbon1 * (0.45 + 0.95 * curtain1);
-		vec3 aur2 = mix(abyss_teal, phantom_violet, clamp(elev * 1.4, 0.0, 1.0)) * ribbon2 * (0.40 + 0.85 * curtain2);
-		col += (aur1 + aur2 * 0.85) * aur_mask * aurora_intensity * (1.0 - storm_intensity * 0.88) * 1.05;
+		vec3 aur1 = mix(ghost_green, abyss_teal, clamp(elev * 1.6, 0.0, 1.0)) * ribbon1 * (0.35 + 0.80 * curtain1);
+		vec3 aur2 = mix(abyss_teal, phantom_violet, clamp(elev * 1.4, 0.0, 1.0)) * ribbon2 * (0.30 + 0.72 * curtain2);
+		vec3 aur_total = (aur1 + aur2 * 0.75) * aur_mask * aurora_intensity * (1.0 - storm_intensity * 0.88) * 0.58;
+		col += clamp(aur_total, vec3(0.0), vec3(0.68));
 	}
 
 	// Dark ominous drifting polar night clouds

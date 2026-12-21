@@ -19,6 +19,7 @@ var door_pivot: Node3D
 var door_angle: float = 0.0
 var steering_wheel_node: Node3D
 var heater_glow_mat: StandardMaterial3D
+var stove_fire_light: OmniLight3D
 var cockpit_led_mats: Array[StandardMaterial3D] = []
 var wheels: Array[Node3D] = []
 var front_wheel_pivots: Array[Node3D] = []
@@ -45,7 +46,7 @@ var _track_points_r: Array[Vector3] = []
 var _last_track_pos: Vector3 = Vector3(9999, 0, 9999)
 
 # Shared Materials
-var _mat_hull_red: StandardMaterial3D
+var _mat_hull_red: Material
 var _mat_yellow: StandardMaterial3D
 var _mat_glass: StandardMaterial3D
 var _mat_dash_glow: StandardMaterial3D
@@ -56,6 +57,7 @@ var _mat_int_wall: StandardMaterial3D
 var _mat_int_floor: StandardMaterial3D
 var _mat_int_green: StandardMaterial3D
 var _mat_int_wood: StandardMaterial3D
+var _mat_int_rug: StandardMaterial3D
 var _mat_int_bunk: StandardMaterial3D
 var _mat_int_sofa: StandardMaterial3D
 var _mat_int_white: StandardMaterial3D
@@ -98,16 +100,14 @@ func _create_materials() -> void:
 	var leather_nor = load("res://assets/pbr/brown_leather/nor.jpg")
 	var leather_rough = load("res://assets/pbr/brown_leather/rough.jpg")
 
-	_mat_hull_red = StandardMaterial3D.new()
-	_mat_hull_red.albedo_color = Color(0.56, 0.08, 0.10)
-	_mat_hull_red.normal_enabled = true
-	if metal_nor: _mat_hull_red.normal_texture = metal_nor
-	if metal_rough: _mat_hull_red.roughness_texture = metal_rough
-	_mat_hull_red.normal_scale = 0.65
-	_mat_hull_red.metallic = 0.42
-	_mat_hull_red.roughness = 0.58
-	_mat_hull_red.uv1_triplanar = true
-	_mat_hull_red.uv1_scale = Vector3(0.45, 0.45, 0.45)
+	# Realistic Frosted Snow-Dusted Painted Metal Shader for the Snow Cruiser Exterior!
+	var hull_shader_mat := ShaderMaterial.new()
+	hull_shader_mat.shader = load("res://assets/shaders/cruiser_metal.gdshader")
+	hull_shader_mat.set_shader_parameter("paint_color", Color(0.54, 0.07, 0.09))
+	if metal_nor: hull_shader_mat.set_shader_parameter("metal_normal", metal_nor)
+	if metal_rough: hull_shader_mat.set_shader_parameter("metal_roughness", metal_rough)
+	hull_shader_mat.set_shader_parameter("frost_amount", 0.58)
+	_mat_hull_red = hull_shader_mat
 
 	_mat_yellow = StandardMaterial3D.new()
 	_mat_yellow.albedo_color = Color(0.88, 0.66, 0.12)
@@ -191,8 +191,17 @@ func _create_materials() -> void:
 	if wood_nor:
 		_mat_int_wood.normal_enabled = true
 		_mat_int_wood.normal_texture = wood_nor
-	_mat_int_wood.roughness = 0.65
+	_mat_int_wood.roughness = 0.62
 	_mat_int_wood.uv1_triplanar = true
+	_mat_int_wood.uv1_scale = Vector3(0.42, 0.42, 0.42)
+
+	_mat_int_rug = StandardMaterial3D.new()
+	_mat_int_rug.albedo_color = Color(0.46, 0.18, 0.14) # Warm woven wool expedition runner rug!
+	if leather_nor:
+		_mat_int_rug.normal_enabled = true
+		_mat_int_rug.normal_texture = leather_nor
+		_mat_int_rug.normal_scale = 0.65
+	_mat_int_rug.roughness = 0.96
 
 	_mat_int_bunk = StandardMaterial3D.new()
 	_mat_int_bunk.albedo_color = Color(0.64, 0.34, 0.28)
@@ -270,45 +279,46 @@ func _apply_pbr_to_curved_shell(node: Node) -> void:
 		_apply_pbr_to_curved_shell(c)
 
 func _build_walkable_hull_and_rooms() -> void:
-	# Mount sculpted smooth high-poly curved icebreaker prow, rounded rear cowl, curved wheel arches & roof fairings!
+	# Mount sculpted smooth high-poly curved icebreaker prow, extended rear cowl, curved wheel arches & roof fairings!
 	var shell_node := _spawn_gltf(visual_root, "res://assets/models/cruiser/cruiser_curved_shell.glb", Vector3.ZERO)
 	if shell_node:
 		_apply_pbr_to_curved_shell(shell_node)
 
-	# === LOWER SLED CHASSIS & REAL WOOD PLANK FLOOR ===
-	_add_box(visual_root, Vector3(5.0, 0.32, 14.4), Vector3(0.0, 1.09, 0.3), _mat_hull_red)
-	_add_box(visual_root, Vector3(4.65, 0.08, 12.2), Vector3(0.0, 1.26, 1.4), _mat_int_floor)
-	_add_box(visual_root, Vector3(5.0, 2.5, 0.28), Vector3(0.0, 2.55, 7.65), _mat_hull_red)
+	# === LOWER SLED CHASSIS, WARM WOOD PLANK FLOOR & WOVEN CORRIDOR RUNNER RUG ===
+	_add_box(visual_root, Vector3(5.0, 0.32, 16.8), Vector3(0.0, 1.09, 1.35), _mat_hull_red)
+	_add_box(visual_root, Vector3(4.65, 0.08, 14.4), Vector3(0.0, 1.26, 2.45), _mat_int_floor)
+	_add_box(visual_root, Vector3(1.18, 0.02, 11.4), Vector3(0.0, 1.31, 2.2), _mat_int_rug) # Warm woven hallway rug!
+	_add_box(visual_root, Vector3(5.0, 2.5, 0.28), Vector3(0.0, 2.55, 9.75), _mat_hull_red)
 
-	# === LEFT EXTERIOR & INTERIOR WALL (-X = -2.45) WITH OBSERVATION WINDOWS ===
-	_add_box(visual_root, Vector3(0.24, 1.15, 15.6), Vector3(-2.45, 1.82, 0.1), _mat_hull_red) # Lower solid hull
-	_add_box(visual_root, Vector3(0.28, 0.26, 15.7), Vector3(-2.46, 1.95, 0.1), _mat_yellow)   # Iconic yellow stripe!
-	_add_box(visual_root, Vector3(0.24, 0.62, 15.6), Vector3(-2.45, 3.82, 0.1), _mat_hull_red) # Upper wall beam
-	# Window mullions along left wall (creating large clear observation windows for Living, Dining, Sleeping!)
-	for mz in [-7.2, -4.1, -1.0, 2.1, 5.1, 7.8]:
-		_add_box(visual_root, Vector3(0.26, 1.35, 0.55), Vector3(-2.45, 2.95, mz), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.25, 14.2), Vector3(-2.45, 2.95, 0.2), _mat_glass)
+	# === LEFT EXTERIOR & COZY WOOD-PANELED INTERIOR WALL (-X = -2.45) ===
+	_add_box(visual_root, Vector3(0.24, 1.15, 17.6), Vector3(-2.45, 1.82, 1.1), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.05, 13.8), Vector3(-2.30, 1.82, 2.6), _mat_int_wood) # Cozy cedar wainscoting!
+	_add_box(visual_root, Vector3(0.28, 0.26, 17.7), Vector3(-2.46, 1.95, 1.1), _mat_yellow)
+	_add_box(visual_root, Vector3(0.24, 0.62, 17.6), Vector3(-2.45, 3.82, 1.1), _mat_hull_red)
+	for mz in [-7.2, -4.1, -1.6, 0.8, 3.2, 5.4, 7.6, 9.7]:
+		_add_box(visual_root, Vector3(0.26, 1.35, 0.52), Vector3(-2.45, 2.95, mz), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.25, 16.4), Vector3(-2.45, 2.95, 1.2), _mat_glass)
 
 	# === RIGHT EXTERIOR WALL (+X = +2.45) WITH WALK-IN DOORWAY AT z in [-0.7, +0.9] ===
-	# Front section (z = -7.7 .. -0.7)
 	_add_box(visual_root, Vector3(0.24, 1.15, 7.0), Vector3(2.45, 1.82, -4.2), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.05, 3.2), Vector3(2.30, 1.82, -2.4), _mat_int_wood)
 	_add_box(visual_root, Vector3(0.28, 0.26, 7.0), Vector3(2.46, 1.95, -4.2), _mat_yellow)
 	_add_box(visual_root, Vector3(0.24, 0.62, 7.0), Vector3(2.45, 3.82, -4.2), _mat_hull_red)
-	for mz in [-7.2, -4.1, -1.0]:
-		_add_box(visual_root, Vector3(0.26, 1.35, 0.55), Vector3(2.45, 2.95, mz), _mat_hull_red)
+	for mz in [-7.2, -4.1, -1.6]:
+		_add_box(visual_root, Vector3(0.26, 1.35, 0.52), Vector3(2.45, 2.95, mz), _mat_hull_red)
 	_add_box(visual_root, Vector3(0.08, 1.25, 6.2), Vector3(2.45, 2.95, -4.1), _mat_glass)
 
-	# Rear section (z = +0.9 .. +7.9)
-	_add_box(visual_root, Vector3(0.24, 1.15, 7.0), Vector3(2.45, 1.82, 4.4), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.28, 0.26, 7.0), Vector3(2.46, 1.95, 4.4), _mat_yellow)
-	_add_box(visual_root, Vector3(0.24, 0.62, 7.0), Vector3(2.45, 3.82, 4.4), _mat_hull_red)
-	for mz in [1.15, 2.4, 5.1, 7.8]:
-		_add_box(visual_root, Vector3(0.26, 1.35, 0.55), Vector3(2.45, 2.95, mz), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.25, 6.4), Vector3(2.45, 2.95, 4.5), _mat_glass)
+	# Rear right section (z = +0.9 .. +9.9)
+	_add_box(visual_root, Vector3(0.24, 1.15, 9.0), Vector3(2.45, 1.82, 5.4), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.05, 8.6), Vector3(2.30, 1.82, 5.3), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.28, 0.26, 9.0), Vector3(2.46, 1.95, 5.4), _mat_yellow)
+	_add_box(visual_root, Vector3(0.24, 0.62, 9.0), Vector3(2.45, 3.82, 5.4), _mat_hull_red)
+	for mz in [1.15, 3.2, 5.4, 7.6, 9.7]:
+		_add_box(visual_root, Vector3(0.26, 1.35, 0.52), Vector3(2.45, 2.95, mz), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.25, 8.4), Vector3(2.45, 2.95, 5.4), _mat_glass)
 
-	# Doorway header above entry hatch (z in [-0.7, +0.9])
+	# Doorway header & Exterior Boarding Steps
 	_add_box(visual_root, Vector3(0.28, 0.62, 1.65), Vector3(2.45, 3.82, 0.1), _mat_hull_red)
-	# Exterior Boarding Steps leading up to the entry door!
 	_add_box(visual_root, Vector3(0.55, 0.12, 1.5), Vector3(2.85, 0.85, 0.1), _mat_dark_metal)
 	_add_box(visual_root, Vector3(0.55, 0.12, 1.5), Vector3(3.15, 0.45, 0.1), _mat_dark_metal)
 
@@ -319,153 +329,187 @@ func _build_walkable_hull_and_rooms() -> void:
 	_add_box(door_pivot, Vector3(0.16, 2.25, 1.56), Vector3(0.0, 1.12, 0.78), _mat_hull_red)
 	_add_box(door_pivot, Vector3(0.20, 0.26, 1.58), Vector3(0.0, 0.70, 0.78), _mat_yellow)
 	_add_box(door_pivot, Vector3(0.18, 0.72, 0.76), Vector3(0.0, 1.58, 0.78), _mat_glass)
-	_add_box(door_pivot, Vector3(0.28, 0.14, 0.26), Vector3(0.04, 1.05, 1.38), _mat_rim) # Steel handle
+	_add_box(door_pivot, Vector3(0.28, 0.14, 0.26), Vector3(0.04, 1.05, 1.38), _mat_rim)
 
 	# === ROOF DECK & ELEVATED CONTROL CABIN ===
-	# Main roof over Living, Dining, Sleeping, Storage (z = -4.2 .. +8.1)
-	_add_box(visual_root, Vector3(5.12, 0.24, 12.3), Vector3(0.0, 4.15, 1.95), _mat_hull_red)
-	# Elevated Cockpit Roof (z = -7.6 .. -4.0)
+	_add_box(visual_root, Vector3(5.12, 0.24, 14.3), Vector3(0.0, 4.15, 2.95), _mat_hull_red)
+	# Warm wooden interior ceiling rafters (adds super cozy expedition cabin depth!)
+	for rz in [-3.4, -2.2, -1.0, 0.4, 1.8, 3.8, 6.2, 8.4]:
+		_add_box(visual_root, Vector3(4.5, 0.10, 0.14), Vector3(0.0, 4.00, rz), _mat_int_wood)
 	_add_box(visual_root, Vector3(4.95, 0.22, 3.7), Vector3(0.0, 4.78, -5.8), _mat_hull_red)
-	# Cockpit side risers connecting main roof to elevated roof
 	_add_box(visual_root, Vector3(0.24, 0.75, 3.6), Vector3(-2.38, 4.35, -5.8), _mat_hull_red)
 	_add_box(visual_root, Vector3(0.24, 0.75, 3.6), Vector3(2.38, 4.35, -5.8), _mat_hull_red)
 	_add_box(visual_root, Vector3(4.95, 0.75, 0.22), Vector3(0.0, 4.45, -4.02), _mat_hull_red)
 
-	# 3 Iconic Front Panoramic Clear Glass Windshields + Crimson Pillars!
+	# 3 Front Panoramic Windshields
 	for px in [-2.35, -0.82, 0.82, 2.35]:
 		_add_box(visual_root, Vector3(0.22, 1.95, 0.25), Vector3(px, 3.72, -7.62), _mat_hull_red, Vector3(-12, 0, 0))
 	_add_box(visual_root, Vector3(4.7, 1.75, 0.08), Vector3(0.0, 3.72, -7.62), _mat_glass, Vector3(-12, 0, 0))
-	# White double expedition brow stripes on cabin nose!
 	_add_box(visual_root, Vector3(5.04, 0.09, 0.35), Vector3(0.0, 2.75, -7.82), _mat_int_white)
 	_add_box(visual_root, Vector3(5.04, 0.07, 0.35), Vector3(0.0, 2.55, -7.82), _mat_int_white)
 
 	# Roof Cargo Rails, Antenna & Twin Exhausts
-	_add_box(visual_root, Vector3(0.08, 0.24, 10.5), Vector3(-2.25, 4.38, 1.8), _mat_dark_metal)
-	_add_box(visual_root, Vector3(0.08, 0.24, 10.5), Vector3(2.25, 4.38, 1.8), _mat_dark_metal)
+	_add_box(visual_root, Vector3(0.08, 0.24, 12.6), Vector3(-2.25, 4.38, 2.8), _mat_dark_metal)
+	_add_box(visual_root, Vector3(0.08, 0.24, 12.6), Vector3(2.25, 4.38, 2.8), _mat_dark_metal)
 	_add_cyl(visual_root, 0.045, 2.8, Vector3(-1.85, 5.5, -3.2), _mat_rim)
 	for ex in [-2.05, 2.05]:
 		_add_cyl(visual_root, 0.11, 1.4, Vector3(ex, 4.65, -3.5), _mat_dark_metal)
-	# Twin Front Headlight Housings
 	for hx in [-1.55, 1.55]:
 		_add_cyl(visual_root, 0.26, 0.32, Vector3(hx, 2.15, -8.25), _mat_rim, Vector3(90, 0, 0))
 		_add_cyl(visual_root, 0.20, 0.10, Vector3(hx, 2.15, -8.38), _mat_dash_glow, Vector3(90, 0, 0))
-	# Red Roof Beacon
 	var mat_beacon := StandardMaterial3D.new()
 	mat_beacon.albedo_color = Color(1.0, 0.22, 0.12)
 	mat_beacon.emission_enabled = true
 	mat_beacon.emission = Color(1.0, 0.18, 0.08)
-	mat_beacon.emission_energy_multiplier = 2.4
+	mat_beacon.emission_energy_multiplier = 2.8
 	_add_cyl(visual_root, 0.20, 0.30, Vector3(0.0, 5.02, -5.8), mat_beacon)
 
 	# ==========================================================
-	# 5 WALKABLE INTERIOR ROOMS (Connected by Open Center Hallway!)
+	# 7 ULTRA-COZY WALKABLE EXPEDITION ROOMS!
 	# ==========================================================
-	# Interior room partition frames (open center doorway width 1.5m + crisp Thai room signs!)
 	var door_signs := [
-		{"z": -3.95, "fwd": "ห้องขับรถ (COCKPIT)", "back": "ห้องนั่งเล่น"},
-		{"z": -0.75, "fwd": "ห้องนั่งเล่น (LIVING)", "back": "ห้องอาหารและครัว"},
-		{"z": 2.35,  "fwd": "ห้องอาหาร (DINING)", "back": "ห้องนอน"},
-		{"z": 5.10,  "fwd": "ห้องนอน (SLEEPING)", "back": "ห้องเก็บเสบียงและช่าง"},
+		{"z": -3.95, "fwd": "ห้องขับรถ (COCKPIT)", "back": "ห้องแผนที่และวิทยุ"},
+		{"z": -1.65, "fwd": "ห้องแผนที่และวิทยุ (CHART)", "back": "ห้องนั่งเล่นและเตาผิง"},
+		{"z": 0.90,  "fwd": "ห้องนั่งเล่นและเตาผิง (LOUNGE)", "back": "ห้องครัวและอาหาร"},
+		{"z": 3.25,  "fwd": "ห้องครัวและอาหาร (GALLEY)", "back": "ห้องนอนพักผ่อน"},
+		{"z": 5.45,  "fwd": "ห้องนอนพักผ่อน (BUNK)", "back": "ห้องพยาบาลและแล็บน้ำแข็ง"},
+		{"z": 7.55,  "fwd": "ห้องพยาบาลและแล็บ (MEDBAY)", "back": "ห้องช่างและคลังเสบียง"},
 	]
 	for ds in door_signs:
 		var bz: float = ds["z"]
 		_add_box(visual_root, Vector3(1.55, 2.75, 0.12), Vector3(-1.55, 2.65, bz), _mat_int_wall)
 		_add_box(visual_root, Vector3(1.55, 2.75, 0.12), Vector3(1.55, 2.65, bz), _mat_int_wall)
-		_add_box(visual_root, Vector3(1.65, 0.45, 0.12), Vector3(0.0, 3.82, bz), _mat_int_wall)
+		# Warm wood door trim molding framing each doorway!
+		_add_box(visual_root, Vector3(0.10, 2.45, 0.16), Vector3(-0.76, 2.50, bz), _mat_int_wood)
+		_add_box(visual_root, Vector3(0.10, 2.45, 0.16), Vector3(0.76, 2.50, bz), _mat_int_wood)
+		_add_box(visual_root, Vector3(1.68, 0.45, 0.12), Vector3(0.0, 3.82, bz), _mat_int_wall)
 		_add_room_sign(ds["fwd"], Vector3(0.0, 3.82, bz + 0.09), 0.0)
 		_add_room_sign(ds["back"], Vector3(0.0, 3.82, bz - 0.09), 180.0)
 
-	# Exterior Doorway Sign so player sees the Cruiser boarding door immediately!
 	_add_room_sign("ประตูขึ้นรถ SNOW CRUISER", Vector3(2.65, 3.82, 0.1), 90.0)
 
-	# --- ROOM 1: ห้องขับรถล้ำสมัย (FUTURISTIC SCI-FI CONTROL COCKPIT: z = -7.5 .. -4.0, floor y = 2.05) ---
+	# --- ROOM 1: ห้องขับรถล้ำสมัย (SCI-FI COCKPIT: z = -7.5 .. -4.0) ---
 	_add_box(visual_root, Vector3(4.6, 0.18, 3.55), Vector3(0.0, 1.96, -5.75), _mat_int_floor)
-	# 3 interior stairs stepping up from Living Room to Cockpit
 	_add_box(visual_root, Vector3(1.4, 0.26, 0.36), Vector3(0.0, 1.38, -3.55), _mat_int_wood)
 	_add_box(visual_root, Vector3(1.4, 0.26, 0.36), Vector3(0.0, 1.64, -3.85), _mat_int_wood)
 	_add_box(visual_root, Vector3(1.4, 0.26, 0.36), Vector3(0.0, 1.90, -4.15), _mat_int_wood)
-
 	_build_scifi_cockpit_console()
-
-	# Driver (center panoramic view) & Navigator Captain Chairs
 	for cx in [0.0, 1.38]:
 		_add_box(visual_root, Vector3(0.68, 0.14, 0.62), Vector3(cx, 2.52, -5.58), _mat_int_sofa)
 		_add_box(visual_root, Vector3(0.68, 0.78, 0.14), Vector3(cx, 2.92, -5.28), _mat_int_sofa)
-		_add_box(visual_root, Vector3(0.42, 0.20, 0.14), Vector3(cx, 3.38, -5.28), _mat_dark_metal) # Headrest
+		_add_box(visual_root, Vector3(0.42, 0.20, 0.14), Vector3(cx, 3.38, -5.28), _mat_dark_metal)
 		_add_cyl(visual_root, 0.09, 0.45, Vector3(cx, 2.28, -5.58), _mat_dark_metal)
 
-	# --- ROOM 2: ห้องนั่งเล่น (LIVING ROOM / LOUNGE: z = -3.9 .. -0.8) ---
-	# Real Poly Haven Mid-Century Lounge Chairs on Left + Low Coffee Table + Real Cast-Iron Barrel Stove Heater on Right!
-	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.55, 1.30, -2.95), Vector3(0, 75, 0), Vector3(1.05, 1.05, 1.05))
-	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.55, 1.30, -1.75), Vector3(0, 105, 0), Vector3(1.05, 1.05, 1.05))
-	_add_box(visual_root, Vector3(0.65, 0.08, 1.25), Vector3(-0.75, 1.72, -2.35), _mat_int_wood)
-	_add_cyl(visual_root, 0.10, 0.24, Vector3(-0.75, 1.88, -2.35), _mat_dash_glow)
-	# Real Poly Haven Cast-Iron Barrel Stove Heater + warm glowing firebox light!
-	_spawn_gltf(visual_root, "res://assets/models/barrel_stove/barrel_stove.gltf", Vector3(1.65, 1.30, -2.35), Vector3(0, -90, 0), Vector3(1.05, 1.05, 1.05))
-	var stove_light := OmniLight3D.new()
-	stove_light.position = Vector3(1.42, 1.75, -2.35)
-	stove_light.light_color = Color(1.0, 0.45, 0.12)
-	stove_light.light_energy = 1.6
-	stove_light.omni_range = 4.2
-	visual_root.add_child(stove_light)
+	# --- ROOM 2: ห้องแผนที่และวิทยุสื่อสาร (NAVIGATION & CHART ROOM: z = -3.95 .. -1.65) ---
+	_spawn_gltf(visual_root, "res://assets/models/modern_wooden_cabinet/modern_wooden_cabinet.gltf", Vector3(-1.72, 1.30, -2.75), Vector3(0, 90, 0), Vector3(0.85, 0.85, 0.85))
+	# Expedition Charting Desk on Right + Glowing Map Sheet + Real Architect Desk Lamp + Radio!
+	_add_box(visual_root, Vector3(0.95, 0.85, 1.85), Vector3(1.75, 1.72, -2.75), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.62, 0.03, 0.92), Vector3(1.68, 2.16, -2.75), _mat_dash_glow) # Illuminated route chart!
+	_spawn_gltf(visual_root, "res://assets/models/desk_lamp_arm_01/desk_lamp_arm_01.gltf", Vector3(1.88, 2.16, -2.20), Vector3(0, -120, 0), Vector3(1.0, 1.0, 1.0))
+	_spawn_gltf(visual_root, "res://assets/models/boombox/boombox.gltf", Vector3(1.78, 2.16, -3.35), Vector3(0, -85, 0), Vector3(1.05, 1.05, 1.05))
 
-	# --- ROOM 3: ห้องอาหารและครัว (DINING & GALLEY ROOM: z = -0.7 .. +2.3) ---
-	_add_box(visual_root, Vector3(0.92, 0.92, 2.6), Vector3(-1.82, 1.76, 0.80), _mat_int_white)
-	_add_box(visual_root, Vector3(0.58, 0.62, 2.6), Vector3(-1.98, 3.25, 0.80), _mat_int_white)
-	_add_cyl(visual_root, 0.22, 0.24, Vector3(-1.62, 2.34, 0.65), _mat_dash_glow)
-	# Real Poly Haven Wooden Dining Table & Chairs!
-	_spawn_gltf(visual_root, "res://assets/models/dining_table/dining_table.gltf", Vector3(1.52, 1.30, 1.55), Vector3(0, 90, 0), Vector3(0.62, 0.95, 0.68))
-	_spawn_gltf(visual_root, "res://assets/models/dining_chair_02/dining_chair_02.gltf", Vector3(0.92, 1.30, 1.55), Vector3(0, 90, 0), Vector3(0.95, 0.95, 0.95))
+	# --- ROOM 3: ห้องนั่งเล่นและเตาผิง (COZY HEARTH LOUNGE: z = -1.65 .. +0.90) ---
+	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, 1.30, -1.05), Vector3(0, 68, 0), Vector3(1.05, 1.05, 1.05))
+	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, 1.30, 0.15), Vector3(0, 112, 0), Vector3(1.05, 1.05, 1.05))
+	_spawn_gltf(visual_root, "res://assets/models/coffee_table_round_01/coffee_table_round_01.gltf", Vector3(-0.72, 1.30, -0.45), Vector3.ZERO, Vector3(0.85, 0.85, 0.85))
+	# Warm Cast-Iron Barrel Stove + Stacked Firewood + Real Flickering Cozy Firelight!
+	_spawn_gltf(visual_root, "res://assets/models/barrel_stove/barrel_stove.gltf", Vector3(1.62, 1.30, -1.15), Vector3(0, -100, 0), Vector3(1.05, 1.05, 1.05))
+	for lx in [1.45, 1.65, 1.85]:
+		_add_cyl(visual_root, 0.08, 0.55, Vector3(lx, 1.40, -0.58), _mat_int_wood, Vector3(90, 10, 0))
+	stove_fire_light = OmniLight3D.new()
+	stove_fire_light.position = Vector3(1.30, 1.85, -1.10)
+	stove_fire_light.light_color = Color(1.0, 0.48, 0.16)
+	stove_fire_light.light_energy = 2.4
+	stove_fire_light.omni_range = 6.5
+	stove_fire_light.shadow_enabled = not OS.has_feature("web")
+	visual_root.add_child(stove_fire_light)
 
-	# --- ROOM 4: ห้องนอน (SLEEPING QUARTERS: z = +2.4 .. +5.0) ---
-	_add_box(visual_root, Vector3(1.15, 0.22, 2.25), Vector3(-1.68, 1.66, 3.70), _mat_int_bunk)
-	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, 1.84, 2.85), _mat_int_white)
-	_add_box(visual_root, Vector3(1.15, 0.22, 2.25), Vector3(-1.68, 2.66, 3.70), _mat_int_bunk)
-	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, 2.84, 2.85), _mat_int_white)
-	for post_z in [2.62, 4.78]:
-		_add_cyl(visual_root, 0.055, 2.2, Vector3(-1.12, 2.35, post_z), _mat_int_wood)
-	# Right side: Wardrobe Shelf + Real Poly Haven Medical Box!
-	_add_box(visual_root, Vector3(0.75, 0.95, 1.35), Vector3(1.88, 1.78, 3.75), _mat_int_wood)
-	_spawn_gltf(visual_root, "res://assets/models/medical_box/medical_box.gltf", Vector3(1.75, 2.26, 3.75), Vector3(0, -90, 0), Vector3(1.25, 1.25, 1.25))
+	# --- ROOM 4: ห้องครัวและอาหาร (EXPEDITION GALLEY & DINING: z = +0.90 .. +3.25) ---
+	_add_box(visual_root, Vector3(0.92, 0.90, 2.05), Vector3(-1.82, 1.75, 2.08), _mat_int_white)
+	_add_box(visual_root, Vector3(0.96, 0.08, 2.08), Vector3(-1.82, 2.22, 2.08), _mat_int_wood) # Warm butcher-block top!
+	_add_box(visual_root, Vector3(0.56, 0.58, 2.05), Vector3(-1.98, 3.28, 2.08), _mat_int_white)
+	_add_cyl(visual_root, 0.20, 0.22, Vector3(-1.62, 2.36, 1.95), _mat_dash_glow) # Warm simmering soup pot!
+	_spawn_gltf(visual_root, "res://assets/models/dining_table/dining_table.gltf", Vector3(1.52, 1.30, 2.10), Vector3(0, 90, 0), Vector3(0.62, 0.95, 0.68))
+	_spawn_gltf(visual_root, "res://assets/models/dining_chair_02/dining_chair_02.gltf", Vector3(0.92, 1.30, 2.10), Vector3(0, 90, 0), Vector3(0.95, 0.95, 0.95))
 
-	# --- ROOM 5: ห้องเก็บเสบียงและซ่อมบำรุง (STORAGE, FUEL & MACHINE SHOP: z = +5.1 .. +7.8) ---
-	# Real Poly Haven Jerrycans, Ammo Supply Crates & Metal Tool Chest!
-	_spawn_gltf(visual_root, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(-1.55, 1.30, 6.25), Vector3(0, 15, 0), Vector3(1.35, 1.35, 1.35))
-	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(-1.15, 1.30, 5.65), Vector3(0, 35, 0), Vector3(1.25, 1.25, 1.25))
-	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(-1.65, 1.30, 5.65), Vector3(0, -15, 0), Vector3(1.25, 1.25, 1.25))
-	_spawn_gltf(visual_root, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(1.65, 1.30, 6.15), Vector3(0, -90, 0), Vector3(1.15, 1.15, 1.15))
-	# Rear Tail Center: 2 Giant Sculpted Spare Tires (using real cruiser_wheel.glb!)
+	# --- ROOM 5: ห้องนอนพักผ่อน (COZY BUNK QUARTERS: z = +3.25 .. +5.45) ---
+	_add_box(visual_root, Vector3(1.18, 0.22, 1.98), Vector3(-1.68, 1.66, 4.35), _mat_int_bunk)
+	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, 1.84, 3.60), _mat_int_white)
+	_add_box(visual_root, Vector3(1.18, 0.22, 1.98), Vector3(-1.68, 2.68, 4.35), _mat_int_bunk)
+	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, 2.86, 3.60), _mat_int_white)
+	for post_z in [3.40, 5.30]:
+		_add_cyl(visual_root, 0.055, 2.25, Vector3(-1.10, 2.38, post_z), _mat_int_wood)
+	# Warm cozy bedside sconce lamps!
+	_add_cyl(visual_root, 0.09, 0.18, Vector3(-2.15, 2.22, 3.65), _mat_dash_glow)
+	_add_cyl(visual_root, 0.09, 0.18, Vector3(-2.15, 3.22, 3.65), _mat_dash_glow)
+	_spawn_gltf(visual_root, "res://assets/models/modern_wooden_cabinet/modern_wooden_cabinet.gltf", Vector3(1.74, 1.30, 4.35), Vector3(0, -90, 0), Vector3(0.85, 0.85, 0.85))
+
+	# --- ROOM 6: ห้องพยาบาลและแล็บน้ำแข็ง (MEDBAY & ARCTIC SCIENCE LAB: z = +5.45 .. +7.55) ---
+	_add_box(visual_root, Vector3(0.88, 0.92, 1.82), Vector3(-1.80, 1.76, 6.50), _mat_int_white)
+	# Glowing Cyan Arctic Ice-Core Sample Cylinders on the Science Counter!
+	var mat_ice_sample := StandardMaterial3D.new()
+	mat_ice_sample.albedo_color = Color(0.25, 0.92, 1.0)
+	mat_ice_sample.emission_enabled = true
+	mat_ice_sample.emission = Color(0.18, 0.85, 1.0)
+	mat_ice_sample.emission_energy_multiplier = 2.2
+	for iz in [6.10, 6.50, 6.90]:
+		_add_cyl(visual_root, 0.09, 0.56, Vector3(-1.68, 2.52, iz), mat_ice_sample)
+	# Medbay First-Aid Counter & Real Poly Haven Medical Box on Right!
+	_add_box(visual_root, Vector3(0.82, 0.92, 1.65), Vector3(1.82, 1.76, 6.50), _mat_int_white)
+	_spawn_gltf(visual_root, "res://assets/models/medical_box/medical_box.gltf", Vector3(1.72, 2.24, 6.50), Vector3(0, -90, 0), Vector3(1.35, 1.35, 1.35))
+
+	# --- ROOM 7: ห้องช่าง เครื่องยนต์ดีเซล และคลังเสบียงท้ายรถ (WORKSHOP & CARGO BAY: z = +7.55 .. +9.75) ---
+	_spawn_gltf(visual_root, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(-1.55, 1.30, 8.45), Vector3(0, 15, 0), Vector3(1.65, 1.65, 1.65))
+	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(-1.12, 1.30, 7.90), Vector3(0, 35, 0), Vector3(1.30, 1.30, 1.30))
+	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(-1.65, 1.30, 7.90), Vector3(0, -15, 0), Vector3(1.30, 1.30, 1.30))
+	# Green Diesel Engine Block + Real Poly Haven Metal Tool Chest on Right!
+	_add_box(visual_root, Vector3(0.95, 0.88, 1.05), Vector3(1.78, 1.74, 8.95), _mat_int_green)
+	_spawn_gltf(visual_root, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(1.68, 1.30, 8.05), Vector3(0, -90, 0), Vector3(1.18, 1.18, 1.18))
+	# 2 Giant Sculpted Spare Tires at Tail
 	for ti in range(2):
 		var st_holder := Node3D.new()
-		st_holder.position = Vector3(0.0, 1.54 + ti * 0.56, 7.05)
+		st_holder.position = Vector3(0.0, 1.54 + ti * 0.56, 9.15)
 		visual_root.add_child(st_holder)
 		var w_inst := _spawn_gltf(st_holder, "res://assets/models/cruiser/cruiser_wheel.glb", Vector3.ZERO, Vector3(0, 0, 90), Vector3(0.56, 0.56, 0.56))
 		if w_inst:
 			spare_tire_meshes.append(w_inst)
 
-	# Real Hanging Industrial Ceiling Lamps + Warm Tungsten Lights across all 5 rooms!
-	for lz in [-5.6, -2.3, 0.8, 3.7, 6.3]:
+	# Cozy Warm Tungsten Hanging Pendant Lamps across all 7 rooms (with soft shadows on key rooms!)
+	var is_web := OS.has_feature("web")
+	var lamp_defs := [
+		{"z": -5.6, "col": Color(0.88, 0.94, 1.0), "e": 1.05, "sh": false},
+		{"z": -2.8, "col": Color(1.0, 0.78, 0.45), "e": 1.65, "sh": not is_web},
+		{"z": -0.4, "col": Color(1.0, 0.74, 0.40), "e": 1.45, "sh": false},
+		{"z": 2.1,  "col": Color(1.0, 0.80, 0.48), "e": 1.70, "sh": not is_web},
+		{"z": 4.35, "col": Color(1.0, 0.72, 0.38), "e": 1.45, "sh": false},
+		{"z": 6.5,  "col": Color(0.82, 0.96, 1.0), "e": 1.55, "sh": false},
+		{"z": 8.6,  "col": Color(1.0, 0.78, 0.46), "e": 1.60, "sh": false},
+	]
+	for ld in lamp_defs:
+		var lz: float = ld["z"]
 		var lamp_y := 3.98 if lz > -4.0 else 4.62
-		_spawn_gltf(visual_root, "res://assets/models/hanging_industrial_lamp/hanging_industrial_lamp.gltf", Vector3(0.0, lamp_y, lz), Vector3.ZERO, Vector3(0.65, 0.65, 0.65))
+		_spawn_gltf(visual_root, "res://assets/models/hanging_industrial_lamp/hanging_industrial_lamp.gltf", Vector3(0.0, lamp_y, lz), Vector3.ZERO, Vector3(0.62, 0.62, 0.62))
 		var cl := OmniLight3D.new()
-		cl.position = Vector3(0.0, lamp_y - 0.35, lz)
-		cl.light_color = Color(1.0, 0.82, 0.54)
-		cl.light_energy = 1.45
-		cl.omni_range = 6.2
+		cl.position = Vector3(0.0, lamp_y - 0.38, lz)
+		cl.light_color = ld["col"]
+		cl.light_energy = float(ld["e"])
+		cl.omni_range = 5.4
+		cl.shadow_enabled = bool(ld["sh"])
 		visual_root.add_child(cl)
 		cabin_lights.append(cl)
 
-	# Register all walkable interior interaction points (in visual_root local coordinates!)
+	# Register all 10 walkable interior interaction stations across the 7 rooms!
 	interior_interactables = [
-		{"id": "drive_seat", "pos": Vector3(-0.4, 2.8, -5.6), "radius": 2.4},
-		{"id": "heater",     "pos": Vector3(1.4, 2.0, -2.35), "radius": 2.2},
-		{"id": "galley",     "pos": Vector3(-1.3, 2.0, 0.85), "radius": 2.3},
-		{"id": "cruiser_door_in", "pos": Vector3(2.1, 2.0, 0.1), "radius": 2.1},
-		{"id": "bunk",       "pos": Vector3(-1.1, 2.0, 3.70), "radius": 2.2},
-		{"id": "medkit",     "pos": Vector3(1.3, 2.1, 3.75),  "radius": 2.1},
-		{"id": "storage",    "pos": Vector3(-1.1, 2.0, 6.10), "radius": 2.3},
-		{"id": "workbench",  "pos": Vector3(1.2, 2.0, 6.20),  "radius": 2.2},
-		{"id": "spare_tire", "pos": Vector3(0.0, 1.9, 6.95),  "radius": 2.1},
+		{"id": "drive_seat",      "pos": Vector3(0.0, 2.8, -5.6),  "radius": 2.4},
+		{"id": "radio_chart",     "pos": Vector3(1.2, 2.0, -2.75), "radius": 2.2},
+		{"id": "heater",          "pos": Vector3(1.2, 2.0, -1.05), "radius": 2.1},
+		{"id": "cruiser_door_in", "pos": Vector3(2.1, 2.0, 0.10),  "radius": 2.1},
+		{"id": "galley",          "pos": Vector3(-1.2, 2.0, 2.05), "radius": 2.2},
+		{"id": "bunk",            "pos": Vector3(-1.1, 2.0, 4.35), "radius": 2.2},
+		{"id": "medkit",          "pos": Vector3(1.2, 2.1, 6.50),  "radius": 2.2},
+		{"id": "storage",         "pos": Vector3(-1.1, 2.0, 8.20), "radius": 2.3},
+		{"id": "workbench",       "pos": Vector3(1.2, 2.0, 8.20),  "radius": 2.2},
+		{"id": "spare_tire",      "pos": Vector3(0.0, 1.9, 8.95),  "radius": 2.1},
 	]
 
 func _build_wheels() -> void:
@@ -473,8 +517,8 @@ func _build_wheels() -> void:
 	var wheel_coords := [
 		Vector3(-2.62, 1.48, -3.55), # Front Left
 		Vector3(2.62, 1.48, -3.55),  # Front Right
-		Vector3(-2.62, 1.48, 3.95),  # Rear Left
-		Vector3(2.62, 1.48, 3.95),   # Rear Right
+		Vector3(-2.62, 1.48, 5.55),  # Rear Left
+		Vector3(2.62, 1.48, 5.55),   # Rear Right
 	]
 	for i in range(4):
 		var pivot := Node3D.new()
@@ -792,21 +836,24 @@ func get_interior_floor_y(local_z: float) -> float:
 	return 1.28
 
 func get_room_name_at_local_z(local_z: float) -> String:
-	if local_z < -3.95: return "ห้องขับรถ (Control Cabin)"
-	elif local_z < -0.75: return "ห้องนั่งเล่น (Living Room)"
-	elif local_z < 2.35: return "ห้องอาหารและครัว (Dining & Galley)"
-	elif local_z < 5.10: return "ห้องนอน (Sleeping Quarters)"
-	else: return "ห้องเก็บเสบียงและช่าง (Storage & Workshop)"
+	if local_z < -3.95: return "ห้องขับรถ (Command Cockpit)"
+	elif local_z < -1.65: return "ห้องแผนที่และวิทยุ (Navigation & Radio)"
+	elif local_z < 0.90: return "ห้องนั่งเล่นและเตาผิง (Cozy Lounge)"
+	elif local_z < 3.25: return "ห้องครัวและอาหาร (Galley & Dining)"
+	elif local_z < 5.45: return "ห้องนอนพักผ่อน (Bunk Quarters)"
+	elif local_z < 7.55: return "ห้องพยาบาลและแล็บน้ำแข็ง (Medbay & Lab)"
+	else: return "ห้องช่างและคลังเสบียง (Workshop & Cargo)"
 
 func clamp_interior_walk(local_pos: Vector3) -> Vector3:
 	var p := local_pos
-	p.z = clampf(p.z, -6.25, 6.75)
-	# Constrain X inside hallway doorways at partition bulkheads!
+	p.z = clampf(p.z, -6.25, 8.75)
 	var near_bulkhead := (
 		absf(p.z - (-3.95)) < 0.34 or
-		absf(p.z - (-0.75)) < 0.34 or
-		absf(p.z - 2.35) < 0.34 or
-		absf(p.z - 5.10) < 0.34
+		absf(p.z - (-1.65)) < 0.34 or
+		absf(p.z - 0.90) < 0.34 or
+		absf(p.z - 3.25) < 0.34 or
+		absf(p.z - 5.45) < 0.34 or
+		absf(p.z - 7.55) < 0.34
 	)
 	if near_bulkhead:
 		p.x = clampf(p.x, -0.58, 0.58)
@@ -822,17 +869,20 @@ func toggle_door() -> void:
 
 func is_point_inside_exterior_box(world_p: Vector3) -> bool:
 	var lp := visual_root.to_local(world_p)
-	return absf(lp.x) < 2.85 and absf(lp.z) < 8.4
+	return absf(lp.x) < 2.85 and lp.z > -8.6 and lp.z < 10.6
 
 func push_outside_hull(world_p: Vector3) -> Vector3:
 	var lp := visual_root.to_local(world_p)
-	if absf(lp.x) < 2.85 and absf(lp.z) < 8.4:
+	if absf(lp.x) < 2.85 and lp.z > -8.6 and lp.z < 10.6:
 		var dx := 2.95 - absf(lp.x)
-		var dz := 8.5 - absf(lp.z)
-		if dx < dz:
+		var dz_front := absf(lp.z - (-8.7))
+		var dz_back := absf(lp.z - 10.7)
+		if dx < minf(dz_front, dz_back):
 			lp.x = 2.95 * (1.0 if lp.x >= 0.0 else -1.0)
+		elif dz_front < dz_back:
+			lp.z = -8.7
 		else:
-			lp.z = 8.5 * (1.0 if lp.z >= 0.0 else -1.0)
+			lp.z = 10.7
 		var wp := visual_root.to_global(lp)
 		wp.y = world_p.y
 		return wp
@@ -895,7 +945,11 @@ func _process(delta: float) -> void:
 		door_angle = lerpf(door_angle, target_d, delta * 7.5)
 		door_pivot.rotation.y = door_angle
 
-	# Heater grille glow brightness
+	# Cozy flickering stove firelight reacting dynamically to Heater Level!
+	var t_f := Time.get_ticks_msec() * 0.001
+	if stove_fire_light:
+		var flk := 0.85 + 0.15 * sin(t_f * 13.0) + 0.08 * cos(t_f * 23.0)
+		stove_fire_light.light_energy = (0.35 + float(GameState.heater_level) * 0.95) * flk
 	if heater_glow_mat:
 		heater_glow_mat.emission_energy_multiplier = float(GameState.heater_level) * 1.15
 
