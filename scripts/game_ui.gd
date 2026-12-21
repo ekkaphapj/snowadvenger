@@ -8,6 +8,7 @@ var _font_bold: Font
 var _frost_rect: TextureRect
 var _crosshair: ColorRect
 var _title_panel: Control
+var _btn_start: Button
 var _hud_root: Control
 var _end_panel: Control
 
@@ -155,14 +156,25 @@ func _build_title_screen() -> void:
 	spacer.custom_minimum_size = Vector2(0, 6)
 	vb.add_child(spacer)
 
-	var btn_start := _make_button("  เริ่มภารกิจ ณ ศูนย์วิจัย Alpha  >>  ", Color(0.74, 0.16, 0.18), 19)
-	btn_start.pressed.connect(func():
+	_btn_start = _make_button("  กำลังเตรียมภูมิประเทศแอนตาร์กติกา...  ", Color(0.74, 0.16, 0.18), 19)
+	_btn_start.disabled = true
+	_btn_start.pressed.connect(func():
 		AudioManager.play_sfx("click")
 		GameState.start_new_expedition()
 		if not GameState.mobile_controls_enabled:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	)
-	vb.add_child(btn_start)
+	vb.add_child(_btn_start)
+
+func set_world_load_progress(pct: float, is_ready: bool) -> void:
+	if not _btn_start:
+		return
+	if is_ready:
+		_btn_start.disabled = false
+		_btn_start.text = "  เริ่มภารกิจ ณ ศูนย์วิจัย Alpha  >>  "
+	else:
+		_btn_start.disabled = true
+		_btn_start.text = "  กำลังเตรียมภูมิประเทศแอนตาร์กติกา... %d%%  " % int(roundf(clampf(pct, 0.0, 0.99) * 100.0))
 
 func _build_hud() -> void:
 	_hud_root = Control.new()
@@ -435,7 +447,7 @@ func _apply_mobile_layout() -> void:
 			_notif_box.anchor_left = 1.0; _notif_box.anchor_right = 1.0
 			_notif_box.anchor_top = 0.0; _notif_box.anchor_bottom = 0.0
 			_notif_box.offset_left = -430.0; _notif_box.offset_right = -16.0
-			_notif_box.offset_top = 16.0; _notif_box.offset_bottom = 240.0
+			_notif_box.offset_top = 108.0; _notif_box.offset_bottom = 320.0
 
 func _build_end_screen() -> void:
 	_end_panel = Control.new()
@@ -599,9 +611,9 @@ func _update_hud() -> void:
 			ht_names[GameState.heater_level], "เปิด" if GameState.headlights_on else "ปิด", GameState.flares
 		]
 	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
-		_lbl_mode_title.text = "เดินสำรวจภายใน Snow Cruiser"
+		_lbl_mode_title.text = "เดินสำรวจรถ Snow Cruiser (2 ชั้น)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดินระหว่าง 7 ห้อง | E: โต้ตอบ/นั่งขับรถ/เปิดประตู\nหน้า: ขับรถ→แผนที่→นั่งเล่น→ครัว→นอน→แล็บ/ยา→ท้าย: ช่าง/เสบียง"
+		_lbl_controls_hint.text = "WASD: เดินขึ้นลงบันได | E: เปิด-ปิดประตูทุกห้อง/โต้ตอบ\nชั้น 1: เครื่อง/ครัว/แล็บ/เสบียง+ยาง | ชั้น 2: ขับรถ/แผนที่/นั่งเล่น/นอน"
 	else:
 		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"

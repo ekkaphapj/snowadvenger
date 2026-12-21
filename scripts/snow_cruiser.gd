@@ -31,11 +31,21 @@ var snow_spray_l: GPUParticles3D
 var snow_spray_r: GPUParticles3D
 var exhaust_particles: GPUParticles3D
 
-# Driving / Title Camera (Player owns its own camera when on foot!)
+# 7 Animated Interior Room Doors: { id, name, deck, z, x_center, pivot, open, angle }
+var interior_doors: Array[Dictionary] = []
+# Solid Interior Obstacles per deck so player NEVER clips through spare tires or furniture!
+# Box: { deck, min_x, max_x, min_z, max_z }
+var interior_box_colliders: Array[Dictionary] = []
+# Circle: { deck, x, z, r, check_tires }
+var interior_circle_colliders: Array[Dictionary] = []
+# Interactive stations inside the 2 decks
+var interior_interactables: Array[Dictionary] = []
+
+# Driving / Title Camera
 var camera: Camera3D
 var cam_yaw_offset: float = 0.0
 var cam_pitch_deg: float = 15.0
-var cam_distance: float = 19.0
+var cam_distance: float = 21.5
 var _mouse_dragging: bool = false
 
 # Snow tracks system
@@ -50,7 +60,6 @@ var _mat_hull_red: Material
 var _mat_yellow: StandardMaterial3D
 var _mat_glass: StandardMaterial3D
 var _mat_dash_glow: StandardMaterial3D
-var _mat_tire: StandardMaterial3D
 var _mat_rim: StandardMaterial3D
 var _mat_dark_metal: StandardMaterial3D
 var _mat_int_wall: StandardMaterial3D
@@ -61,10 +70,10 @@ var _mat_int_rug: StandardMaterial3D
 var _mat_int_bunk: StandardMaterial3D
 var _mat_int_sofa: StandardMaterial3D
 var _mat_int_white: StandardMaterial3D
-var _mat_crate: StandardMaterial3D
+var _mat_door_wood: StandardMaterial3D
 
-# Walkable Interior Interactables (local to visual_root!)
-var interior_interactables: Array[Dictionary] = []
+const DECK1_Y: float = 1.28
+const DECK2_Y: float = 3.85
 
 func _ready() -> void:
 	_create_materials()
@@ -72,7 +81,7 @@ func _ready() -> void:
 	visual_root.name = "VisualRoot"
 	add_child(visual_root)
 
-	_build_walkable_hull_and_rooms()
+	_build_double_decker_hull_and_rooms()
 	_build_wheels()
 	_build_lights_and_particles()
 	_build_camera()
@@ -90,7 +99,6 @@ func _ready() -> void:
 	GameState.touch_lights_pressed.connect(_on_touch_lights)
 
 func _create_materials() -> void:
-	# Real photographed Poly Haven 1K PBR Materials!
 	var metal_nor = load("res://assets/pbr/metal_plate/nor.jpg")
 	var metal_rough = load("res://assets/pbr/metal_plate/rough.jpg")
 	var wood_diff = load("res://assets/pbr/brown_planks_05/diff.jpg")
@@ -100,7 +108,6 @@ func _create_materials() -> void:
 	var leather_nor = load("res://assets/pbr/brown_leather/nor.jpg")
 	var leather_rough = load("res://assets/pbr/brown_leather/rough.jpg")
 
-	# Realistic Frosted Snow-Dusted Painted Metal Shader for the Snow Cruiser Exterior!
 	var hull_shader_mat := ShaderMaterial.new()
 	hull_shader_mat.shader = load("res://assets/shaders/cruiser_metal.gdshader")
 	hull_shader_mat.set_shader_parameter("paint_color", Color(0.54, 0.07, 0.09))
@@ -111,16 +118,17 @@ func _create_materials() -> void:
 
 	_mat_yellow = StandardMaterial3D.new()
 	_mat_yellow.albedo_color = Color(0.88, 0.66, 0.12)
-	_mat_yellow.normal_enabled = true
-	if metal_nor: _mat_yellow.normal_texture = metal_nor
-	_mat_yellow.normal_scale = 0.45
+	if metal_nor:
+		_mat_yellow.normal_enabled = true
+		_mat_yellow.normal_texture = metal_nor
+		_mat_yellow.normal_scale = 0.45
 	_mat_yellow.roughness = 0.45
 	_mat_yellow.metallic = 0.25
 	_mat_yellow.uv1_triplanar = true
 	_mat_yellow.uv1_scale = Vector3(0.5, 0.5, 0.5)
 
 	_mat_glass = StandardMaterial3D.new()
-	_mat_glass.albedo_color = Color(0.76, 0.88, 0.96, 0.11)
+	_mat_glass.albedo_color = Color(0.76, 0.88, 0.96, 0.12)
 	_mat_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_glass.roughness = 0.04
 	_mat_glass.metallic = 0.18
@@ -137,10 +145,6 @@ func _create_materials() -> void:
 	heater_glow_mat.emission_enabled = true
 	heater_glow_mat.emission = Color(1.0, 0.36, 0.06)
 	heater_glow_mat.emission_energy_multiplier = 1.8
-
-	_mat_tire = StandardMaterial3D.new()
-	_mat_tire.albedo_color = Color(0.13, 0.14, 0.15)
-	_mat_tire.roughness = 0.90
 
 	_mat_rim = StandardMaterial3D.new()
 	_mat_rim.albedo_color = Color(0.64, 0.68, 0.72)
@@ -160,11 +164,11 @@ func _create_materials() -> void:
 	_mat_dark_metal.uv1_triplanar = true
 
 	_mat_int_wall = StandardMaterial3D.new()
-	_mat_int_wall.albedo_color = Color(0.62, 0.66, 0.64)
+	_mat_int_wall.albedo_color = Color(0.66, 0.68, 0.64)
 	if metal_nor:
 		_mat_int_wall.normal_enabled = true
 		_mat_int_wall.normal_texture = metal_nor
-		_mat_int_wall.normal_scale = 0.25
+		_mat_int_wall.normal_scale = 0.22
 	_mat_int_wall.roughness = 0.72
 	_mat_int_wall.uv1_triplanar = true
 	_mat_int_wall.uv1_scale = Vector3(0.5, 0.5, 0.5)
@@ -195,8 +199,17 @@ func _create_materials() -> void:
 	_mat_int_wood.uv1_triplanar = true
 	_mat_int_wood.uv1_scale = Vector3(0.42, 0.42, 0.42)
 
+	_mat_door_wood = StandardMaterial3D.new()
+	if wood_diff: _mat_door_wood.albedo_texture = wood_diff
+	if wood_nor:
+		_mat_door_wood.normal_enabled = true
+		_mat_door_wood.normal_texture = wood_nor
+	_mat_door_wood.albedo_color = Color(0.82, 0.66, 0.50)
+	_mat_door_wood.roughness = 0.55
+	_mat_door_wood.uv1_triplanar = true
+
 	_mat_int_rug = StandardMaterial3D.new()
-	_mat_int_rug.albedo_color = Color(0.46, 0.18, 0.14) # Warm woven wool expedition runner rug!
+	_mat_int_rug.albedo_color = Color(0.46, 0.17, 0.14)
 	if leather_nor:
 		_mat_int_rug.normal_enabled = true
 		_mat_int_rug.normal_texture = leather_nor
@@ -227,11 +240,6 @@ func _create_materials() -> void:
 		_mat_int_white.normal_scale = 0.22
 	_mat_int_white.roughness = 0.46
 
-	_mat_crate = StandardMaterial3D.new()
-	if wood_diff: _mat_crate.albedo_texture = wood_diff
-	_mat_crate.albedo_color = Color(0.90, 0.78, 0.62)
-	_mat_crate.roughness = 0.72
-
 func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -249,7 +257,7 @@ func _add_cyl(parent: Node3D, radius: float, height: float, pos: Vector3, mat: M
 	cm.top_radius = radius
 	cm.bottom_radius = radius
 	cm.height = height
-	cm.radial_segments = 24
+	cm.radial_segments = 20
 	mi.mesh = cm
 	mi.material_override = mat
 	mi.position = pos
@@ -278,219 +286,356 @@ func _apply_pbr_to_curved_shell(node: Node) -> void:
 	for c in node.get_children():
 		_apply_pbr_to_curved_shell(c)
 
-func _build_walkable_hull_and_rooms() -> void:
-	# Mount sculpted smooth high-poly curved icebreaker prow, extended rear cowl, curved wheel arches & roof fairings!
+func _add_room_sign(txt: String, pos: Vector3, yaw_deg: float) -> void:
+	var lb := Label3D.new()
+	lb.text = txt
+	lb.font = load("res://assets/fonts/ui_bold.ttf")
+	lb.font_size = 28
+	lb.pixel_size = 0.0075
+	lb.modulate = Color(1.0, 0.92, 0.56)
+	lb.outline_size = 6
+	lb.outline_modulate = Color(0.06, 0.10, 0.16)
+	lb.position = pos
+	lb.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	visual_root.add_child(lb)
+
+func _add_partition_with_door(door_id: String, door_name: String, deck: int, bz: float, fwd_sign: String, back_sign: String, door_x: float = 0.0) -> void:
+	var floor_y := DECK1_Y if deck == 1 else DECK2_Y
+	var wall_h := 2.45
+	var door_w := 1.18
+	var door_h := 2.12
+
+	# Left & Right solid partition walls around doorway centered at door_x
+	var left_edge := -2.35
+	var right_edge := 2.35
+	var d_left := door_x - door_w * 0.5
+	var d_right := door_x + door_w * 0.5
+
+	var lw := d_left - left_edge
+	if lw > 0.08:
+		_add_box(visual_root, Vector3(lw, wall_h, 0.12), Vector3(left_edge + lw * 0.5, floor_y + wall_h * 0.5, bz), _mat_int_wall)
+	var rw := right_edge - d_right
+	if rw > 0.08:
+		_add_box(visual_root, Vector3(rw, wall_h, 0.12), Vector3(d_right + rw * 0.5, floor_y + wall_h * 0.5, bz), _mat_int_wall)
+
+	# Door header & cozy wooden frame trim
+	var hdr_h := wall_h - door_h
+	_add_box(visual_root, Vector3(door_w + 0.14, hdr_h, 0.14), Vector3(door_x, floor_y + door_h + hdr_h * 0.5, bz), _mat_int_wall)
+	_add_box(visual_root, Vector3(0.09, door_h, 0.16), Vector3(d_left, floor_y + door_h * 0.5, bz), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.09, door_h, 0.16), Vector3(d_right, floor_y + door_h * 0.5, bz), _mat_int_wood)
+
+	# Signs on both sides of doorway
+	_add_room_sign(fwd_sign, Vector3(door_x, floor_y + door_h + 0.16, bz + 0.09), 0.0)
+	_add_room_sign(back_sign, Vector3(door_x, floor_y + door_h + 0.16, bz - 0.09), 180.0)
+
+	# Animated Swinging Wooden Cabin Door with Porthole Glass & Brass Handle!
+	var pivot := Node3D.new()
+	pivot.position = Vector3(d_left + 0.04, floor_y, bz)
+	visual_root.add_child(pivot)
+	_add_box(pivot, Vector3(door_w - 0.08, door_h - 0.04, 0.07), Vector3((door_w - 0.08) * 0.5, (door_h - 0.04) * 0.5, 0.0), _mat_door_wood)
+	_add_box(pivot, Vector3(0.46, 0.54, 0.09), Vector3((door_w - 0.08) * 0.5, 1.48, 0.0), _mat_glass)
+	_add_box(pivot, Vector3(0.14, 0.06, 0.16), Vector3(door_w - 0.24, 1.02, 0.0), _mat_yellow) # Brass door handle
+
+	interior_doors.append({
+		"id": door_id,
+		"name": door_name,
+		"deck": deck,
+		"z": bz,
+		"x_center": door_x,
+		"half_w": door_w * 0.5,
+		"pos": Vector3(door_x, floor_y + 1.1, bz),
+		"pivot": pivot,
+		"open": false,
+		"angle": 0.0
+	})
+
+func _add_solid_box(deck: int, min_x: float, max_x: float, min_z: float, max_z: float) -> void:
+	interior_box_colliders.append({"deck": deck, "min_x": min_x, "max_x": max_x, "min_z": min_z, "max_z": max_z})
+
+func _build_double_decker_hull_and_rooms() -> void:
+	interior_doors.clear()
+	interior_box_colliders.clear()
+	interior_circle_colliders.clear()
+	interior_interactables.clear()
+
+	# Mount sculpted smooth curved prow, curved rear tail cowl, semicircular wheel arches & upper roof fairings!
 	var shell_node := _spawn_gltf(visual_root, "res://assets/models/cruiser/cruiser_curved_shell.glb", Vector3.ZERO)
 	if shell_node:
 		_apply_pbr_to_curved_shell(shell_node)
 
-	# === LOWER SLED CHASSIS, WARM WOOD PLANK FLOOR & WOVEN CORRIDOR RUNNER RUG ===
-	_add_box(visual_root, Vector3(5.0, 0.32, 16.8), Vector3(0.0, 1.09, 1.35), _mat_hull_red)
-	_add_box(visual_root, Vector3(4.65, 0.08, 14.4), Vector3(0.0, 1.26, 2.45), _mat_int_floor)
-	_add_box(visual_root, Vector3(1.18, 0.02, 11.4), Vector3(0.0, 1.31, 2.2), _mat_int_rug) # Warm woven hallway rug!
-	_add_box(visual_root, Vector3(5.0, 2.5, 0.28), Vector3(0.0, 2.55, 9.75), _mat_hull_red)
+	# ==============================================================
+	# LOWER DECK (ชั้น 1: floor y = 1.28, ceiling y = 3.74, z = -6.0 .. +9.7)
+	# ==============================================================
+	_add_box(visual_root, Vector3(5.0, 0.30, 16.8), Vector3(0.0, 1.10, 1.45), _mat_hull_red)
+	_add_box(visual_root, Vector3(4.65, 0.08, 15.6), Vector3(0.0, 1.26, 1.85), _mat_int_floor)
+	_add_box(visual_root, Vector3(1.12, 0.02, 12.2), Vector3(0.10, 1.31, 2.2), _mat_int_rug) # Deck 1 runner rug
+	# Closed Front Lower Engine Bulkhead & Rear Hull Wall (z = +9.68, behind spare tires!)
+	_add_box(visual_root, Vector3(4.85, 2.55, 0.25), Vector3(0.0, 2.55, -6.10), _mat_hull_red)
+	_add_box(visual_root, Vector3(4.95, 2.65, 0.28), Vector3(0.0, 2.55, 9.72), _mat_hull_red)
 
-	# === LEFT EXTERIOR & COZY WOOD-PANELED INTERIOR WALL (-X = -2.45) ===
-	_add_box(visual_root, Vector3(0.24, 1.15, 17.6), Vector3(-2.45, 1.82, 1.1), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.05, 13.8), Vector3(-2.30, 1.82, 2.6), _mat_int_wood) # Cozy cedar wainscoting!
-	_add_box(visual_root, Vector3(0.28, 0.26, 17.7), Vector3(-2.46, 1.95, 1.1), _mat_yellow)
-	_add_box(visual_root, Vector3(0.24, 0.62, 17.6), Vector3(-2.45, 3.82, 1.1), _mat_hull_red)
-	for mz in [-7.2, -4.1, -1.6, 0.8, 3.2, 5.4, 7.6, 9.7]:
-		_add_box(visual_root, Vector3(0.26, 1.35, 0.52), Vector3(-2.45, 2.95, mz), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.25, 16.4), Vector3(-2.45, 2.95, 1.2), _mat_glass)
+	# Lower Deck Left Wall (-X = -2.45) + Cedar Wainscoting + Yellow Stripe + Windows
+	_add_box(visual_root, Vector3(0.24, 1.15, 16.2), Vector3(-2.45, 1.82, 1.6), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.05, 15.2), Vector3(-2.30, 1.82, 1.8), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.28, 0.26, 16.4), Vector3(-2.46, 1.95, 1.6), _mat_yellow)
+	_add_box(visual_root, Vector3(0.24, 0.56, 16.2), Vector3(-2.45, 3.55, 1.6), _mat_hull_red)
+	for mz in [-5.8, -1.65, 1.25, 4.10, 6.85, 9.55]:
+		_add_box(visual_root, Vector3(0.26, 1.15, 0.50), Vector3(-2.45, 2.85, mz), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.05, 15.0), Vector3(-2.45, 2.85, 1.8), _mat_glass)
 
-	# === RIGHT EXTERIOR WALL (+X = +2.45) WITH WALK-IN DOORWAY AT z in [-0.7, +0.9] ===
-	_add_box(visual_root, Vector3(0.24, 1.15, 7.0), Vector3(2.45, 1.82, -4.2), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.05, 3.2), Vector3(2.30, 1.82, -2.4), _mat_int_wood)
-	_add_box(visual_root, Vector3(0.28, 0.26, 7.0), Vector3(2.46, 1.95, -4.2), _mat_yellow)
-	_add_box(visual_root, Vector3(0.24, 0.62, 7.0), Vector3(2.45, 3.82, -4.2), _mat_hull_red)
-	for mz in [-7.2, -4.1, -1.6]:
-		_add_box(visual_root, Vector3(0.26, 1.35, 0.52), Vector3(2.45, 2.95, mz), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.25, 6.2), Vector3(2.45, 2.95, -4.1), _mat_glass)
+	# Lower Deck Right Wall (+X = +2.45) with Exterior Entry Doorway at z in [-0.7, +0.9]
+	_add_box(visual_root, Vector3(0.24, 1.15, 6.0), Vector3(2.45, 1.82, -3.7), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.05, 5.2), Vector3(2.30, 1.82, -3.5), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.28, 0.26, 6.0), Vector3(2.46, 1.95, -3.7), _mat_yellow)
+	_add_box(visual_root, Vector3(0.24, 0.56, 6.0), Vector3(2.45, 3.55, -3.7), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.26, 1.15, 0.50), Vector3(2.45, 2.85, -5.8), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.26, 1.15, 0.50), Vector3(2.45, 2.85, -1.65), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.05, 5.0), Vector3(2.45, 2.85, -3.5), _mat_glass)
 
-	# Rear right section (z = +0.9 .. +9.9)
-	_add_box(visual_root, Vector3(0.24, 1.15, 9.0), Vector3(2.45, 1.82, 5.4), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.05, 8.6), Vector3(2.30, 1.82, 5.3), _mat_int_wood)
-	_add_box(visual_root, Vector3(0.28, 0.26, 9.0), Vector3(2.46, 1.95, 5.4), _mat_yellow)
-	_add_box(visual_root, Vector3(0.24, 0.62, 9.0), Vector3(2.45, 3.82, 5.4), _mat_hull_red)
-	for mz in [1.15, 3.2, 5.4, 7.6, 9.7]:
-		_add_box(visual_root, Vector3(0.26, 1.35, 0.52), Vector3(2.45, 2.95, mz), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.25, 8.4), Vector3(2.45, 2.95, 5.4), _mat_glass)
+	_add_box(visual_root, Vector3(0.24, 1.15, 8.9), Vector3(2.45, 1.82, 5.35), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.05, 8.5), Vector3(2.30, 1.82, 5.35), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.28, 0.26, 8.9), Vector3(2.46, 1.95, 5.35), _mat_yellow)
+	_add_box(visual_root, Vector3(0.24, 0.56, 8.9), Vector3(2.45, 3.55, 5.35), _mat_hull_red)
+	for mz in [1.25, 4.10, 6.85, 9.55]:
+		_add_box(visual_root, Vector3(0.26, 1.15, 0.50), Vector3(2.45, 2.85, mz), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.08, 1.05, 8.3), Vector3(2.45, 2.85, 5.4), _mat_glass)
 
-	# Doorway header & Exterior Boarding Steps
-	_add_box(visual_root, Vector3(0.28, 0.62, 1.65), Vector3(2.45, 3.82, 0.1), _mat_hull_red)
+	# Exterior Entry Doorway Header, Boarding Steps & Animated Crimson Hatch
+	_add_box(visual_root, Vector3(0.28, 0.56, 1.65), Vector3(2.45, 3.55, 0.1), _mat_hull_red)
 	_add_box(visual_root, Vector3(0.55, 0.12, 1.5), Vector3(2.85, 0.85, 0.1), _mat_dark_metal)
 	_add_box(visual_root, Vector3(0.55, 0.12, 1.5), Vector3(3.15, 0.45, 0.1), _mat_dark_metal)
+	_add_room_sign("ประตูขึ้นรถ SNOW CRUISER", Vector3(2.68, 3.55, 0.1), 90.0)
 
-	# === ANIMATED HINGED CRUISER ENTRY DOOR (+X = 2.45, z = -0.7 .. +0.9) ===
 	door_pivot = Node3D.new()
 	door_pivot.position = Vector3(2.48, 1.25, -0.68)
 	visual_root.add_child(door_pivot)
-	_add_box(door_pivot, Vector3(0.16, 2.25, 1.56), Vector3(0.0, 1.12, 0.78), _mat_hull_red)
+	_add_box(door_pivot, Vector3(0.16, 2.02, 1.56), Vector3(0.0, 1.01, 0.78), _mat_hull_red)
 	_add_box(door_pivot, Vector3(0.20, 0.26, 1.58), Vector3(0.0, 0.70, 0.78), _mat_yellow)
-	_add_box(door_pivot, Vector3(0.18, 0.72, 0.76), Vector3(0.0, 1.58, 0.78), _mat_glass)
-	_add_box(door_pivot, Vector3(0.28, 0.14, 0.26), Vector3(0.04, 1.05, 1.38), _mat_rim)
+	_add_box(door_pivot, Vector3(0.18, 0.65, 0.76), Vector3(0.0, 1.48, 0.78), _mat_glass)
+	_add_box(door_pivot, Vector3(0.28, 0.14, 0.26), Vector3(0.04, 0.98, 1.38), _mat_rim)
 
-	# === ROOF DECK & ELEVATED CONTROL CABIN ===
-	_add_box(visual_root, Vector3(5.12, 0.24, 14.3), Vector3(0.0, 4.15, 2.95), _mat_hull_red)
-	# Warm wooden interior ceiling rafters (adds super cozy expedition cabin depth!)
-	for rz in [-3.4, -2.2, -1.0, 0.4, 1.8, 3.8, 6.2, 8.4]:
-		_add_box(visual_root, Vector3(4.5, 0.10, 0.14), Vector3(0.0, 4.00, rz), _mat_int_wood)
-	_add_box(visual_root, Vector3(4.95, 0.22, 3.7), Vector3(0.0, 4.78, -5.8), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.24, 0.75, 3.6), Vector3(-2.38, 4.35, -5.8), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.24, 0.75, 3.6), Vector3(2.38, 4.35, -5.8), _mat_hull_red)
-	_add_box(visual_root, Vector3(4.95, 0.75, 0.22), Vector3(0.0, 4.45, -4.02), _mat_hull_red)
+	# ==============================================================
+	# UPPER DECK FLOOR & STAIRWELL CUTOUT (ชั้น 2: floor y = 3.85, ceiling y = 6.32)
+	# Cutout for Staircase on Left Side: x in [-2.35, -0.78], z in [-2.35, +1.05]
+	# ==============================================================
+	# Front Deck 2 floor (z = -7.6 .. -2.35)
+	_add_box(visual_root, Vector3(4.85, 0.18, 5.25), Vector3(0.0, 3.76, -4.98), _mat_int_floor)
+	# Mid-Right Deck 2 floor beside stairwell (x = -0.78 .. +2.42, z = -2.35 .. +1.05)
+	_add_box(visual_root, Vector3(3.20, 0.18, 3.40), Vector3(0.82, 3.76, -0.65), _mat_int_floor)
+	# Rear Deck 2 floor (z = +1.05 .. +8.45)
+	_add_box(visual_root, Vector3(4.85, 0.18, 7.40), Vector3(0.0, 3.76, 4.75), _mat_int_floor)
+	# Rear Deck 1 Roof Cap over tail bay (z = +8.45 .. +9.75)
+	_add_box(visual_root, Vector3(4.95, 0.22, 1.35), Vector3(0.0, 3.82, 9.10), _mat_hull_red)
+	# Woven cozy runner rug on Upper Deck!
+	_add_box(visual_root, Vector3(1.05, 0.02, 7.2), Vector3(0.25, 3.87, 3.8), _mat_int_rug)
 
-	# 3 Front Panoramic Windshields
+	# === WALKABLE COZY WOODEN STAIRCASE (Deck 1 y=1.28 at z=+0.95 -> Deck 2 y=3.85 at z=-2.25) ===
+	var num_steps := 10
+	for si in range(num_steps):
+		var t := (float(si) + 0.5) / float(num_steps)
+		var sy := lerpf(DECK1_Y, DECK2_Y, t)
+		var sz := lerpf(0.95, -2.25, t)
+		_add_box(visual_root, Vector3(1.18, 0.16, 0.36), Vector3(-1.42, sy - 0.06, sz), _mat_int_wood)
+	# Warm Brass/Steel Safety Railing along Stairwell on Upper Deck (x = -0.78, z = -2.15 .. +1.05)
+	_add_box(visual_root, Vector3(0.07, 0.07, 3.30), Vector3(-0.78, DECK2_Y + 0.92, -0.55), _mat_yellow)
+	for pz in [-2.15, -1.10, 0.0, 1.05]:
+		_add_cyl(visual_root, 0.035, 0.94, Vector3(-0.78, DECK2_Y + 0.47, pz), _mat_dark_metal)
+	# Back stair guard rail on Upper Deck (z = +1.05, x = -2.25 .. -0.78)
+	_add_box(visual_root, Vector3(1.50, 0.07, 0.07), Vector3(-1.52, DECK2_Y + 0.92, 1.05), _mat_yellow)
+	_add_room_sign("บันไดขึ้นชั้น 2 (UPSTAIRS)", Vector3(-1.42, DECK1_Y + 2.25, 1.02), 0.0)
+	_add_room_sign("บันไดลงชั้น 1 (DOWNSTAIRS)", Vector3(-1.42, DECK2_Y + 1.55, -2.30), 180.0)
+	# Low cozy under-stair wooden wainscot & handrail on Deck 1 so the climbing wooden steps are clearly visible!
+	_add_box(visual_root, Vector3(0.08, 0.82, 2.55), Vector3(-0.78, DECK1_Y + 0.41, -1.02), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.08, 0.08, 2.60), Vector3(-0.78, DECK1_Y + 0.86, -1.02), _mat_yellow)
+	_add_solid_box(1, -2.35, -0.78, -2.30, 0.35)
+	# Solid railing collider on Deck 2 so player enters stairs cleanly from z = -2.35!
+	_add_solid_box(2, -0.92, -0.68, -2.10, 1.15)
+	_add_solid_box(2, -2.35, -0.78, 0.95, 1.20)
+
+	# === UPPER DECK EXTERIOR WALLS, PANORAMIC WINDOWS & ROOF (z = -7.6 .. +8.45) ===
+	for side: float in [-1.0, 1.0]:
+		var wx: float = side * 2.42
+		_add_box(visual_root, Vector3(0.22, 0.95, 16.0), Vector3(wx, DECK2_Y + 0.48, 0.45), _mat_hull_red)
+		_add_box(visual_root, Vector3(0.08, 0.88, 15.4), Vector3(side * 2.28, DECK2_Y + 0.48, 0.45), _mat_int_wood)
+		_add_box(visual_root, Vector3(0.26, 0.14, 16.1), Vector3(side * 2.44, DECK2_Y + 0.20, 0.45), _mat_int_white) # White speed stripe!
+		_add_box(visual_root, Vector3(0.22, 0.48, 16.0), Vector3(wx, DECK2_Y + 2.24, 0.45), _mat_hull_red)
+		for mz: float in [-7.4, -3.85, -1.2, 1.25, 4.85, 8.25]:
+			_add_box(visual_root, Vector3(0.24, 1.15, 0.48), Vector3(wx, DECK2_Y + 1.48, mz), _mat_hull_red)
+		_add_box(visual_root, Vector3(0.08, 1.12, 15.2), Vector3(wx, DECK2_Y + 1.48, 0.45), _mat_glass)
+
+	# Upper Deck Rear Observation Wall (z = +8.40) with Panoramic Rear Window!
+	_add_box(visual_root, Vector3(4.85, 0.95, 0.24), Vector3(0.0, DECK2_Y + 0.48, 8.40), _mat_hull_red)
+	_add_box(visual_root, Vector3(4.85, 0.48, 0.24), Vector3(0.0, DECK2_Y + 2.24, 8.40), _mat_hull_red)
+	_add_box(visual_root, Vector3(4.55, 1.05, 0.08), Vector3(0.0, DECK2_Y + 1.48, 8.40), _mat_glass)
+
+	# Upper Deck Main Roof + Cozy Ceiling Wooden Rafters!
+	_add_box(visual_root, Vector3(4.95, 0.24, 16.2), Vector3(0.0, 6.38, 0.40), _mat_hull_red)
+	for rz in [-5.8, -3.0, -0.5, 2.2, 4.0, 6.2, 7.6]:
+		_add_box(visual_root, Vector3(4.45, 0.09, 0.14), Vector3(0.0, 6.22, rz), _mat_int_wood)
+
+	# 3 Iconic Front Panoramic Clear Windshields on Upper Deck Cockpit (z = -7.65)!
 	for px in [-2.35, -0.82, 0.82, 2.35]:
-		_add_box(visual_root, Vector3(0.22, 1.95, 0.25), Vector3(px, 3.72, -7.62), _mat_hull_red, Vector3(-12, 0, 0))
-	_add_box(visual_root, Vector3(4.7, 1.75, 0.08), Vector3(0.0, 3.72, -7.62), _mat_glass, Vector3(-12, 0, 0))
-	_add_box(visual_root, Vector3(5.04, 0.09, 0.35), Vector3(0.0, 2.75, -7.82), _mat_int_white)
-	_add_box(visual_root, Vector3(5.04, 0.07, 0.35), Vector3(0.0, 2.55, -7.82), _mat_int_white)
+		_add_box(visual_root, Vector3(0.22, 2.05, 0.25), Vector3(px, DECK2_Y + 1.45, -7.62), _mat_hull_red, Vector3(-12, 0, 0))
+	_add_box(visual_root, Vector3(4.70, 1.85, 0.08), Vector3(0.0, DECK2_Y + 1.45, -7.62), _mat_glass, Vector3(-12, 0, 0))
+	# White double speed stripes across cockpit brow
+	_add_box(visual_root, Vector3(5.02, 0.09, 0.35), Vector3(0.0, DECK2_Y + 0.45, -7.82), _mat_int_white)
+	_add_box(visual_root, Vector3(5.02, 0.07, 0.35), Vector3(0.0, DECK2_Y + 0.26, -7.82), _mat_int_white)
 
-	# Roof Cargo Rails, Antenna & Twin Exhausts
-	_add_box(visual_root, Vector3(0.08, 0.24, 12.6), Vector3(-2.25, 4.38, 2.8), _mat_dark_metal)
-	_add_box(visual_root, Vector3(0.08, 0.24, 12.6), Vector3(2.25, 4.38, 2.8), _mat_dark_metal)
-	_add_cyl(visual_root, 0.045, 2.8, Vector3(-1.85, 5.5, -3.2), _mat_rim)
+	# Roof Rails, Antenna, Twin Exhausts, Headlight Housings & Crimson Roof Beacon
+	_add_box(visual_root, Vector3(0.08, 0.24, 14.5), Vector3(-2.15, 6.60, 0.6), _mat_dark_metal)
+	_add_box(visual_root, Vector3(0.08, 0.24, 14.5), Vector3(2.15, 6.60, 0.6), _mat_dark_metal)
+	_add_cyl(visual_root, 0.045, 2.8, Vector3(-1.85, 7.65, -3.2), _mat_rim)
 	for ex in [-2.05, 2.05]:
-		_add_cyl(visual_root, 0.11, 1.4, Vector3(ex, 4.65, -3.5), _mat_dark_metal)
+		_add_cyl(visual_root, 0.11, 1.5, Vector3(ex, 6.85, -3.5), _mat_dark_metal)
 	for hx in [-1.55, 1.55]:
-		_add_cyl(visual_root, 0.26, 0.32, Vector3(hx, 2.15, -8.25), _mat_rim, Vector3(90, 0, 0))
-		_add_cyl(visual_root, 0.20, 0.10, Vector3(hx, 2.15, -8.38), _mat_dash_glow, Vector3(90, 0, 0))
+		_add_cyl(visual_root, 0.26, 0.32, Vector3(hx, 2.15, -8.30), _mat_rim, Vector3(90, 0, 0))
+		_add_cyl(visual_root, 0.20, 0.10, Vector3(hx, 2.15, -8.44), _mat_dash_glow, Vector3(90, 0, 0))
 	var mat_beacon := StandardMaterial3D.new()
 	mat_beacon.albedo_color = Color(1.0, 0.22, 0.12)
 	mat_beacon.emission_enabled = true
 	mat_beacon.emission = Color(1.0, 0.18, 0.08)
 	mat_beacon.emission_energy_multiplier = 2.8
-	_add_cyl(visual_root, 0.20, 0.30, Vector3(0.0, 5.02, -5.8), mat_beacon)
+	_add_cyl(visual_root, 0.20, 0.30, Vector3(0.0, 6.65, -5.8), mat_beacon)
 
-	# ==========================================================
-	# 7 ULTRA-COZY WALKABLE EXPEDITION ROOMS!
-	# ==========================================================
-	var door_signs := [
-		{"z": -3.95, "fwd": "ห้องขับรถ (COCKPIT)", "back": "ห้องแผนที่และวิทยุ"},
-		{"z": -1.65, "fwd": "ห้องแผนที่และวิทยุ (CHART)", "back": "ห้องนั่งเล่นและเตาผิง"},
-		{"z": 0.90,  "fwd": "ห้องนั่งเล่นและเตาผิง (LOUNGE)", "back": "ห้องครัวและอาหาร"},
-		{"z": 3.25,  "fwd": "ห้องครัวและอาหาร (GALLEY)", "back": "ห้องนอนพักผ่อน"},
-		{"z": 5.45,  "fwd": "ห้องนอนพักผ่อน (BUNK)", "back": "ห้องพยาบาลและแล็บน้ำแข็ง"},
-		{"z": 7.55,  "fwd": "ห้องพยาบาลและแล็บ (MEDBAY)", "back": "ห้องช่างและคลังเสบียง"},
-	]
-	for ds in door_signs:
-		var bz: float = ds["z"]
-		_add_box(visual_root, Vector3(1.55, 2.75, 0.12), Vector3(-1.55, 2.65, bz), _mat_int_wall)
-		_add_box(visual_root, Vector3(1.55, 2.75, 0.12), Vector3(1.55, 2.65, bz), _mat_int_wall)
-		# Warm wood door trim molding framing each doorway!
-		_add_box(visual_root, Vector3(0.10, 2.45, 0.16), Vector3(-0.76, 2.50, bz), _mat_int_wood)
-		_add_box(visual_root, Vector3(0.10, 2.45, 0.16), Vector3(0.76, 2.50, bz), _mat_int_wood)
-		_add_box(visual_root, Vector3(1.68, 0.45, 0.12), Vector3(0.0, 3.82, bz), _mat_int_wall)
-		_add_room_sign(ds["fwd"], Vector3(0.0, 3.82, bz + 0.09), 0.0)
-		_add_room_sign(ds["back"], Vector3(0.0, 3.82, bz - 0.09), 180.0)
+	# ==============================================================
+	# 7 SWINGING INTERIOR ROOM DOORS (4 on Deck 1, 3 on Deck 2!)
+	# ==============================================================
+	# Deck 1 Doors (d1_engine placed at z=-2.38 completely past the staircase!)
+	_add_partition_with_door("d1_engine",  "ประตูห้องเครื่องยนต์",   1, -2.38, "ห้องเครื่องยนต์ (ENGINE)", "โถงทางเข้า/บันได", 0.35)
+	_add_partition_with_door("d1_galley",  "ประตูห้องครัวและอาหาร", 1, 1.25,  "โถงทางเข้า/บันได", "ห้องครัวและอาหาร (GALLEY)", 0.10)
+	_add_partition_with_door("d1_medbay",  "ประตูห้องพยาบาล/แล็บ",  1, 4.10,  "ห้องครัวและอาหาร", "ห้องพยาบาลและแล็บ (MEDBAY)", 0.0)
+	_add_partition_with_door("d1_cargo",   "ประตูห้องเก็บเสบียง",   1, 6.85,  "ห้องพยาบาลและแล็บ", "ห้องเก็บเสบียงและยางอะไหล่", 0.0)
 
-	_add_room_sign("ประตูขึ้นรถ SNOW CRUISER", Vector3(2.65, 3.82, 0.1), 90.0)
+	# Deck 2 Doors
+	_add_partition_with_door("d2_cockpit", "ประตูห้องขับรถ",        2, -3.85, "ห้องขับรถ (COCKPIT)", "ห้องแผนที่และบันได", 0.0)
+	_add_partition_with_door("d2_lounge",  "ประตูห้องนั่งเล่น",      2, 1.25,  "ห้องแผนที่และบันได", "ห้องนั่งเล่นชมแสงเหนือ", 0.20)
+	_add_partition_with_door("d2_bunk",    "ประตูห้องนอนชั้นบน",     2, 4.85,  "ห้องนั่งเล่นชมแสงเหนือ", "ห้องนอนชั้นบน (BUNK)", 0.0)
 
-	# --- ROOM 1: ห้องขับรถล้ำสมัย (SCI-FI COCKPIT: z = -7.5 .. -4.0) ---
-	_add_box(visual_root, Vector3(4.6, 0.18, 3.55), Vector3(0.0, 1.96, -5.75), _mat_int_floor)
-	_add_box(visual_root, Vector3(1.4, 0.26, 0.36), Vector3(0.0, 1.38, -3.55), _mat_int_wood)
-	_add_box(visual_root, Vector3(1.4, 0.26, 0.36), Vector3(0.0, 1.64, -3.85), _mat_int_wood)
-	_add_box(visual_root, Vector3(1.4, 0.26, 0.36), Vector3(0.0, 1.90, -4.15), _mat_int_wood)
-	_build_scifi_cockpit_console()
+	# ==============================================================
+	# DECK 1 FURNITURE & SOLID COLLIDERS
+	# ==============================================================
+	# 1A. Engine & Fuel Bay (Deck 1, z = -5.8 .. -2.38)
+	_add_box(visual_root, Vector3(1.15, 1.05, 2.65), Vector3(-1.55, DECK1_Y + 0.54, -4.15), _mat_int_green)
+	for cz: float in [-5.0, -4.4, -3.8, -3.2]:
+		_add_cyl(visual_root, 0.16, 0.30, Vector3(-1.55, DECK1_Y + 1.18, cz), _mat_rim)
+	_add_solid_box(1, -2.25, -0.85, -5.55, -2.75)
+	_spawn_gltf(visual_root, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(1.65, DECK1_Y + 0.02, -3.95), Vector3(0, -90, 0), Vector3(1.18, 1.18, 1.18))
+	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(1.55, DECK1_Y + 0.02, -5.05), Vector3(0, -35, 0), Vector3(1.30, 1.30, 1.30))
+	_add_solid_box(1, 1.05, 2.30, -5.45, -3.10)
+
+	# 1B. Galley Kitchen & Dining Room (Deck 1, z = +1.25 .. +4.10)
+	_add_box(visual_root, Vector3(0.92, 0.90, 2.25), Vector3(-1.82, DECK1_Y + 0.45, 2.68), _mat_int_white)
+	_add_box(visual_root, Vector3(0.96, 0.08, 2.28), Vector3(-1.82, DECK1_Y + 0.92, 2.68), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.56, 0.54, 2.25), Vector3(-1.98, DECK1_Y + 1.92, 2.68), _mat_int_white)
+	_add_cyl(visual_root, 0.20, 0.22, Vector3(-1.62, DECK1_Y + 1.06, 2.55), _mat_dash_glow)
+	_add_solid_box(1, -2.35, -1.25, 1.45, 3.90)
+	_spawn_gltf(visual_root, "res://assets/models/dining_table/dining_table.gltf", Vector3(1.55, DECK1_Y + 0.02, 2.68), Vector3(0, 90, 0), Vector3(0.62, 0.95, 0.68))
+	_spawn_gltf(visual_root, "res://assets/models/dining_chair_02/dining_chair_02.gltf", Vector3(0.96, DECK1_Y + 0.02, 2.68), Vector3(0, 90, 0), Vector3(0.95, 0.95, 0.95))
+	_add_solid_box(1, 0.85, 2.30, 2.00, 3.35)
+
+	# 1C. Medbay & Arctic Science Lab (Deck 1, z = +4.10 .. +6.85)
+	_add_box(visual_root, Vector3(0.88, 0.90, 2.05), Vector3(-1.80, DECK1_Y + 0.45, 5.48), _mat_int_white)
+	var mat_ice_sample := StandardMaterial3D.new()
+	mat_ice_sample.albedo_color = Color(0.25, 0.92, 1.0)
+	mat_ice_sample.emission_enabled = true
+	mat_ice_sample.emission = Color(0.18, 0.85, 1.0)
+	mat_ice_sample.emission_energy_multiplier = 2.2
+	for iz in [5.05, 5.48, 5.90]:
+		_add_cyl(visual_root, 0.09, 0.54, Vector3(-1.68, DECK1_Y + 1.20, iz), mat_ice_sample)
+	_add_solid_box(1, -2.35, -1.28, 4.35, 6.60)
+	_add_box(visual_root, Vector3(0.82, 0.90, 1.85), Vector3(1.82, DECK1_Y + 0.45, 5.48), _mat_int_white)
+	_spawn_gltf(visual_root, "res://assets/models/medical_box/medical_box.gltf", Vector3(1.72, DECK1_Y + 0.92, 5.48), Vector3(0, -90, 0), Vector3(1.35, 1.35, 1.35))
+	_add_solid_box(1, 1.30, 2.35, 4.45, 6.50)
+
+	# 1D. Cargo Storage & Recessed Spare Tire Bay (Deck 1, z = +6.85 .. +9.55)
+	_spawn_gltf(visual_root, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(-1.60, DECK1_Y + 0.02, 7.85), Vector3(0, 15, 0), Vector3(1.65, 1.65, 1.65))
+	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(-1.35, DECK1_Y + 0.02, 7.25), Vector3(0, 35, 0), Vector3(1.30, 1.30, 1.30))
+	_add_solid_box(1, -2.35, -0.95, 7.05, 8.45)
+	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(1.55, DECK1_Y + 0.02, 7.55), Vector3(0, -20, 0), Vector3(1.30, 1.30, 1.30))
+	_spawn_gltf(visual_root, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(1.60, DECK1_Y + 0.02, 8.20), Vector3(0, -10, 0), Vector3(1.55, 1.55, 1.55))
+	_add_solid_box(1, 1.00, 2.35, 7.20, 8.65)
+	# 2 Giant Sculpted Spare Tires SEATED 100% INSIDE REAR BAY (z=8.68, scale=0.47 -> radius=0.70m, back edge=9.38 < 9.60 wall!)
+	for ti in range(2):
+		var st_holder := Node3D.new()
+		st_holder.position = Vector3(0.0, DECK1_Y + 0.24 + ti * 0.46, 8.68)
+		visual_root.add_child(st_holder)
+		var w_inst := _spawn_gltf(st_holder, "res://assets/models/cruiser/cruiser_wheel.glb", Vector3.ZERO, Vector3(0, 0, 90), Vector3(0.47, 0.47, 0.47))
+		if w_inst:
+			spare_tire_meshes.append(w_inst)
+	# SOLID circular collider around spare tires so Explorer NEVER walks through them!
+	interior_circle_colliders.append({"deck": 1, "x": 0.0, "z": 8.68, "r": 1.04, "check_tires": true})
+
+	# ==============================================================
+	# DECK 2 FURNITURE & SOLID COLLIDERS (Upper Panoramic Level!)
+	# ==============================================================
+	# 2A. Upper Futuristic Sci-Fi Command Cockpit (Deck 2, z = -7.5 .. -3.85)
+	_build_scifi_cockpit_console(DECK2_Y)
 	for cx in [0.0, 1.38]:
-		_add_box(visual_root, Vector3(0.68, 0.14, 0.62), Vector3(cx, 2.52, -5.58), _mat_int_sofa)
-		_add_box(visual_root, Vector3(0.68, 0.78, 0.14), Vector3(cx, 2.92, -5.28), _mat_int_sofa)
-		_add_box(visual_root, Vector3(0.42, 0.20, 0.14), Vector3(cx, 3.38, -5.28), _mat_dark_metal)
-		_add_cyl(visual_root, 0.09, 0.45, Vector3(cx, 2.28, -5.58), _mat_dark_metal)
+		_add_box(visual_root, Vector3(0.68, 0.14, 0.62), Vector3(cx, DECK2_Y + 0.48, -5.58), _mat_int_sofa)
+		_add_box(visual_root, Vector3(0.68, 0.78, 0.14), Vector3(cx, DECK2_Y + 0.88, -5.28), _mat_int_sofa)
+		_add_box(visual_root, Vector3(0.42, 0.20, 0.14), Vector3(cx, DECK2_Y + 1.34, -5.28), _mat_dark_metal)
+		_add_cyl(visual_root, 0.09, 0.45, Vector3(cx, DECK2_Y + 0.24, -5.58), _mat_dark_metal)
+	_add_solid_box(2, -2.35, 2.35, -7.60, -6.25)
 
-	# --- ROOM 2: ห้องแผนที่และวิทยุสื่อสาร (NAVIGATION & CHART ROOM: z = -3.95 .. -1.65) ---
-	_spawn_gltf(visual_root, "res://assets/models/modern_wooden_cabinet/modern_wooden_cabinet.gltf", Vector3(-1.72, 1.30, -2.75), Vector3(0, 90, 0), Vector3(0.85, 0.85, 0.85))
-	# Expedition Charting Desk on Right + Glowing Map Sheet + Real Architect Desk Lamp + Radio!
-	_add_box(visual_root, Vector3(0.95, 0.85, 1.85), Vector3(1.75, 1.72, -2.75), _mat_int_wood)
-	_add_box(visual_root, Vector3(0.62, 0.03, 0.92), Vector3(1.68, 2.16, -2.75), _mat_dash_glow) # Illuminated route chart!
-	_spawn_gltf(visual_root, "res://assets/models/desk_lamp_arm_01/desk_lamp_arm_01.gltf", Vector3(1.88, 2.16, -2.20), Vector3(0, -120, 0), Vector3(1.0, 1.0, 1.0))
-	_spawn_gltf(visual_root, "res://assets/models/boombox/boombox.gltf", Vector3(1.78, 2.16, -3.35), Vector3(0, -85, 0), Vector3(1.05, 1.05, 1.05))
+	# 2B. Upper Navigation Chart Desk & Radio Landing (Deck 2, z = -3.85 .. +1.25)
+	_add_box(visual_root, Vector3(0.92, 0.85, 2.05), Vector3(1.76, DECK2_Y + 0.43, -1.65), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.62, 0.03, 0.96), Vector3(1.68, DECK2_Y + 0.87, -1.65), _mat_dash_glow)
+	_spawn_gltf(visual_root, "res://assets/models/desk_lamp_arm_01/desk_lamp_arm_01.gltf", Vector3(1.88, DECK2_Y + 0.87, -1.05), Vector3(0, -120, 0), Vector3(1.0, 1.0, 1.0))
+	_spawn_gltf(visual_root, "res://assets/models/boombox/boombox.gltf", Vector3(1.78, DECK2_Y + 0.87, -2.30), Vector3(0, -85, 0), Vector3(1.05, 1.05, 1.05))
+	_add_solid_box(2, 1.22, 2.35, -2.75, -0.55)
 
-	# --- ROOM 3: ห้องนั่งเล่นและเตาผิง (COZY HEARTH LOUNGE: z = -1.65 .. +0.90) ---
-	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, 1.30, -1.05), Vector3(0, 68, 0), Vector3(1.05, 1.05, 1.05))
-	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, 1.30, 0.15), Vector3(0, 112, 0), Vector3(1.05, 1.05, 1.05))
-	_spawn_gltf(visual_root, "res://assets/models/coffee_table_round_01/coffee_table_round_01.gltf", Vector3(-0.72, 1.30, -0.45), Vector3.ZERO, Vector3(0.85, 0.85, 0.85))
-	# Warm Cast-Iron Barrel Stove + Stacked Firewood + Real Flickering Cozy Firelight!
-	_spawn_gltf(visual_root, "res://assets/models/barrel_stove/barrel_stove.gltf", Vector3(1.62, 1.30, -1.15), Vector3(0, -100, 0), Vector3(1.05, 1.05, 1.05))
+	# 2C. Upper Panoramic Sky Lounge & Cast-Iron Hearth Stove (Deck 2, z = +1.25 .. +4.85)
+	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, DECK2_Y + 0.02, 2.30), Vector3(0, 68, 0), Vector3(1.05, 1.05, 1.05))
+	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, DECK2_Y + 0.02, 3.65), Vector3(0, 112, 0), Vector3(1.05, 1.05, 1.05))
+	_spawn_gltf(visual_root, "res://assets/models/coffee_table_round_01/coffee_table_round_01.gltf", Vector3(-0.72, DECK2_Y + 0.02, 2.98), Vector3.ZERO, Vector3(0.85, 0.85, 0.85))
+	_add_solid_box(2, -2.35, -0.35, 1.85, 4.25)
+	_spawn_gltf(visual_root, "res://assets/models/barrel_stove/barrel_stove.gltf", Vector3(1.62, DECK2_Y + 0.02, 2.60), Vector3(0, -100, 0), Vector3(1.05, 1.05, 1.05))
 	for lx in [1.45, 1.65, 1.85]:
-		_add_cyl(visual_root, 0.08, 0.55, Vector3(lx, 1.40, -0.58), _mat_int_wood, Vector3(90, 10, 0))
+		_add_cyl(visual_root, 0.08, 0.55, Vector3(lx, DECK2_Y + 0.10, 3.35), _mat_int_wood, Vector3(90, 10, 0))
+	_add_solid_box(2, 1.15, 2.35, 2.05, 3.85)
 	stove_fire_light = OmniLight3D.new()
-	stove_fire_light.position = Vector3(1.30, 1.85, -1.10)
+	stove_fire_light.position = Vector3(1.25, DECK2_Y + 0.65, 2.65)
 	stove_fire_light.light_color = Color(1.0, 0.48, 0.16)
 	stove_fire_light.light_energy = 2.4
 	stove_fire_light.omni_range = 6.5
 	stove_fire_light.shadow_enabled = not OS.has_feature("web")
 	visual_root.add_child(stove_fire_light)
 
-	# --- ROOM 4: ห้องครัวและอาหาร (EXPEDITION GALLEY & DINING: z = +0.90 .. +3.25) ---
-	_add_box(visual_root, Vector3(0.92, 0.90, 2.05), Vector3(-1.82, 1.75, 2.08), _mat_int_white)
-	_add_box(visual_root, Vector3(0.96, 0.08, 2.08), Vector3(-1.82, 2.22, 2.08), _mat_int_wood) # Warm butcher-block top!
-	_add_box(visual_root, Vector3(0.56, 0.58, 2.05), Vector3(-1.98, 3.28, 2.08), _mat_int_white)
-	_add_cyl(visual_root, 0.20, 0.22, Vector3(-1.62, 2.36, 1.95), _mat_dash_glow) # Warm simmering soup pot!
-	_spawn_gltf(visual_root, "res://assets/models/dining_table/dining_table.gltf", Vector3(1.52, 1.30, 2.10), Vector3(0, 90, 0), Vector3(0.62, 0.95, 0.68))
-	_spawn_gltf(visual_root, "res://assets/models/dining_chair_02/dining_chair_02.gltf", Vector3(0.92, 1.30, 2.10), Vector3(0, 90, 0), Vector3(0.95, 0.95, 0.95))
+	# 2D. Upper Cozy Captain's Bunk Quarters (Deck 2, z = +4.85 .. +8.25)
+	_add_box(visual_root, Vector3(1.18, 0.22, 2.15), Vector3(-1.68, DECK2_Y + 0.38, 6.55), _mat_int_bunk)
+	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, DECK2_Y + 0.56, 5.75), _mat_int_white)
+	_add_box(visual_root, Vector3(1.18, 0.22, 2.15), Vector3(-1.68, DECK2_Y + 1.38, 6.55), _mat_int_bunk)
+	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, DECK2_Y + 1.56, 5.75), _mat_int_white)
+	for post_z in [5.50, 7.60]:
+		_add_cyl(visual_root, 0.055, 2.20, Vector3(-1.10, DECK2_Y + 1.10, post_z), _mat_int_wood)
+	_add_cyl(visual_root, 0.09, 0.18, Vector3(-2.15, DECK2_Y + 0.96, 5.75), _mat_dash_glow)
+	_add_cyl(visual_root, 0.09, 0.18, Vector3(-2.15, DECK2_Y + 1.96, 5.75), _mat_dash_glow)
+	_add_solid_box(2, -2.35, -1.02, 5.38, 7.75)
+	_spawn_gltf(visual_root, "res://assets/models/modern_wooden_cabinet/modern_wooden_cabinet.gltf", Vector3(1.74, DECK2_Y + 0.02, 6.55), Vector3(0, -90, 0), Vector3(0.85, 0.85, 0.85))
+	_add_solid_box(2, 1.25, 2.35, 5.75, 7.45)
 
-	# --- ROOM 5: ห้องนอนพักผ่อน (COZY BUNK QUARTERS: z = +3.25 .. +5.45) ---
-	_add_box(visual_root, Vector3(1.18, 0.22, 1.98), Vector3(-1.68, 1.66, 4.35), _mat_int_bunk)
-	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, 1.84, 3.60), _mat_int_white)
-	_add_box(visual_root, Vector3(1.18, 0.22, 1.98), Vector3(-1.68, 2.68, 4.35), _mat_int_bunk)
-	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, 2.86, 3.60), _mat_int_white)
-	for post_z in [3.40, 5.30]:
-		_add_cyl(visual_root, 0.055, 2.25, Vector3(-1.10, 2.38, post_z), _mat_int_wood)
-	# Warm cozy bedside sconce lamps!
-	_add_cyl(visual_root, 0.09, 0.18, Vector3(-2.15, 2.22, 3.65), _mat_dash_glow)
-	_add_cyl(visual_root, 0.09, 0.18, Vector3(-2.15, 3.22, 3.65), _mat_dash_glow)
-	_spawn_gltf(visual_root, "res://assets/models/modern_wooden_cabinet/modern_wooden_cabinet.gltf", Vector3(1.74, 1.30, 4.35), Vector3(0, -90, 0), Vector3(0.85, 0.85, 0.85))
-
-	# --- ROOM 6: ห้องพยาบาลและแล็บน้ำแข็ง (MEDBAY & ARCTIC SCIENCE LAB: z = +5.45 .. +7.55) ---
-	_add_box(visual_root, Vector3(0.88, 0.92, 1.82), Vector3(-1.80, 1.76, 6.50), _mat_int_white)
-	# Glowing Cyan Arctic Ice-Core Sample Cylinders on the Science Counter!
-	var mat_ice_sample := StandardMaterial3D.new()
-	mat_ice_sample.albedo_color = Color(0.25, 0.92, 1.0)
-	mat_ice_sample.emission_enabled = true
-	mat_ice_sample.emission = Color(0.18, 0.85, 1.0)
-	mat_ice_sample.emission_energy_multiplier = 2.2
-	for iz in [6.10, 6.50, 6.90]:
-		_add_cyl(visual_root, 0.09, 0.56, Vector3(-1.68, 2.52, iz), mat_ice_sample)
-	# Medbay First-Aid Counter & Real Poly Haven Medical Box on Right!
-	_add_box(visual_root, Vector3(0.82, 0.92, 1.65), Vector3(1.82, 1.76, 6.50), _mat_int_white)
-	_spawn_gltf(visual_root, "res://assets/models/medical_box/medical_box.gltf", Vector3(1.72, 2.24, 6.50), Vector3(0, -90, 0), Vector3(1.35, 1.35, 1.35))
-
-	# --- ROOM 7: ห้องช่าง เครื่องยนต์ดีเซล และคลังเสบียงท้ายรถ (WORKSHOP & CARGO BAY: z = +7.55 .. +9.75) ---
-	_spawn_gltf(visual_root, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(-1.55, 1.30, 8.45), Vector3(0, 15, 0), Vector3(1.65, 1.65, 1.65))
-	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(-1.12, 1.30, 7.90), Vector3(0, 35, 0), Vector3(1.30, 1.30, 1.30))
-	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(-1.65, 1.30, 7.90), Vector3(0, -15, 0), Vector3(1.30, 1.30, 1.30))
-	# Green Diesel Engine Block + Real Poly Haven Metal Tool Chest on Right!
-	_add_box(visual_root, Vector3(0.95, 0.88, 1.05), Vector3(1.78, 1.74, 8.95), _mat_int_green)
-	_spawn_gltf(visual_root, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(1.68, 1.30, 8.05), Vector3(0, -90, 0), Vector3(1.18, 1.18, 1.18))
-	# 2 Giant Sculpted Spare Tires at Tail
-	for ti in range(2):
-		var st_holder := Node3D.new()
-		st_holder.position = Vector3(0.0, 1.54 + ti * 0.56, 9.15)
-		visual_root.add_child(st_holder)
-		var w_inst := _spawn_gltf(st_holder, "res://assets/models/cruiser/cruiser_wheel.glb", Vector3.ZERO, Vector3(0, 0, 90), Vector3(0.56, 0.56, 0.56))
-		if w_inst:
-			spare_tire_meshes.append(w_inst)
-
-	# Cozy Warm Tungsten Hanging Pendant Lamps across all 7 rooms (with soft shadows on key rooms!)
+	# ==============================================================
+	# WARM COZY PENDANT LAMPS ACROSS BOTH DECKS!
+	# ==============================================================
 	var is_web := OS.has_feature("web")
 	var lamp_defs := [
-		{"z": -5.6, "col": Color(0.88, 0.94, 1.0), "e": 1.05, "sh": false},
-		{"z": -2.8, "col": Color(1.0, 0.78, 0.45), "e": 1.65, "sh": not is_web},
-		{"z": -0.4, "col": Color(1.0, 0.74, 0.40), "e": 1.45, "sh": false},
-		{"z": 2.1,  "col": Color(1.0, 0.80, 0.48), "e": 1.70, "sh": not is_web},
-		{"z": 4.35, "col": Color(1.0, 0.72, 0.38), "e": 1.45, "sh": false},
-		{"z": 6.5,  "col": Color(0.82, 0.96, 1.0), "e": 1.55, "sh": false},
-		{"z": 8.6,  "col": Color(1.0, 0.78, 0.46), "e": 1.60, "sh": false},
+		# Deck 1 Lamps
+		{"y": 3.62, "z": -3.7, "col": Color(1.0, 0.78, 0.44), "e": 1.60, "sh": false},
+		{"y": 3.62, "z": -0.2, "col": Color(1.0, 0.80, 0.48), "e": 1.50, "sh": false},
+		{"y": 3.62, "z": 2.65, "col": Color(1.0, 0.80, 0.46), "e": 1.75, "sh": not is_web},
+		{"y": 3.62, "z": 5.45, "col": Color(0.82, 0.96, 1.0), "e": 1.55, "sh": false},
+		{"y": 3.62, "z": 8.20, "col": Color(1.0, 0.78, 0.46), "e": 1.65, "sh": false},
+		# Deck 2 Lamps
+		{"y": 6.26, "z": -4.6, "col": Color(0.86, 0.94, 1.0), "e": 1.15, "sh": false},
+		{"y": 6.20, "z": -1.6, "col": Color(1.0, 0.78, 0.45), "e": 1.65, "sh": false},
+		{"y": 6.20, "z": 3.00, "col": Color(1.0, 0.74, 0.40), "e": 1.55, "sh": not is_web},
+		{"y": 6.20, "z": 6.55, "col": Color(1.0, 0.72, 0.38), "e": 1.50, "sh": false},
 	]
 	for ld in lamp_defs:
+		var ly: float = ld["y"]
 		var lz: float = ld["z"]
-		var lamp_y := 3.98 if lz > -4.0 else 4.62
-		_spawn_gltf(visual_root, "res://assets/models/hanging_industrial_lamp/hanging_industrial_lamp.gltf", Vector3(0.0, lamp_y, lz), Vector3.ZERO, Vector3(0.62, 0.62, 0.62))
+		_spawn_gltf(visual_root, "res://assets/models/hanging_industrial_lamp/hanging_industrial_lamp.gltf", Vector3(0.15, ly, lz), Vector3.ZERO, Vector3(0.55, 0.55, 0.55))
 		var cl := OmniLight3D.new()
-		cl.position = Vector3(0.0, lamp_y - 0.38, lz)
+		cl.position = Vector3(0.15, ly - 0.35, lz)
 		cl.light_color = ld["col"]
 		cl.light_energy = float(ld["e"])
 		cl.omni_range = 5.4
@@ -498,27 +643,150 @@ func _build_walkable_hull_and_rooms() -> void:
 		visual_root.add_child(cl)
 		cabin_lights.append(cl)
 
-	# Register all 10 walkable interior interaction stations across the 7 rooms!
+	# Register all 10 interior stations across Deck 1 & Deck 2!
 	interior_interactables = [
-		{"id": "drive_seat",      "pos": Vector3(0.0, 2.8, -5.6),  "radius": 2.4},
-		{"id": "radio_chart",     "pos": Vector3(1.2, 2.0, -2.75), "radius": 2.2},
-		{"id": "heater",          "pos": Vector3(1.2, 2.0, -1.05), "radius": 2.1},
-		{"id": "cruiser_door_in", "pos": Vector3(2.1, 2.0, 0.10),  "radius": 2.1},
-		{"id": "galley",          "pos": Vector3(-1.2, 2.0, 2.05), "radius": 2.2},
-		{"id": "bunk",            "pos": Vector3(-1.1, 2.0, 4.35), "radius": 2.2},
-		{"id": "medkit",          "pos": Vector3(1.2, 2.1, 6.50),  "radius": 2.2},
-		{"id": "storage",         "pos": Vector3(-1.1, 2.0, 8.20), "radius": 2.3},
-		{"id": "workbench",       "pos": Vector3(1.2, 2.0, 8.20),  "radius": 2.2},
-		{"id": "spare_tire",      "pos": Vector3(0.0, 1.9, 8.95),  "radius": 2.1},
+		# Deck 1 Stations
+		{"id": "cruiser_door_in", "deck": 1, "pos": Vector3(2.0, DECK1_Y + 0.8, 0.10),   "radius": 2.1},
+		{"id": "workbench",       "deck": 1, "pos": Vector3(0.9, DECK1_Y + 0.8, -3.70),  "radius": 2.4},
+		{"id": "galley",          "deck": 1, "pos": Vector3(-0.9, DECK1_Y + 0.8, 2.65),  "radius": 2.2},
+		{"id": "medkit",          "deck": 1, "pos": Vector3(1.0, DECK1_Y + 0.8, 5.48),   "radius": 2.2},
+		{"id": "storage",         "deck": 1, "pos": Vector3(-0.8, DECK1_Y + 0.8, 7.65),  "radius": 2.2},
+		{"id": "spare_tire",      "deck": 1, "pos": Vector3(0.0, DECK1_Y + 0.8, 7.75),   "radius": 1.9},
+		# Deck 2 Stations
+		{"id": "drive_seat",      "deck": 2, "pos": Vector3(0.0, DECK2_Y + 0.8, -5.55),  "radius": 2.4},
+		{"id": "radio_chart",     "deck": 2, "pos": Vector3(1.0, DECK2_Y + 0.8, -1.65),  "radius": 2.2},
+		{"id": "heater",          "deck": 2, "pos": Vector3(1.0, DECK2_Y + 0.8, 2.65),   "radius": 2.2},
+		{"id": "bunk",            "deck": 2, "pos": Vector3(-0.8, DECK2_Y + 0.8, 6.55),  "radius": 2.2},
 	]
 
+func _build_scifi_cockpit_console(base_y: float) -> void:
+	var mat_console := StandardMaterial3D.new()
+	mat_console.albedo_color = Color(0.09, 0.11, 0.14)
+	mat_console.metallic = 0.72
+	mat_console.roughness = 0.34
+
+	var mat_cyan := StandardMaterial3D.new()
+	mat_cyan.albedo_color = Color(0.16, 0.92, 1.0)
+	mat_cyan.emission_enabled = true
+	mat_cyan.emission = Color(0.12, 0.88, 1.0)
+	mat_cyan.emission_energy_multiplier = 2.0
+
+	var mat_emerald := StandardMaterial3D.new()
+	mat_emerald.albedo_color = Color(0.20, 1.0, 0.62)
+	mat_emerald.emission_enabled = true
+	mat_emerald.emission = Color(0.16, 0.95, 0.56)
+	mat_emerald.emission_energy_multiplier = 1.9
+
+	var mat_amber := StandardMaterial3D.new()
+	mat_amber.albedo_color = Color(1.0, 0.72, 0.16)
+	mat_amber.emission_enabled = true
+	mat_amber.emission = Color(1.0, 0.65, 0.12)
+	mat_amber.emission_energy_multiplier = 1.9
+
+	var mat_red_led := StandardMaterial3D.new()
+	mat_red_led.albedo_color = Color(1.0, 0.22, 0.18)
+	mat_red_led.emission_enabled = true
+	mat_red_led.emission = Color(1.0, 0.18, 0.14)
+	mat_red_led.emission_energy_multiplier = 2.2
+
+	cockpit_led_mats = [mat_cyan, mat_emerald, mat_amber, mat_red_led]
+
+	_add_box(visual_root, Vector3(4.35, 0.72, 0.92), Vector3(0.0, base_y + 0.38, -7.02), mat_console)
+	_add_box(visual_root, Vector3(4.32, 0.14, 0.65), Vector3(0.0, base_y + 0.82, -7.08), mat_console, Vector3(24, 0, 0))
+	_add_box(visual_root, Vector3(0.75, 0.72, 1.45), Vector3(-1.82, base_y + 0.44, -6.20), mat_console, Vector3(0, 18, 0))
+	_add_box(visual_root, Vector3(0.75, 0.72, 1.45), Vector3(1.82, base_y + 0.44, -6.20), mat_console, Vector3(0, -18, 0))
+	_add_box(visual_root, Vector3(4.28, 0.028, 0.04), Vector3(0.0, base_y + 0.75, -6.56), mat_cyan)
+
+	var radar_vp := SubViewport.new()
+	radar_vp.size = Vector2i(256 if OS.has_feature("web") else 384, 256 if OS.has_feature("web") else 384)
+	radar_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	radar_vp.transparent_bg = false
+	add_child(radar_vp)
+
+	var radar_ctrl := RadarDisplay.new()
+	radar_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	radar_ctrl.position = Vector2.ZERO
+	radar_ctrl.size = Vector2(radar_vp.size.x, radar_vp.size.y)
+	radar_vp.add_child(radar_ctrl)
+
+	var mat_radar_screen := StandardMaterial3D.new()
+	mat_radar_screen.albedo_texture = radar_vp.get_texture()
+	mat_radar_screen.emission_enabled = true
+	mat_radar_screen.emission_texture = radar_vp.get_texture()
+	mat_radar_screen.emission_energy_multiplier = 1.45
+	mat_radar_screen.roughness = 0.08
+	mat_radar_screen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	_add_box(visual_root, Vector3(0.72, 0.56, 0.10), Vector3(0.0, base_y + 1.00, -6.92), mat_console, Vector3(-24, 0, 0))
+	var radar_quad := MeshInstance3D.new()
+	var rqm := QuadMesh.new()
+	rqm.size = Vector2(0.64, 0.48)
+	radar_quad.mesh = rqm
+	radar_quad.material_override = mat_radar_screen
+	radar_quad.position = Vector3(0.0, base_y + 1.01, -6.86)
+	radar_quad.rotation_degrees = Vector3(-24, 0, 0)
+	visual_root.add_child(radar_quad)
+
+	var mat_left_scr := StandardMaterial3D.new()
+	mat_left_scr.albedo_color = Color(0.04, 0.16, 0.22)
+	mat_left_scr.emission_enabled = true
+	mat_left_scr.emission = Color(0.10, 0.72, 0.92)
+	mat_left_scr.emission_energy_multiplier = 1.15
+	_add_box(visual_root, Vector3(0.92, 0.44, 0.09), Vector3(-1.02, base_y + 0.96, -6.86), mat_console, Vector3(-22, 16, 0))
+	_add_box(visual_root, Vector3(0.84, 0.36, 0.04), Vector3(-1.00, base_y + 0.97, -6.82), mat_left_scr, Vector3(-22, 16, 0))
+	for bi in range(4):
+		_add_box(visual_root, Vector3(0.62 - bi * 0.08, 0.032, 0.02), Vector3(-1.02, base_y + 1.06 - bi * 0.065, -6.79), cockpit_led_mats[bi % 3], Vector3(-22, 16, 0))
+
+	var mat_right_scr := StandardMaterial3D.new()
+	mat_right_scr.albedo_color = Color(0.14, 0.10, 0.04)
+	mat_right_scr.emission_enabled = true
+	mat_right_scr.emission = Color(0.92, 0.58, 0.14)
+	mat_right_scr.emission_energy_multiplier = 1.05
+	_add_box(visual_root, Vector3(0.92, 0.44, 0.09), Vector3(1.02, base_y + 0.96, -6.86), mat_console, Vector3(-22, -16, 0))
+	_add_box(visual_root, Vector3(0.84, 0.36, 0.04), Vector3(1.00, base_y + 0.97, -6.82), mat_right_scr, Vector3(-22, -16, 0))
+	for bi in range(5):
+		var bar_h := 0.08 + float((bi * 37) % 10) * 0.018
+		_add_box(visual_root, Vector3(0.08, bar_h, 0.02), Vector3(0.76 + bi * 0.12, base_y + 0.91, -6.78), mat_emerald if bi < 3 else mat_amber, Vector3(-22, -16, 0))
+
+	for row in range(2):
+		for col in range(14):
+			var bx := -1.55 + col * 0.24
+			if absf(bx) < 0.24:
+				continue
+			var by := base_y + 0.78 + row * 0.06
+			var bz := -6.66 - row * 0.10
+			var m_led: StandardMaterial3D = cockpit_led_mats[(col + row * 2) % cockpit_led_mats.size()]
+			_add_box(visual_root, Vector3(0.09, 0.032, 0.06), Vector3(bx, by, bz), m_led, Vector3(24, 0, 0))
+
+	for s_i in range(6):
+		_add_box(visual_root, Vector3(0.08, 0.03, 0.08), Vector3(-1.58, base_y + 0.82, -6.45 + s_i * 0.16), cockpit_led_mats[s_i % 4])
+		_add_box(visual_root, Vector3(0.08, 0.03, 0.08), Vector3(1.58, base_y + 0.82, -6.45 + s_i * 0.16), cockpit_led_mats[(s_i + 1) % 4])
+	for tx in [0.56, 0.68]:
+		_add_cyl(visual_root, 0.022, 0.28, Vector3(tx, base_y + 0.88, -6.62), _mat_rim, Vector3(-18, 0, 0))
+		_add_box(visual_root, Vector3(0.09, 0.055, 0.06), Vector3(tx, base_y + 1.01, -6.58), mat_amber)
+
+	_add_box(visual_root, Vector3(3.4, 0.24, 0.55), Vector3(0.0, base_y + 2.30, -6.92), mat_console, Vector3(28, 0, 0))
+	for oc in range(10):
+		var ox := -1.25 + oc * 0.28
+		_add_box(visual_root, Vector3(0.09, 0.03, 0.05), Vector3(ox, base_y + 2.20, -6.78), cockpit_led_mats[oc % 4], Vector3(28, 0, 0))
+
+	steering_wheel_node = Node3D.new()
+	steering_wheel_node.position = Vector3(0.0, base_y + 0.80, -6.38)
+	steering_wheel_node.rotation_degrees = Vector3(22, 0, 0)
+	visual_root.add_child(steering_wheel_node)
+	_add_box(steering_wheel_node, Vector3(0.56, 0.065, 0.055), Vector3(0.0, -0.06, 0.0), mat_console)
+	_add_box(steering_wheel_node, Vector3(0.075, 0.30, 0.06), Vector3(-0.27, 0.06, 0.0), mat_console, Vector3(0, 0, -8))
+	_add_box(steering_wheel_node, Vector3(0.075, 0.30, 0.06), Vector3(0.27, 0.06, 0.0), mat_console, Vector3(0, 0, 8))
+	_add_cyl(steering_wheel_node, 0.085, 0.06, Vector3(0.0, -0.04, 0.02), mat_cyan, Vector3(90, 0, 0))
+	_add_box(steering_wheel_node, Vector3(0.05, 0.04, 0.07), Vector3(-0.26, 0.12, 0.02), mat_amber)
+	_add_box(steering_wheel_node, Vector3(0.05, 0.04, 0.07), Vector3(0.26, 0.12, 0.02), mat_emerald)
+
 func _build_wheels() -> void:
-	# Mount 4 Sculpted High-Poly Pneumatic Giant Snow Cruiser Wheels (cruiser_wheel.glb)!
 	var wheel_coords := [
-		Vector3(-2.62, 1.48, -3.55), # Front Left
-		Vector3(2.62, 1.48, -3.55),  # Front Right
-		Vector3(-2.62, 1.48, 5.55),  # Rear Left
-		Vector3(2.62, 1.48, 5.55),   # Rear Right
+		Vector3(-2.62, 1.48, -3.55),
+		Vector3(2.62, 1.48, -3.55),
+		Vector3(-2.62, 1.48, 5.55),
+		Vector3(2.62, 1.48, 5.55),
 	]
 	for i in range(4):
 		var pivot := Node3D.new()
@@ -526,18 +794,15 @@ func _build_wheels() -> void:
 		visual_root.add_child(pivot)
 		if i < 2:
 			front_wheel_pivots.append(pivot)
-
 		var spin_node := Node3D.new()
 		pivot.add_child(spin_node)
 		wheels.append(spin_node)
-
 		_spawn_gltf(spin_node, "res://assets/models/cruiser/cruiser_wheel.glb", Vector3.ZERO)
 
 func _build_lights_and_particles() -> void:
-	# Powerful twin polar night halogen beams slicing through dark volumetric mist!
 	for hx in [-1.55, 1.55]:
 		var sl := SpotLight3D.new()
-		sl.position = Vector3(hx, 2.25, -8.45)
+		sl.position = Vector3(hx, 2.25, -8.50)
 		sl.rotation_degrees = Vector3(-8.5, 0.0, 0.0)
 		sl.light_color = Color(1.0, 0.90, 0.70)
 		sl.light_energy = 28.0
@@ -548,23 +813,22 @@ func _build_lights_and_particles() -> void:
 		visual_root.add_child(sl)
 		headlights.append(sl)
 
-	# Eerie crimson pulsing roof beacon casting red glow across night snowdrifts
 	beacon_light = OmniLight3D.new()
-	beacon_light.position = Vector3(0.0, 5.25, -5.8)
+	beacon_light.position = Vector3(0.0, 6.95, -5.8)
 	beacon_light.light_color = Color(1.0, 0.16, 0.10)
 	beacon_light.light_energy = 4.2
 	beacon_light.omni_range = 22.0
 	beacon_light.light_volumetric_fog_energy = 2.6
 	visual_root.add_child(beacon_light)
 
-	snow_spray_l = _create_snow_spray(Vector3(-2.55, 0.5, 5.5))
-	snow_spray_r = _create_snow_spray(Vector3(2.55, 0.5, 5.5))
-	exhaust_particles = _create_exhaust_particles(Vector3(-2.05, 5.45, -3.5))
+	snow_spray_l = _create_snow_spray(Vector3(-2.55, 0.5, 7.2))
+	snow_spray_r = _create_snow_spray(Vector3(2.55, 0.5, 7.2))
+	exhaust_particles = _create_exhaust_particles(Vector3(-2.05, 7.65, -3.5))
 
 func _create_snow_spray(pos: Vector3) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
 	p.position = pos
-	p.amount = 48
+	p.amount = 36
 	p.lifetime = 0.85
 	p.emitting = false
 	var pm := ParticleProcessMaterial.new()
@@ -593,7 +857,7 @@ func _create_snow_spray(pos: Vector3) -> GPUParticles3D:
 func _create_exhaust_particles(pos: Vector3) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
 	p.position = pos
-	p.amount = 22
+	p.amount = 20
 	p.lifetime = 1.4
 	p.emitting = true
 	var pm := ParticleProcessMaterial.new()
@@ -653,163 +917,18 @@ func reset_to_start(start_pos: Vector3) -> void:
 	_track_points_r.clear()
 	_last_track_pos = Vector3(9999, 0, 9999)
 	_track_mesh.clear_surfaces()
+	for d in interior_doors:
+		d["open"] = false
+		d["angle"] = 0.0
 	_update_spare_tire_visuals()
 	_snap_to_terrain(1.0)
-
-func _build_scifi_cockpit_console() -> void:
-	# Sleek wrap-around sci-fi Arctic Command Console with 3 live/glowing monitors, live 3D Radar, and 40+ backlit buttons!
-	var mat_console := StandardMaterial3D.new()
-	mat_console.albedo_color = Color(0.09, 0.11, 0.14)
-	mat_console.metallic = 0.72
-	mat_console.roughness = 0.34
-
-	var mat_cyan := StandardMaterial3D.new()
-	mat_cyan.albedo_color = Color(0.16, 0.92, 1.0)
-	mat_cyan.emission_enabled = true
-	mat_cyan.emission = Color(0.12, 0.88, 1.0)
-	mat_cyan.emission_energy_multiplier = 2.0
-
-	var mat_emerald := StandardMaterial3D.new()
-	mat_emerald.albedo_color = Color(0.20, 1.0, 0.62)
-	mat_emerald.emission_enabled = true
-	mat_emerald.emission = Color(0.16, 0.95, 0.56)
-	mat_emerald.emission_energy_multiplier = 1.9
-
-	var mat_amber := StandardMaterial3D.new()
-	mat_amber.albedo_color = Color(1.0, 0.72, 0.16)
-	mat_amber.emission_enabled = true
-	mat_amber.emission = Color(1.0, 0.65, 0.12)
-	mat_amber.emission_energy_multiplier = 1.9
-
-	var mat_red_led := StandardMaterial3D.new()
-	mat_red_led.albedo_color = Color(1.0, 0.22, 0.18)
-	mat_red_led.emission_enabled = true
-	mat_red_led.emission = Color(1.0, 0.18, 0.14)
-	mat_red_led.emission_energy_multiplier = 2.2
-
-	cockpit_led_mats = [mat_cyan, mat_emerald, mat_amber, mat_red_led]
-
-	# Main Lower Console Desk + Angled Side Wing Consoles
-	_add_box(visual_root, Vector3(4.35, 0.72, 0.92), Vector3(0.0, 2.42, -7.02), mat_console)
-	_add_box(visual_root, Vector3(4.32, 0.14, 0.65), Vector3(0.0, 2.86, -7.08), mat_console, Vector3(24, 0, 0))
-	# Angled Side Wings wrapping around cockpit!
-	_add_box(visual_root, Vector3(0.75, 0.72, 1.45), Vector3(-1.82, 2.48, -6.20), mat_console, Vector3(0, 18, 0))
-	_add_box(visual_root, Vector3(0.75, 0.72, 1.45), Vector3(1.82, 2.48, -6.20), mat_console, Vector3(0, -18, 0))
-	# Glowing Cyan Ambient Accent Strip along dashboard brow
-	_add_box(visual_root, Vector3(4.28, 0.028, 0.04), Vector3(0.0, 2.79, -6.56), mat_cyan)
-
-	# === LIVE 3D RADAR SCREEN (SubViewport -> ViewportTexture on Center Cockpit Monitor!) ===
-	var radar_vp := SubViewport.new()
-	radar_vp.size = Vector2i(384, 384)
-	radar_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	radar_vp.transparent_bg = false
-	add_child(radar_vp)
-
-	var radar_ctrl := RadarDisplay.new()
-	radar_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	radar_ctrl.position = Vector2.ZERO
-	radar_ctrl.size = Vector2(384, 384)
-	radar_vp.add_child(radar_ctrl)
-
-	var mat_radar_screen := StandardMaterial3D.new()
-	mat_radar_screen.albedo_texture = radar_vp.get_texture()
-	mat_radar_screen.emission_enabled = true
-	mat_radar_screen.emission_texture = radar_vp.get_texture()
-	mat_radar_screen.emission_energy_multiplier = 1.45
-	mat_radar_screen.roughness = 0.08
-	mat_radar_screen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-
-	# Center Radar Housing + Live Screen (Right above/beside the steering yoke!)
-	_add_box(visual_root, Vector3(0.72, 0.56, 0.10), Vector3(0.0, 3.04, -6.92), mat_console, Vector3(-24, 0, 0))
-	var radar_quad := MeshInstance3D.new()
-	var rqm := QuadMesh.new()
-	rqm.size = Vector2(0.64, 0.48)
-	radar_quad.mesh = rqm
-	radar_quad.material_override = mat_radar_screen
-	radar_quad.position = Vector3(0.0, 3.05, -6.86)
-	radar_quad.rotation_degrees = Vector3(-24, 0, 0)
-	visual_root.add_child(radar_quad)
-
-	# === LEFT & RIGHT HIGH-TECH TELEMETRY SCREENS ===
-	var mat_left_scr := StandardMaterial3D.new()
-	mat_left_scr.albedo_color = Color(0.04, 0.16, 0.22)
-	mat_left_scr.emission_enabled = true
-	mat_left_scr.emission = Color(0.10, 0.72, 0.92)
-	mat_left_scr.emission_energy_multiplier = 1.15
-	_add_box(visual_root, Vector3(0.92, 0.44, 0.09), Vector3(-1.02, 3.00, -6.86), mat_console, Vector3(-22, 16, 0))
-	_add_box(visual_root, Vector3(0.84, 0.36, 0.04), Vector3(-1.00, 3.01, -6.82), mat_left_scr, Vector3(-22, 16, 0))
-	# Telemetry bars on Left Screen
-	for bi in range(4):
-		_add_box(visual_root, Vector3(0.62 - bi * 0.08, 0.032, 0.02), Vector3(-1.02, 3.10 - bi * 0.065, -6.79), cockpit_led_mats[bi % 3], Vector3(-22, 16, 0))
-
-	var mat_right_scr := StandardMaterial3D.new()
-	mat_right_scr.albedo_color = Color(0.14, 0.10, 0.04)
-	mat_right_scr.emission_enabled = true
-	mat_right_scr.emission = Color(0.92, 0.58, 0.14)
-	mat_right_scr.emission_energy_multiplier = 1.05
-	_add_box(visual_root, Vector3(0.92, 0.44, 0.09), Vector3(1.02, 3.00, -6.86), mat_console, Vector3(-22, -16, 0))
-	_add_box(visual_root, Vector3(0.84, 0.36, 0.04), Vector3(1.00, 3.01, -6.82), mat_right_scr, Vector3(-22, -16, 0))
-	for bi in range(5):
-		var bar_h := 0.08 + float((bi * 37) % 10) * 0.018
-		_add_box(visual_root, Vector3(0.08, bar_h, 0.02), Vector3(0.76 + bi * 0.12, 2.95, -6.78), mat_emerald if bi < 3 else mat_amber, Vector3(-22, -16, 0))
-
-	# === 36+ ILLUMINATED BACKLIT COCKPIT BUTTONS & TOGGLE SWITCHES ON CONSOLE ===
-	for row in range(2):
-		for col in range(14):
-			var bx := -1.55 + col * 0.24
-			if absf(bx) < 0.24:
-				continue # Leave clean space for steering column
-			var by := 2.82 + row * 0.06
-			var bz := -6.66 - row * 0.10
-			var m_led: StandardMaterial3D = cockpit_led_mats[(col + row * 2) % cockpit_led_mats.size()]
-			_add_box(visual_root, Vector3(0.09, 0.032, 0.06), Vector3(bx, by, bz), m_led, Vector3(24, 0, 0))
-
-	# Side Wing Rocker Switches & Throttle Levers!
-	for s_i in range(6):
-		_add_box(visual_root, Vector3(0.08, 0.03, 0.08), Vector3(-1.58, 2.86, -6.45 + s_i * 0.16), cockpit_led_mats[s_i % 4])
-		_add_box(visual_root, Vector3(0.08, 0.03, 0.08), Vector3(1.58, 2.86, -6.45 + s_i * 0.16), cockpit_led_mats[(s_i + 1) % 4])
-	# Dual Heavy Sci-Fi Throttle & Torque Levers on Right Console
-	for tx in [0.56, 0.68]:
-		_add_cyl(visual_root, 0.022, 0.28, Vector3(tx, 2.92, -6.62), _mat_rim, Vector3(-18, 0, 0))
-		_add_box(visual_root, Vector3(0.09, 0.055, 0.06), Vector3(tx, 3.05, -6.58), mat_amber)
-
-	# === OVERHEAD COCKPIT SWITCH BANK (Above the 3 Windshields!) ===
-	_add_box(visual_root, Vector3(3.4, 0.24, 0.55), Vector3(0.0, 4.54, -6.92), mat_console, Vector3(28, 0, 0))
-	for oc in range(10):
-		var ox := -1.25 + oc * 0.28
-		_add_box(visual_root, Vector3(0.09, 0.03, 0.05), Vector3(ox, 4.44, -6.78), cockpit_led_mats[oc % 4], Vector3(28, 0, 0))
-
-	# === FUTURISTIC MULTI-BUTTON STEERING YOKE ===
-	steering_wheel_node = Node3D.new()
-	steering_wheel_node.position = Vector3(0.0, 2.84, -6.38)
-	steering_wheel_node.rotation_degrees = Vector3(22, 0, 0)
-	visual_root.add_child(steering_wheel_node)
-	_add_box(steering_wheel_node, Vector3(0.56, 0.065, 0.055), Vector3(0.0, -0.06, 0.0), mat_console)
-	_add_box(steering_wheel_node, Vector3(0.075, 0.30, 0.06), Vector3(-0.27, 0.06, 0.0), mat_console, Vector3(0, 0, -8))
-	_add_box(steering_wheel_node, Vector3(0.075, 0.30, 0.06), Vector3(0.27, 0.06, 0.0), mat_console, Vector3(0, 0, 8))
-	_add_cyl(steering_wheel_node, 0.085, 0.06, Vector3(0.0, -0.04, 0.02), mat_cyan, Vector3(90, 0, 0))
-	_add_box(steering_wheel_node, Vector3(0.05, 0.04, 0.07), Vector3(-0.26, 0.12, 0.02), mat_amber)
-	_add_box(steering_wheel_node, Vector3(0.05, 0.04, 0.07), Vector3(0.26, 0.12, 0.02), mat_emerald)
-
-func _add_room_sign(txt: String, pos: Vector3, yaw_deg: float) -> void:
-	var lb := Label3D.new()
-	lb.text = txt
-	lb.font = load("res://assets/fonts/ui_bold.ttf")
-	lb.font_size = 30
-	lb.pixel_size = 0.008
-	lb.modulate = Color(1.0, 0.92, 0.56)
-	lb.outline_size = 6
-	lb.outline_modulate = Color(0.06, 0.10, 0.16)
-	lb.position = pos
-	lb.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
-	visual_root.add_child(lb)
 
 func _on_player_mode_changed(new_mode: int) -> void:
 	if new_mode == GameState.PlayerMode.DRIVING:
 		camera.current = true
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		GameState.cruiser_door_open = false
-		GameState.current_room_name = "ห้องขับรถ (กำลังขับ Snow Cruiser)"
+		GameState.current_room_name = "ชั้น 2: ห้องขับรถ (กำลังขับ Snow Cruiser)"
 		cam_yaw_offset = 0.0
 		cam_pitch_deg = -7.0 if GameState.camera_view == GameState.CameraView.FIRST_PERSON else 15.0
 
@@ -824,42 +943,111 @@ func get_exterior_door_world_pos() -> Vector3:
 	return visual_root.to_global(Vector3(3.15, 1.35, 0.1))
 
 func get_interior_entry_local_pos() -> Vector3:
-	return Vector3(0.55, 1.28, 0.1)
+	return Vector3(0.65, DECK1_Y, 0.1)
 
-func get_interior_floor_y(local_z: float) -> float:
-	# Smooth ramp up the 3 cockpit steps from z = -3.4 to -4.3!
-	if local_z <= -4.25:
-		return 2.05
-	elif local_z < -3.35:
-		var t := clampf((-3.35 - local_z) / 0.90, 0.0, 1.0)
-		return lerpf(1.28, 2.05, t)
-	return 1.28
+func get_cockpit_stand_local_pos() -> Vector3:
+	return Vector3(0.0, DECK2_Y, -4.65)
 
-func get_room_name_at_local_z(local_z: float) -> String:
-	if local_z < -3.95: return "ห้องขับรถ (Command Cockpit)"
-	elif local_z < -1.65: return "ห้องแผนที่และวิทยุ (Navigation & Radio)"
-	elif local_z < 0.90: return "ห้องนั่งเล่นและเตาผิง (Cozy Lounge)"
-	elif local_z < 3.25: return "ห้องครัวและอาหาร (Galley & Dining)"
-	elif local_z < 5.45: return "ห้องนอนพักผ่อน (Bunk Quarters)"
-	elif local_z < 7.55: return "ห้องพยาบาลและแล็บน้ำแข็ง (Medbay & Lab)"
-	else: return "ห้องช่างและคลังเสบียง (Workshop & Cargo)"
+func get_deck_for_y(local_y: float) -> int:
+	return 2 if local_y >= 2.65 else 1
 
-func clamp_interior_walk(local_pos: Vector3) -> Vector3:
-	var p := local_pos
-	p.z = clampf(p.z, -6.25, 8.75)
-	var near_bulkhead := (
-		absf(p.z - (-3.95)) < 0.34 or
-		absf(p.z - (-1.65)) < 0.34 or
-		absf(p.z - 0.90) < 0.34 or
-		absf(p.z - 3.25) < 0.34 or
-		absf(p.z - 5.45) < 0.34 or
-		absf(p.z - 7.55) < 0.34
-	)
-	if near_bulkhead:
-		p.x = clampf(p.x, -0.58, 0.58)
+func get_room_name_at_local_pos(lp: Vector3) -> String:
+	if lp.x < -0.78 and lp.z >= -2.35 and lp.z <= 1.05 and lp.y > DECK1_Y + 0.25 and lp.y < DECK2_Y - 0.25:
+		return "บันไดเชื่อมชั้น 1 - ชั้น 2 (Staircase)"
+	var deck := get_deck_for_y(lp.y)
+	if deck == 1:
+		if lp.z < -2.38: return "ชั้น 1: ห้องเครื่องยนต์ดีเซล (Engine Bay)"
+		elif lp.z < 1.25: return "ชั้น 1: โถงทางเข้าและบันไดขึ้นชั้น 2"
+		elif lp.z < 4.10: return "ชั้น 1: ห้องครัวและห้องอาหาร (Galley & Dining)"
+		elif lp.z < 6.85: return "ชั้น 1: ห้องพยาบาลและแล็บน้ำแข็ง (Medbay & Lab)"
+		else: return "ชั้น 1: ห้องเก็บเสบียงและยางอะไหล่ (Cargo & Tires)"
 	else:
-		p.x = clampf(p.x, -1.65, 1.65)
-	p.y = get_interior_floor_y(p.z)
+		if lp.z < -3.85: return "ชั้น 2: ห้องขับรถล้ำสมัย (Command Cockpit)"
+		elif lp.z < 1.25: return "ชั้น 2: ห้องแผนที่และวิทยุนำทาง (Chart Room)"
+		elif lp.z < 4.85: return "ชั้น 2: ห้องนั่งเล่นชมแสงเหนือและเตาผิง (Sky Lounge)"
+		else: return "ชั้น 2: ห้องนอนชั้นบน (Captain's Bunk Quarters)"
+
+func toggle_interior_door(door: Dictionary) -> void:
+	door["open"] = not door["open"]
+	AudioManager.play_sfx("click")
+	GameState.notify("%s: %sแล้ว" % [door["name"], "เปิด" if door["open"] else "ปิด"], "info")
+
+func resolve_interior_walk(old_pos: Vector3, new_pos: Vector3) -> Vector3:
+	var p := new_pos
+	var on_stairs := (old_pos.x < -0.80 and old_pos.z >= -2.32 and old_pos.z <= 1.08 and old_pos.y > DECK1_Y + 0.05 and old_pos.y < DECK2_Y - 0.05)
+	var entering_stairs_bottom := (old_pos.y < 2.2 and p.x < -0.82 and p.z <= 1.12 and p.z >= 0.45)
+	var entering_stairs_top := (old_pos.y > 3.1 and p.x < -0.82 and p.z >= -2.42 and p.z <= -1.85)
+
+	if on_stairs or entering_stairs_bottom or entering_stairs_top:
+		# Smoothly walk up/down the wooden staircase!
+		if p.z > 1.05:
+			p.y = DECK1_Y
+		elif p.z < -2.30:
+			p.y = DECK2_Y
+		else:
+			p.x = clampf(p.x, -1.96, -0.88)
+			var t := clampf((0.95 - p.z) / 3.20, 0.0, 1.0)
+			p.y = lerpf(DECK1_Y, DECK2_Y, t)
+			return p
+
+	var deck := get_deck_for_y(old_pos.y)
+	p.y = DECK1_Y if deck == 1 else DECK2_Y
+
+	# Hull exterior limits per deck
+	p.x = clampf(p.x, -1.95, 1.95)
+	if deck == 1:
+		p.z = clampf(p.z, -5.65, 9.25)
+	else:
+		p.z = clampf(p.z, -6.20, 7.95)
+
+	# Enforce partition walls & CLOSED interior doors!
+	for d in interior_doors:
+		if int(d["deck"]) != deck:
+			continue
+		var bz: float = d["z"]
+		var crossed := (old_pos.z < bz and p.z >= bz - 0.24) or (old_pos.z > bz and p.z <= bz + 0.24) or absf(p.z - bz) < 0.24
+		if crossed:
+			var in_door_gap := absf(p.x - float(d["x_center"])) < (float(d["half_w"]) - 0.16)
+			if not (bool(d["open"]) and in_door_gap):
+				# Block cleanly against closed door or partition wall!
+				if old_pos.z < bz:
+					p.z = minf(p.z, bz - 0.25)
+				else:
+					p.z = maxf(p.z, bz + 0.25)
+
+	# Enforce SOLID furniture AABB colliders (player radius ~ 0.22)!
+	var r_pad := 0.22
+	for box in interior_box_colliders:
+		if int(box["deck"]) != deck:
+			continue
+		var min_x: float = float(box["min_x"]) - r_pad
+		var max_x: float = float(box["max_x"]) + r_pad
+		var min_z: float = float(box["min_z"]) - r_pad
+		var max_z: float = float(box["max_z"]) + r_pad
+		if p.x > min_x and p.x < max_x and p.z > min_z and p.z < max_z:
+			var dl := absf(p.x - min_x)
+			var dr := absf(max_x - p.x)
+			var dt := absf(p.z - min_z)
+			var db := absf(max_z - p.z)
+			var m := minf(minf(dl, dr), minf(dt, db))
+			if m == dl: p.x = min_x
+			elif m == dr: p.x = max_x
+			elif m == dt: p.z = min_z
+			else: p.z = max_z
+
+	# Enforce SOLID Spare Tire circular collider so player NEVER walks through tires!
+	for cc in interior_circle_colliders:
+		if int(cc["deck"]) != deck:
+			continue
+		if bool(cc["check_tires"]) and GameState.spare_tires <= 0:
+			continue
+		var diff := Vector2(p.x - float(cc["x"]), p.z - float(cc["z"]))
+		var min_r: float = float(cc["r"])
+		if diff.length() < min_r:
+			var dir := diff.normalized() if diff.length() > 0.001 else Vector2(0.0, -1.0)
+			p.x = float(cc["x"]) + dir.x * min_r
+			p.z = float(cc["z"]) + dir.y * min_r
+
 	return p
 
 func toggle_door() -> void:
@@ -869,20 +1057,20 @@ func toggle_door() -> void:
 
 func is_point_inside_exterior_box(world_p: Vector3) -> bool:
 	var lp := visual_root.to_local(world_p)
-	return absf(lp.x) < 2.85 and lp.z > -8.6 and lp.z < 10.6
+	return absf(lp.x) < 2.85 and lp.z > -8.6 and lp.z < 10.8
 
 func push_outside_hull(world_p: Vector3) -> Vector3:
 	var lp := visual_root.to_local(world_p)
-	if absf(lp.x) < 2.85 and lp.z > -8.6 and lp.z < 10.6:
+	if absf(lp.x) < 2.85 and lp.z > -8.6 and lp.z < 10.8:
 		var dx := 2.95 - absf(lp.x)
 		var dz_front := absf(lp.z - (-8.7))
-		var dz_back := absf(lp.z - 10.7)
+		var dz_back := absf(lp.z - 10.9)
 		if dx < minf(dz_front, dz_back):
 			lp.x = 2.95 * (1.0 if lp.x >= 0.0 else -1.0)
 		elif dz_front < dz_back:
 			lp.z = -8.7
 		else:
-			lp.z = 10.7
+			lp.z = 10.9
 		var wp := visual_root.to_global(lp)
 		wp.y = world_p.y
 		return wp
@@ -896,14 +1084,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			_mouse_dragging = event.pressed
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			cam_distance = clampf(cam_distance - 1.5, 12.0, 30.0)
+			cam_distance = clampf(cam_distance - 1.5, 13.0, 32.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			cam_distance = clampf(cam_distance + 1.5, 12.0, 30.0)
+			cam_distance = clampf(cam_distance + 1.5, 13.0, 32.0)
 	elif event is InputEventMouseMotion and (_mouse_dragging or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
 		cam_yaw_offset -= event.relative.x * 0.0045
 		if GameState.camera_view == GameState.CameraView.FIRST_PERSON:
 			cam_yaw_offset = clampf(cam_yaw_offset, -1.1, 1.1)
-			cam_pitch_deg = clampf(cam_pitch_deg - event.relative.y * 0.14, -18.0, 22.0)
+			cam_pitch_deg = clampf(cam_pitch_deg - event.relative.y * 0.14, -20.0, 18.0)
 		else:
 			cam_pitch_deg = clampf(cam_pitch_deg + event.relative.y * 0.16, 6.0, 42.0)
 
@@ -918,13 +1106,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("interact"):
 		if not GameState.can_switch_mode():
 			return
-		# Stand up from driver's seat to walk around inside the Snow Cruiser!
 		get_viewport().set_input_as_handled()
 		if absf(velocity_fwd) < 4.5:
 			velocity_fwd = 0.0
 			AudioManager.play_sfx("click")
 			GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
-			GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินสำรวจห้องนั่งเล่น ห้องอาหาร ห้องนอน และห้องเก็บเสบียงได้", "info")
+			GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินเปิดประตูห้องต่างๆ หรือลงบันไดไปชั้น 1 ได้", "info")
 		else:
 			GameState.notify("กรุณาชะลอรถให้เกือบหยุด (กด Space เบรก) ก่อนลุกจากเบาะคนขับ!", "warn")
 
@@ -936,7 +1123,30 @@ func _launch_flare() -> void:
 	AudioManager.play_sfx("flare")
 	GameState.notify("ยิงพลุส่องสว่างขึ้นฟ้าแล้ว!", "good")
 	if world_ref and world_ref.has_method("spawn_flare"):
-		world_ref.spawn_flare(global_position + Vector3(0, 5.2, 0), -visual_root.global_transform.basis.z)
+		world_ref.spawn_flare(global_position + Vector3(0, 7.2, 0), -visual_root.global_transform.basis.z)
+
+func _on_touch_exit_seat() -> void:
+	if GameState.phase != GameState.Phase.PLAYING or GameState.player_mode != GameState.PlayerMode.DRIVING:
+		return
+	if not GameState.can_switch_mode():
+		return
+	if absf(velocity_fwd) < 4.5:
+		velocity_fwd = 0.0
+		AudioManager.play_sfx("click")
+		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
+		GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินสำรวจชั้น 2 หรือลงบันไดไปชั้น 1 ได้", "info")
+	else:
+		GameState.notify("กรุณากดเบรกให้รถหยุดก่อนลุกจากเบาะคนขับ!", "warn")
+
+func _on_touch_flare() -> void:
+	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
+		_launch_flare()
+
+func _on_touch_lights() -> void:
+	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
+		GameState.headlights_on = not GameState.headlights_on
+		AudioManager.play_sfx("click")
+		GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
 
 func _process(delta: float) -> void:
 	# Animate exterior boarding door!
@@ -945,7 +1155,13 @@ func _process(delta: float) -> void:
 		door_angle = lerpf(door_angle, target_d, delta * 7.5)
 		door_pivot.rotation.y = door_angle
 
-	# Cozy flickering stove firelight reacting dynamically to Heater Level!
+	# Smoothly animate all 7 interior swinging room doors!
+	for d in interior_doors:
+		var t_a := deg_to_rad(95.0) if bool(d["open"]) else 0.0
+		d["angle"] = lerpf(float(d["angle"]), t_a, delta * 8.0)
+		d["pivot"].rotation.y = float(d["angle"])
+
+	# Cozy flickering stove firelight!
 	var t_f := Time.get_ticks_msec() * 0.001
 	if stove_fire_light:
 		var flk := 0.85 + 0.15 * sin(t_f * 13.0) + 0.08 * cos(t_f * 23.0)
@@ -953,9 +1169,7 @@ func _process(delta: float) -> void:
 	if heater_glow_mat:
 		heater_glow_mat.emission_energy_multiplier = float(GameState.heater_level) * 1.15
 
-	# Roof beacon & headlights
-	var t := Time.get_ticks_msec() * 0.001
-	var pulse := 0.40 + 0.60 * pow(0.5 + 0.5 * sin(t * 4.5), 2.0)
+	var pulse := 0.40 + 0.60 * pow(0.5 + 0.5 * sin(t_f * 4.5), 2.0)
 	beacon_light.light_energy = (1.6 + 4.4 * pulse) if GameState.headlights_on else 0.5
 	for hl in headlights:
 		hl.visible = GameState.headlights_on and (GameState.fuel > 0.05 or GameState.phase == GameState.Phase.TITLE)
@@ -976,33 +1190,9 @@ func _process(delta: float) -> void:
 	GameState.vehicle_heading_rad = heading_rad
 	GameState.vehicle_heading_deg = rad_to_deg(heading_rad)
 
-func _on_touch_exit_seat() -> void:
-	if GameState.phase != GameState.Phase.PLAYING or GameState.player_mode != GameState.PlayerMode.DRIVING:
-		return
-	if not GameState.can_switch_mode():
-		return
-	if absf(velocity_fwd) < 4.5:
-		velocity_fwd = 0.0
-		AudioManager.play_sfx("click")
-		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
-		GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินสำรวจห้องในรถได้", "info")
-	else:
-		GameState.notify("กรุณากดเบรกให้รถหยุดก่อนลุกจากเบาะคนขับ!", "warn")
-
-func _on_touch_flare() -> void:
-	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
-		_launch_flare()
-
-func _on_touch_lights() -> void:
-	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
-		GameState.headlights_on = not GameState.headlights_on
-		AudioManager.play_sfx("click")
-		GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
-
 func _update_driving(delta: float) -> void:
 	crevasse_recover_cooldown = maxf(0.0, crevasse_recover_cooldown - delta)
 
-	# Touch camera drag while driving
 	var tlook := GameState.consume_touch_look()
 	if tlook != Vector2.ZERO:
 		cam_yaw_offset -= tlook.x * 0.0055
@@ -1045,7 +1235,7 @@ func _update_driving(delta: float) -> void:
 			burn *= 1.22
 		GameState.fuel = maxf(0.0, GameState.fuel - burn * delta)
 		if GameState.fuel <= 0.05 and GameState.reserve_fuel > 1.0:
-			GameState.notify("น้ำมันถังหลักหมด! กด [E] ลุกไปถ่ายน้ำมันสำรองใน 'ห้องเก็บเสบียง'", "danger")
+			GameState.notify("น้ำมันถังหลักหมด! ลงไปชั้น 1 ห้องเก็บเสบียงเพื่อถ่ายน้ำมันสำรอง", "danger")
 	else:
 		velocity_fwd -= slope_resistance * 0.55 * delta
 		velocity_fwd = move_toward(velocity_fwd, 0.0, snow_drag * delta)
@@ -1062,7 +1252,6 @@ func _update_driving(delta: float) -> void:
 	var step := Vector3(-sin(heading_rad), 0.0, -cos(heading_rad)) * velocity_fwd * delta
 	var next_pos := global_position + step
 
-	# Avoid driving straight through Station Alpha buildings/warehouse!
 	if next_pos.z > -16.0 and next_pos.z < 22.0:
 		next_pos.x = clampf(next_pos.x, -8.5, 6.8)
 	else:
@@ -1167,11 +1356,10 @@ func _update_camera(delta: float) -> void:
 	if GameState.phase == GameState.Phase.TITLE:
 		camera.current = true
 		var orbit_t := Time.get_ticks_msec() * 0.00018
-		# Unobstructed heroic front-left 3/4 view showcasing the curved Snow Cruiser, pneumatic tires, and Supply Warehouse!
-		var angle := -0.62 + sin(orbit_t) * 0.16
-		var target_cam := global_position + Vector3(sin(angle) * 16.5, 3.6, -cos(angle) * 16.5)
+		var angle := -0.60 + sin(orbit_t) * 0.16
+		var target_cam := global_position + Vector3(sin(angle) * 18.5, 4.6, -cos(angle) * 18.5)
 		camera.global_position = camera.global_position.lerp(target_cam, delta * 3.0)
-		camera.look_at(global_position + Vector3(1.2, 2.5, -1.0), Vector3.UP)
+		camera.look_at(global_position + Vector3(1.2, 3.6, 0.0), Vector3.UP)
 		return
 
 	if GameState.player_mode != GameState.PlayerMode.DRIVING:
@@ -1180,8 +1368,8 @@ func _update_camera(delta: float) -> void:
 	camera.current = true
 
 	if GameState.camera_view == GameState.CameraView.FIRST_PERSON:
-		# === 1st-PERSON SCI-FI COCKPIT VIEW showing the live 3D Radar, Glowing Console & 3 Windshields! ===
-		var eye_pos := visual_root.to_global(Vector3(0.0, 3.44, -5.68))
+		# Elevated 2nd-Deck Command Cockpit View!
+		var eye_pos := visual_root.to_global(Vector3(0.0, DECK2_Y + 1.38, -5.68))
 		var fwd_dir := (-visual_root.global_transform.basis.z).rotated(visual_root.global_transform.basis.y, cam_yaw_offset)
 		var pitch_clamped := clampf(cam_pitch_deg, -24.0, 14.0)
 		var look_pt := eye_pos + fwd_dir * 24.0 + visual_root.global_transform.basis.y * (tan(deg_to_rad(pitch_clamped)) * 24.0)
@@ -1192,7 +1380,6 @@ func _update_camera(delta: float) -> void:
 			cam_yaw_offset = lerpf(cam_yaw_offset, 0.0, delta * 2.0)
 			cam_pitch_deg = lerpf(cam_pitch_deg, -7.0, delta * 2.0)
 	else:
-		# === 3rd-PERSON CHASE CAMERA ===
 		if not _mouse_dragging and absf(velocity_fwd) > 2.0:
 			cam_yaw_offset = lerpf(cam_yaw_offset, 0.0, delta * 1.4)
 		var total_yaw := heading_rad + cam_yaw_offset
@@ -1202,10 +1389,10 @@ func _update_camera(delta: float) -> void:
 			sin(pitch_rad),
 			cos(total_yaw) * cos(pitch_rad)
 		) * cam_distance
-		var desired_pos := global_position + Vector3(0, 3.8, 0) + offset
+		var desired_pos := global_position + Vector3(0, 5.2, 0) + offset
 		if world_ref and world_ref.has_method("get_terrain_height"):
 			var cam_ground: float = world_ref.get_terrain_height(desired_pos.x, desired_pos.z) + 1.8
 			desired_pos.y = maxf(desired_pos.y, cam_ground)
 		camera.global_position = camera.global_position.lerp(desired_pos, delta * 5.8) + shake_vec
-		var look_ahead := global_position + Vector3(-sin(heading_rad) * 4.0, 3.2, -cos(heading_rad) * 4.0)
+		var look_ahead := global_position + Vector3(-sin(heading_rad) * 4.0, 4.2, -cos(heading_rad) * 4.0)
 		camera.look_at(look_ahead, Vector3.UP)

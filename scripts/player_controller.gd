@@ -20,7 +20,8 @@ var carried_props: Dictionary = {}
 # Walking & Look state
 var yaw: float = 0.0
 var pitch: float = -0.06
-var cruiser_local_pos: Vector3 = Vector3(0.55, 1.28, 0.1)
+var cruiser_local_pos: Vector3 = Vector3(0.65, 1.28, 0.1)
+var _was_driving: bool = false
 var _rmb_held: bool = false
 var _current_interact: Dictionary = {}
 
@@ -128,14 +129,18 @@ func _on_player_mode_changed(new_mode: int) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
 		return
 	if new_mode == GameState.PlayerMode.DRIVING:
+		_was_driving = true
 		body_root.visible = false
 		GameState.interact_prompt_changed.emit(false, "", "")
 	elif new_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
 		camera.current = true
-		if cruiser_local_pos.z < -4.2:
-			cruiser_local_pos = Vector3(0.0, 2.05, -4.6)
+		if _was_driving and cruiser_ref:
+			cruiser_local_pos = cruiser_ref.get_cockpit_stand_local_pos()
+			yaw = 0.0
+		_was_driving = false
 		_update_visibility()
 	elif new_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		_was_driving = false
 		camera.current = true
 		_update_visibility()
 
@@ -328,8 +333,8 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 	var right_local := Vector3(cos(yaw), 0.0, -sin(yaw))
 	var move_local := (fwd_local * inp.y + right_local * inp.x) * speed * delta
 
-	cruiser_local_pos = cruiser_ref.clamp_interior_walk(cruiser_local_pos + move_local)
-	GameState.current_room_name = cruiser_ref.get_room_name_at_local_z(cruiser_local_pos.z)
+	cruiser_local_pos = cruiser_ref.resolve_interior_walk(cruiser_local_pos, cruiser_local_pos + move_local)
+	GameState.current_room_name = cruiser_ref.get_room_name_at_local_pos(cruiser_local_pos)
 	GameState.is_in_warehouse = false
 
 	var vr := cruiser_ref.visual_root
@@ -343,18 +348,23 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 	body_root.global_basis = vr.global_transform.basis.rotated(vr.global_transform.basis.y, body_local_yaw)
 	_update_human_animation(is_moving, false)
 
-	var local_eye := cruiser_local_pos + Vector3(0.0, 1.58, 0.0)
+	var local_eye := cruiser_local_pos + Vector3(0.0, 1.56, 0.0)
 	if GameState.camera_view == GameState.CameraView.FIRST_PERSON:
 		camera.global_position = vr.to_global(local_eye)
 		var look_local := local_eye + Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch)) * 5.0
 		camera.look_at(vr.to_global(look_local), vr.global_transform.basis.y)
 	else:
-		var cam_offset_local := Vector3(sin(yaw) * cos(pitch), -sin(pitch) + 0.16, cos(yaw) * cos(pitch)) * 2.10
+		var cam_offset_local := Vector3(sin(yaw) * cos(pitch), -sin(pitch) + 0.14, cos(yaw) * cos(pitch)) * 1.95
 		var cam_local := local_eye + cam_offset_local
-		cam_local.x = clampf(cam_local.x, -2.05, 2.05)
-		cam_local.z = clampf(cam_local.z, -7.1, 9.45)
-		var ceil_y := 4.45 if cam_local.z < -4.0 else 3.85
-		cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, ceil_y)
+		cam_local.x = clampf(cam_local.x, -2.02, 2.02)
+		var cur_deck := cruiser_ref.get_deck_for_y(cruiser_local_pos.y)
+		var on_stair_well := (cruiser_local_pos.x < -0.78 and cruiser_local_pos.z >= -2.35 and cruiser_local_pos.z <= 1.15)
+		if cur_deck == 1 and not on_stair_well:
+			cam_local.z = clampf(cam_local.z, -5.85, 9.35)
+			cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, 3.55)
+		else:
+			cam_local.z = clampf(cam_local.z, -7.05, 8.15)
+			cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, 6.12)
 		camera.global_position = camera.global_position.lerp(vr.to_global(cam_local), delta * 14.0)
 		camera.look_at(vr.to_global(local_eye), vr.global_transform.basis.y)
 
@@ -461,8 +471,27 @@ func _scan_interior_interactables() -> void:
 	var best: Dictionary = {}
 	var best_d := 999.0
 	var lp := cruiser_local_pos + Vector3(0, 0.8, 0)
+	var cur_deck := cruiser_ref.get_deck_for_y(cruiser_local_pos.y)
 
+	# 1. Scan all 7 Animated Swinging Interior Room Doors on the current deck!
+	for d in cruiser_ref.interior_doors:
+		if int(d["deck"]) != cur_deck:
+			continue
+		var dd := lp.distance_to(d["pos"])
+		if dd < 2.10 and dd < best_d:
+			best_d = dd
+			var is_open := bool(d["open"])
+			best = {
+				"kind": "interior_door",
+				"door": d,
+				"prompt": ("[E] ปิด" if is_open else "[E] เปิด") + str(d["name"]),
+				"sub": "กด E เพื่อเปิด/ปิดประตูห้องภายในรถ Snow Cruiser"
+			}
+
+	# 2. Scan interactive stations on the current deck!
 	for it in cruiser_ref.interior_interactables:
+		if int(it["deck"]) != cur_deck:
+			continue
 		var d := lp.distance_to(it["pos"])
 		if d < float(it["radius"]) and d < best_d:
 			best_d = d
@@ -553,7 +582,9 @@ func _trigger_current_interact() -> void:
 			cruiser_local_pos = cruiser_ref.get_interior_entry_local_pos()
 			yaw = PI * 0.5
 			GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
-			GameState.notify("ขึ้นมาในรถ Snow Cruiser แล้ว! เดินไปด้านหน้าเพื่อขับรถ หรือเดินไปท้ายรถเพื่อเก็บเสบียง", "info")
+			GameState.notify("ขึ้นมาในรถ 2 ชั้นแล้ว! กด E เปิดประตูห้องต่างๆ หรือเดินขึ้นบันไดไปชั้น 2 เพื่อขับรถ", "info")
+		"interior_door":
+			cruiser_ref.toggle_interior_door(_current_interact["door"])
 		"interior":
 			var id: String = _current_interact["id"]
 			match id:

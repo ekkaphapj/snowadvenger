@@ -26,6 +26,9 @@ func _ready() -> void:
 	ui.name = "GameUI"
 	add_child(ui)
 
+	world.world_load_progress.connect(ui.set_world_load_progress)
+	ui.set_world_load_progress(1.0 if world.is_world_ready else 0.10, world.is_world_ready)
+
 	_reset_entities_to_alpha()
 
 	GameState.request_restart.connect(_on_restart)

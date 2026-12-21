@@ -1,7 +1,10 @@
 extends Node3D
 class_name AntarcticWorld
 
+signal world_load_progress(pct: float, ready: bool)
+
 @export var cruiser: SnowCruiser
+var is_world_ready: bool = false
 
 # Environment & Lighting
 var world_env: WorldEnvironment
@@ -76,17 +79,44 @@ func _ready() -> void:
 
 	_create_materials()
 	_setup_environment()
-	_build_terrain_chunks()
+	# Build Chunk 0 + Station Alpha immediately so Title Screen appears without freezing Web browsers!
+	_build_single_terrain_chunk(0)
 	_build_station_alpha()
-	_build_station_omega()
-	_build_abandoned_stations()
-	_scatter_alpine_rocks()
-	_build_trail_flags_and_bridges()
-	_build_supply_caches()
 	_build_snowfall_particles()
 	_sync_radar_static_data()
 
 	GameState.request_sleep_skip.connect(_on_sleep_skip)
+	_build_remaining_world_async()
+
+func _build_remaining_world_async() -> void:
+	# Progressively construct remaining 8 terrain chunks, stations, rocks & caches across frames so WebGL never hangs!
+	var total_steps := 12.0
+	var done_steps := 1.0
+	world_load_progress.emit(done_steps / total_steps, false)
+
+	for c in range(1, 9):
+		await get_tree().process_frame
+		_build_single_terrain_chunk(c)
+		done_steps += 1.0
+		world_load_progress.emit(done_steps / total_steps, false)
+
+	await get_tree().process_frame
+	_build_station_omega()
+	_build_abandoned_stations()
+	done_steps += 1.0
+	world_load_progress.emit(done_steps / total_steps, false)
+
+	await get_tree().process_frame
+	await _scatter_alpine_rocks_async()
+	done_steps += 1.0
+	world_load_progress.emit(done_steps / total_steps, false)
+
+	await get_tree().process_frame
+	_build_trail_flags_and_bridges()
+	_build_supply_caches()
+	_sync_radar_static_data()
+	is_world_ready = true
+	world_load_progress.emit(1.0, true)
 
 func _create_materials() -> void:
 	_mat_terrain = ShaderMaterial.new()
@@ -304,8 +334,9 @@ func get_nearest_safe_point(pos: Vector3) -> Vector3:
 	var cx := get_corridor_center_x(pos.z + 14.0)
 	return Vector3(cx, get_terrain_height(cx, pos.z + 14.0), pos.z + 14.0)
 
-func _build_terrain_chunks() -> void:
-	# Build 9 detailed terrain chunks spanning z = +110 down to -2560, x = -250..+250
+func _build_single_terrain_chunk(c: int) -> void:
+	# Build 1 of 9 terrain chunks spanning z = +110 down to -2560, x = -245..+245
+	# Lighter vertex density on WebGL for 3.4x faster load & smooth browser/mobile FPS!
 	var z_start := 110.0
 	var z_end := -2560.0
 	var num_chunks := 9
@@ -313,69 +344,69 @@ func _build_terrain_chunks() -> void:
 
 	var x_min := -245.0
 	var x_max := 245.0
-	var nx := 84
-	var nz := 78
+	var is_web := OS.has_feature("web")
+	var nx := 44 if is_web else 76
+	var nz := 40 if is_web else 72
 	var dx := (x_max - x_min) / float(nx)
 
-	for c in range(num_chunks):
-		var cz0 := z_start - c * chunk_len
-		var cz1 := cz0 - chunk_len
-		var dz := (cz1 - cz0) / float(nz)
+	var cz0 := z_start - c * chunk_len
+	var cz1 := cz0 - chunk_len
+	var dz := (cz1 - cz0) / float(nz)
 
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-		# Precompute grid heights & vertex colors
-		var heights: PackedFloat32Array = PackedFloat32Array()
-		var colors: PackedColorArray = PackedColorArray()
-		heights.resize((nx + 1) * (nz + 1))
-		colors.resize((nx + 1) * (nz + 1))
+	# Precompute grid heights & vertex colors
+	var heights: PackedFloat32Array = PackedFloat32Array()
+	var colors: PackedColorArray = PackedColorArray()
+	heights.resize((nx + 1) * (nz + 1))
+	colors.resize((nx + 1) * (nz + 1))
 
-		for iz in range(nz + 1):
-			var wz := cz0 + iz * dz
-			var cx := get_corridor_center_x(wz)
-			for ix in range(nx + 1):
-				var wx := x_min + ix * dx
-				var idx := iz * (nx + 1) + ix
-				heights[idx] = get_terrain_height(wx, wz)
-				var cr := _crevasse_factor(wx, wz)
-				var trail := 1.0 - smoothstep(5.0, 18.0, absf(wx - cx))
-				colors[idx] = Color(float(cr["ice"]), trail, 0.0, 1.0)
+	for iz in range(nz + 1):
+		var wz := cz0 + iz * dz
+		var cx := get_corridor_center_x(wz)
+		for ix in range(nx + 1):
+			var wx := x_min + ix * dx
+			var idx := iz * (nx + 1) + ix
+			heights[idx] = get_terrain_height(wx, wz)
+			var cr := _crevasse_factor(wx, wz)
+			var trail := 1.0 - smoothstep(5.0, 18.0, absf(wx - cx))
+			colors[idx] = Color(float(cr["ice"]), trail, 0.0, 1.0)
 
-		for iz in range(nz):
-			for ix in range(nx):
-				var i00 := iz * (nx + 1) + ix
-				var i10 := i00 + 1
-				var i01 := (iz + 1) * (nx + 1) + ix
-				var i11 := i01 + 1
+	for iz in range(nz):
+		for ix in range(nx):
+			var i00 := iz * (nx + 1) + ix
+			var i10 := i00 + 1
+			var i01 := (iz + 1) * (nx + 1) + ix
+			var i11 := i01 + 1
 
-				var x0 := x_min + ix * dx
-				var x1 := x0 + dx
-				var z0 := cz0 + iz * dz
-				var z1 := z0 + dz
+			var x0 := x_min + ix * dx
+			var x1 := x0 + dx
+			var z0 := cz0 + iz * dz
+			var z1 := z0 + dz
 
-				var v00 := Vector3(x0, heights[i00], z0)
-				var v10 := Vector3(x1, heights[i10], z0)
-				var v01 := Vector3(x0, heights[i01], z1)
-				var v11 := Vector3(x1, heights[i11], z1)
+			var v00 := Vector3(x0, heights[i00], z0)
+			var v10 := Vector3(x1, heights[i10], z0)
+			var v01 := Vector3(x0, heights[i01], z1)
+			var v11 := Vector3(x1, heights[i11], z1)
 
-				# Triangle 1 (CCW facing +Y since z1 < z0)
-				st.set_color(colors[i00]); st.add_vertex(v00)
-				st.set_color(colors[i01]); st.add_vertex(v01)
-				st.set_color(colors[i10]); st.add_vertex(v10)
+			# Triangle 1 (CCW facing +Y since z1 < z0)
+			st.set_color(colors[i00]); st.add_vertex(v00)
+			st.set_color(colors[i01]); st.add_vertex(v01)
+			st.set_color(colors[i10]); st.add_vertex(v10)
 
-				# Triangle 2
-				st.set_color(colors[i10]); st.add_vertex(v10)
-				st.set_color(colors[i01]); st.add_vertex(v01)
-				st.set_color(colors[i11]); st.add_vertex(v11)
+			# Triangle 2
+			st.set_color(colors[i10]); st.add_vertex(v10)
+			st.set_color(colors[i01]); st.add_vertex(v01)
+			st.set_color(colors[i11]); st.add_vertex(v11)
 
-		st.generate_normals()
-		var mesh := st.commit()
-		var mi := MeshInstance3D.new()
-		mi.name = "TerrainChunk_%d" % c
-		mi.mesh = mesh
-		mi.material_override = _mat_terrain
-		add_child(mi)
+	st.generate_normals()
+	var mesh := st.commit()
+	var mi := MeshInstance3D.new()
+	mi.name = "TerrainChunk_%d" % c
+	mi.mesh = mesh
+	mi.material_override = _mat_terrain
+	add_child(mi)
 
 # ==============================================================
 # RESEARCH STATIONS (ALPHA START & OMEGA DESTINATION)
@@ -466,12 +497,20 @@ func _spawn_gltf(parent: Node3D, path: String, pos: Vector3, rot_deg: Vector3 = 
 	parent.add_child(inst)
 	return inst
 
-func _scatter_alpine_rocks() -> void:
-	# Scatter real photoscanned rugged Poly Haven rock crags & boulders along the Antarctic valley walls & peaks!
-	# On Web, use boulder_01 only to save 35 MB of browser download size!
-	var rock_paths: Array[String] = ["res://assets/models/boulder_01/boulder_01.gltf"]
-	if not OS.has_feature("web"):
-		rock_paths.append("res://assets/models/coast_land_rocks_02/coast_land_rocks_02.gltf")
+func _scatter_alpine_rocks_async() -> void:
+	# Scatter real photoscanned rugged Poly Haven rock crags & boulders progressively across frames!
+	var is_web := OS.has_feature("web")
+	var rock_scenes: Array[PackedScene] = []
+	var ps1: PackedScene = load("res://assets/models/boulder_01/boulder_01.gltf")
+	if ps1:
+		rock_scenes.append(ps1)
+	if not is_web:
+		var ps2: PackedScene = load("res://assets/models/coast_land_rocks_02/coast_land_rocks_02.gltf")
+		if ps2:
+			rock_scenes.append(ps2)
+	if rock_scenes.is_empty():
+		return
+
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 193901
 	var rocks_root := Node3D.new()
@@ -479,6 +518,8 @@ func _scatter_alpine_rocks() -> void:
 	add_child(rocks_root)
 
 	var z := -45.0
+	var z_step := 76.0 if is_web else 48.0
+	var spawned := 0
 	while z > GameState.DESTINATION_Z + 45.0:
 		var cx := get_corridor_center_x(z)
 		for side: float in [-1.0, 1.0]:
@@ -496,9 +537,16 @@ func _scatter_alpine_rocks() -> void:
 				continue
 			var ry := get_terrain_height(rx, rz) - 0.6
 			var s := rng.randf_range(2.2, 6.8)
-			var p: String = rock_paths[rng.randi() % rock_paths.size()]
-			_spawn_gltf(rocks_root, p, Vector3(rx, ry, rz), Vector3(rng.randf_range(-12, 12), rng.randf_range(0, 360), rng.randf_range(-12, 12)), Vector3(s, s * rng.randf_range(0.7, 1.35), s))
-		z -= 48.0
+			var ps: PackedScene = rock_scenes[rng.randi() % rock_scenes.size()]
+			var inst: Node3D = ps.instantiate()
+			inst.position = Vector3(rx, ry, rz)
+			inst.rotation_degrees = Vector3(rng.randf_range(-12, 12), rng.randf_range(0, 360), rng.randf_range(-12, 12))
+			inst.scale = Vector3(s, s * rng.randf_range(0.7, 1.35), s)
+			rocks_root.add_child(inst)
+			spawned += 1
+			if is_web and spawned % 14 == 0:
+				await get_tree().process_frame
+		z -= z_step
 
 func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	warehouse_center = Vector3(17.5, base_y, 1.0)
