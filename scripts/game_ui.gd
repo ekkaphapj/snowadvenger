@@ -193,6 +193,7 @@ func _build_hud() -> void:
 
 	# TOP CENTER: Current Room/Zone + Distance to Omega + Weather
 	var top_panel := PanelContainer.new()
+	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.80), Color(0.42, 0.74, 0.94, 0.45), 10, 12))
 	top_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	top_panel.position = Vector2(-330, 14)
@@ -282,6 +283,7 @@ func _build_hud() -> void:
 
 	# BOTTOM LEFT (or TOP LEFT on Mobile): Vitals & Cargo Inventory Summary
 	_vit_panel = PanelContainer.new()
+	_vit_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_vit_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.84), Color(0.35, 0.62, 0.85, 0.45), 12, 12))
 	_vit_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_vit_panel.position = Vector2(18, -290)
@@ -361,6 +363,7 @@ func _build_hud() -> void:
 
 	# BOTTOM RIGHT: Mode, Speedometer & Camera Perspective Card (hidden when Mobile Touch buttons are active!)
 	_mode_panel = PanelContainer.new()
+	_mode_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_mode_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.84), Color(0.88, 0.68, 0.22, 0.55), 12, 14))
 	_mode_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_mode_panel.position = Vector2(-362, -198)
@@ -431,6 +434,7 @@ func _apply_mobile_layout() -> void:
 			_hud_radar_panel.offset_right = -18.0; _hud_radar_panel.offset_bottom = -210.0
 			_hud_radar_panel.scale = Vector2(1.0, 1.0)
 	if _interact_banner:
+		_interact_banner.mouse_filter = Control.MOUSE_FILTER_STOP if mob else Control.MOUSE_FILTER_IGNORE
 		if mob:
 			_interact_banner.anchor_top = 1.0; _interact_banner.anchor_bottom = 1.0
 			_interact_banner.offset_top = -285.0; _interact_banner.offset_bottom = -212.0

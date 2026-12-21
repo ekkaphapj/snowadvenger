@@ -70,7 +70,14 @@ var _mat_int_rug: StandardMaterial3D
 var _mat_int_bunk: StandardMaterial3D
 var _mat_int_sofa: StandardMaterial3D
 var _mat_int_white: StandardMaterial3D
-var _mat_door_wood: StandardMaterial3D
+var _mat_door_steel: StandardMaterial3D
+var _mat_rib_steel: StandardMaterial3D
+var _mat_copper_pipe: StandardMaterial3D
+var _mat_valve_red: StandardMaterial3D
+var _mat_led_cyan: StandardMaterial3D
+var _mat_led_amber: StandardMaterial3D
+var _mat_led_green: StandardMaterial3D
+var _mat_led_red: StandardMaterial3D
 
 const DECK1_Y: float = 1.28
 const DECK2_Y: float = 3.85
@@ -164,57 +171,111 @@ func _create_materials() -> void:
 	_mat_dark_metal.uv1_triplanar = true
 
 	_mat_int_wall = StandardMaterial3D.new()
-	_mat_int_wall.albedo_color = Color(0.66, 0.68, 0.64)
+	_mat_int_wall.albedo_color = Color(0.22, 0.26, 0.31) # Heavy battleship gunmetal steel bulkheads!
 	if metal_nor:
 		_mat_int_wall.normal_enabled = true
 		_mat_int_wall.normal_texture = metal_nor
-		_mat_int_wall.normal_scale = 0.22
-	_mat_int_wall.roughness = 0.72
+		_mat_int_wall.normal_scale = 0.65
+	if metal_rough:
+		_mat_int_wall.roughness_texture = metal_rough
+	_mat_int_wall.metallic = 0.68
+	_mat_int_wall.roughness = 0.46
 	_mat_int_wall.uv1_triplanar = true
-	_mat_int_wall.uv1_scale = Vector3(0.5, 0.5, 0.5)
+	_mat_int_wall.uv1_scale = Vector3(0.55, 0.55, 0.55)
 
 	_mat_int_floor = StandardMaterial3D.new()
-	if wood_diff: _mat_int_floor.albedo_texture = wood_diff
-	if wood_nor:
+	_mat_int_floor.albedo_color = Color(0.16, 0.19, 0.23) # Industrial steel diamond-plate deck floor!
+	if metal_nor:
 		_mat_int_floor.normal_enabled = true
-		_mat_int_floor.normal_texture = wood_nor
-	if wood_rough: _mat_int_floor.roughness_texture = wood_rough
+		_mat_int_floor.normal_texture = metal_nor
+		_mat_int_floor.normal_scale = 0.90
+	if metal_rough:
+		_mat_int_floor.roughness_texture = metal_rough
+	_mat_int_floor.metallic = 0.74
+	_mat_int_floor.roughness = 0.44
 	_mat_int_floor.uv1_triplanar = true
-	_mat_int_floor.uv1_scale = Vector3(0.45, 0.45, 0.45)
+	_mat_int_floor.uv1_scale = Vector3(0.65, 0.65, 0.65)
+
+	_mat_rib_steel = StandardMaterial3D.new()
+	_mat_rib_steel.albedo_color = Color(0.11, 0.13, 0.16) # Heavy dark structural steel hull I-beam ribs!
+	if metal_nor:
+		_mat_rib_steel.normal_enabled = true
+		_mat_rib_steel.normal_texture = metal_nor
+	_mat_rib_steel.metallic = 0.82
+	_mat_rib_steel.roughness = 0.36
+	_mat_rib_steel.uv1_triplanar = true
+
+	_mat_copper_pipe = StandardMaterial3D.new()
+	_mat_copper_pipe.albedo_color = Color(0.76, 0.44, 0.24) # Brushed copper coolant & steam pipes!
+	_mat_copper_pipe.metallic = 0.88
+	_mat_copper_pipe.roughness = 0.26
+
+	_mat_valve_red = StandardMaterial3D.new()
+	_mat_valve_red.albedo_color = Color(0.78, 0.14, 0.12) # Red industrial valve wheels & lock levers!
+	_mat_valve_red.metallic = 0.42
+	_mat_valve_red.roughness = 0.36
 
 	_mat_int_green = StandardMaterial3D.new()
-	_mat_int_green.albedo_color = Color(0.22, 0.40, 0.30)
+	_mat_int_green.albedo_color = Color(0.16, 0.34, 0.26) # Heavy military diesel-machinery enamel!
 	if metal_nor:
 		_mat_int_green.normal_enabled = true
 		_mat_int_green.normal_texture = metal_nor
-	_mat_int_green.metallic = 0.52
-	_mat_int_green.roughness = 0.45
+	_mat_int_green.metallic = 0.58
+	_mat_int_green.roughness = 0.42
 
 	_mat_int_wood = StandardMaterial3D.new()
 	if wood_diff: _mat_int_wood.albedo_texture = wood_diff
 	if wood_nor:
 		_mat_int_wood.normal_enabled = true
 		_mat_int_wood.normal_texture = wood_nor
-	_mat_int_wood.roughness = 0.62
+	_mat_int_wood.albedo_color = Color(0.54, 0.40, 0.30) # Oiled dark walnut accent trim only!
+	_mat_int_wood.roughness = 0.58
 	_mat_int_wood.uv1_triplanar = true
-	_mat_int_wood.uv1_scale = Vector3(0.42, 0.42, 0.42)
+	_mat_int_wood.uv1_scale = Vector3(0.45, 0.45, 0.45)
 
-	_mat_door_wood = StandardMaterial3D.new()
-	if wood_diff: _mat_door_wood.albedo_texture = wood_diff
-	if wood_nor:
-		_mat_door_wood.normal_enabled = true
-		_mat_door_wood.normal_texture = wood_nor
-	_mat_door_wood.albedo_color = Color(0.82, 0.66, 0.50)
-	_mat_door_wood.roughness = 0.55
-	_mat_door_wood.uv1_triplanar = true
+	_mat_door_steel = StandardMaterial3D.new()
+	_mat_door_steel.albedo_color = Color(0.28, 0.33, 0.39) # Submarine-style armored bulkhead hatch steel!
+	if metal_nor:
+		_mat_door_steel.normal_enabled = true
+		_mat_door_steel.normal_texture = metal_nor
+		_mat_door_steel.normal_scale = 0.75
+	_mat_door_steel.metallic = 0.74
+	_mat_door_steel.roughness = 0.38
+	_mat_door_steel.uv1_triplanar = true
 
 	_mat_int_rug = StandardMaterial3D.new()
-	_mat_int_rug.albedo_color = Color(0.46, 0.17, 0.14)
-	if leather_nor:
+	_mat_int_rug.albedo_color = Color(0.11, 0.13, 0.15) # Heavy ribbed black anti-slip rubber walkway mat!
+	if metal_nor:
 		_mat_int_rug.normal_enabled = true
-		_mat_int_rug.normal_texture = leather_nor
-		_mat_int_rug.normal_scale = 0.65
-	_mat_int_rug.roughness = 0.96
+		_mat_int_rug.normal_texture = metal_nor
+		_mat_int_rug.normal_scale = 0.95
+	_mat_int_rug.roughness = 0.92
+	_mat_int_rug.uv1_triplanar = true
+	_mat_int_rug.uv1_scale = Vector3(1.2, 1.2, 1.2)
+
+	_mat_led_cyan = StandardMaterial3D.new()
+	_mat_led_cyan.albedo_color = Color(0.18, 0.94, 1.0)
+	_mat_led_cyan.emission_enabled = true
+	_mat_led_cyan.emission = Color(0.10, 0.86, 1.0)
+	_mat_led_cyan.emission_energy_multiplier = 2.4
+
+	_mat_led_amber = StandardMaterial3D.new()
+	_mat_led_amber.albedo_color = Color(1.0, 0.74, 0.16)
+	_mat_led_amber.emission_enabled = true
+	_mat_led_amber.emission = Color(1.0, 0.62, 0.10)
+	_mat_led_amber.emission_energy_multiplier = 2.2
+
+	_mat_led_green = StandardMaterial3D.new()
+	_mat_led_green.albedo_color = Color(0.22, 0.98, 0.56)
+	_mat_led_green.emission_enabled = true
+	_mat_led_green.emission = Color(0.12, 0.92, 0.46)
+	_mat_led_green.emission_energy_multiplier = 2.4
+
+	_mat_led_red = StandardMaterial3D.new()
+	_mat_led_red.albedo_color = Color(1.0, 0.24, 0.20)
+	_mat_led_red.emission_enabled = true
+	_mat_led_red.emission = Color(1.0, 0.16, 0.12)
+	_mat_led_red.emission_energy_multiplier = 2.4
 
 	_mat_int_bunk = StandardMaterial3D.new()
 	_mat_int_bunk.albedo_color = Color(0.64, 0.34, 0.28)
@@ -286,26 +347,78 @@ func _apply_pbr_to_curved_shell(node: Node) -> void:
 	for c in node.get_children():
 		_apply_pbr_to_curved_shell(c)
 
-func _add_room_sign(txt: String, pos: Vector3, yaw_deg: float) -> void:
+func _add_room_sign(txt: String, pos: Vector3, yaw_deg: float, px_sz: float = 0.0052) -> void:
 	var lb := Label3D.new()
 	lb.text = txt
 	lb.font = load("res://assets/fonts/ui_bold.ttf")
-	lb.font_size = 28
-	lb.pixel_size = 0.0075
-	lb.modulate = Color(1.0, 0.92, 0.56)
+	lb.font_size = 24
+	lb.pixel_size = px_sz
+	lb.modulate = Color(1.0, 0.88, 0.42)
 	lb.outline_size = 6
-	lb.outline_modulate = Color(0.06, 0.10, 0.16)
+	lb.outline_modulate = Color(0.04, 0.06, 0.10)
+	lb.double_sided = false
 	lb.position = pos
 	lb.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
 	visual_root.add_child(lb)
+
+func _add_mech_panel(pos: Vector3, rot_y_deg: float, screen_mat: StandardMaterial3D, has_valve: bool = true) -> void:
+	# Wall-mounted industrial telemetry / breaker / pressure control box with glowing buttons & gauges!
+	var p := Node3D.new()
+	p.position = pos
+	p.rotation_degrees = Vector3(0.0, rot_y_deg, 0.0)
+	visual_root.add_child(p)
+	# Steel armored box chassis + yellow safety stripe top
+	_add_box(p, Vector3(0.86, 0.92, 0.14), Vector3(0.0, 0.0, 0.0), _mat_rib_steel)
+	_add_box(p, Vector3(0.82, 0.05, 0.15), Vector3(0.0, 0.43, 0.01), _mat_yellow)
+	# Recessed backlit telemetry display screen
+	_add_box(p, Vector3(0.42, 0.24, 0.03), Vector3(-0.16, 0.22, 0.075), screen_mat)
+	# Twin circular analog pressure gauges with white dial faces
+	for gx: float in [0.18, 0.34]:
+		_add_cyl(p, 0.075, 0.04, Vector3(gx, 0.24, 0.075), _mat_rim, Vector3(90, 0, 0))
+		_add_cyl(p, 0.058, 0.045, Vector3(gx, 0.24, 0.080), _mat_int_white, Vector3(90, 0, 0))
+		_add_box(p, Vector3(0.012, 0.05, 0.02), Vector3(gx + 0.01, 0.25, 0.10), _mat_valve_red, Vector3(0, 0, -28))
+	# 2 rows x 4 illuminated mechanical push-buttons & circuit breakers!
+	var leds: Array[StandardMaterial3D] = [_mat_led_green, _mat_led_cyan, _mat_led_amber, _mat_led_red]
+	for r in range(2):
+		for c in range(4):
+			var lx := -0.28 + c * 0.14
+			var ly := -0.04 - r * 0.12
+			_add_box(p, Vector3(0.075, 0.045, 0.045), Vector3(lx, ly, 0.075), leds[(r * 2 + c) % 4])
+	# Heavy mechanical toggle levers + optional red pressure shutoff wheel
+	for lx: float in [-0.24, -0.08, 0.08]:
+		_add_cyl(p, 0.014, 0.11, Vector3(lx, -0.32, 0.085), _mat_rim, Vector3(38, 0, 0))
+	if has_valve:
+		_add_cyl(p, 0.12, 0.03, Vector3(0.28, -0.22, 0.12), _mat_valve_red, Vector3(90, 0, 0))
+		_add_cyl(p, 0.035, 0.09, Vector3(0.28, -0.22, 0.08), _mat_rim, Vector3(90, 0, 0))
+		_add_box(p, Vector3(0.22, 0.022, 0.022), Vector3(0.28, -0.22, 0.135), _mat_valve_red)
+		_add_box(p, Vector3(0.022, 0.22, 0.022), Vector3(0.28, -0.22, 0.135), _mat_valve_red)
+
+func _add_hull_rib(deck: int, rz: float) -> void:
+	# Heavy riveted steel structural hull frame arching across walls & ceiling!
+	var fy := DECK1_Y if deck == 1 else DECK2_Y
+	var ceil_y := 3.66 if deck == 1 else 6.26
+	var h := ceil_y - fy
+	_add_box(visual_root, Vector3(0.14, h, 0.16), Vector3(-2.30, fy + h * 0.5, rz), _mat_rib_steel)
+	_add_box(visual_root, Vector3(0.14, h, 0.16), Vector3(2.30, fy + h * 0.5, rz), _mat_rib_steel)
+	_add_box(visual_root, Vector3(4.68, 0.14, 0.18), Vector3(0.0, ceil_y - 0.05, rz), _mat_rib_steel)
+	# Diagonal corner gusset braces
+	_add_box(visual_root, Vector3(0.42, 0.12, 0.14), Vector3(-2.12, ceil_y - 0.24, rz), _mat_rib_steel, Vector3(0, 0, 42))
+	_add_box(visual_root, Vector3(0.42, 0.12, 0.14), Vector3(2.12, ceil_y - 0.24, rz), _mat_rib_steel, Vector3(0, 0, -42))
+
+func _add_pressure_tank(pos: Vector3, tank_mat: Material) -> void:
+	_add_cyl(visual_root, 0.22, 1.15, pos + Vector3(0, 0.58, 0), tank_mat)
+	_add_cyl(visual_root, 0.24, 0.07, pos + Vector3(0, 0.30, 0), _mat_rib_steel)
+	_add_cyl(visual_root, 0.24, 0.07, pos + Vector3(0, 0.88, 0), _mat_rib_steel)
+	_add_cyl(visual_root, 0.07, 0.18, pos + Vector3(0, 1.22, 0), _mat_copper_pipe)
+	_add_cyl(visual_root, 0.11, 0.03, pos + Vector3(0, 1.32, 0), _mat_valve_red)
 
 func _add_partition_with_door(door_id: String, door_name: String, deck: int, bz: float, fwd_sign: String, back_sign: String, door_x: float = 0.0) -> void:
 	var floor_y := DECK1_Y if deck == 1 else DECK2_Y
 	var wall_h := 2.45
 	var door_w := 1.18
-	var door_h := 2.12
+	var door_h := 2.08
 
-	# Left & Right solid partition walls around doorway centered at door_x
+	# Heavy gunmetal steel bulkhead walls around the armored hatch doorway
 	var left_edge := -2.35
 	var right_edge := 2.35
 	var d_left := door_x - door_w * 0.5
@@ -313,28 +426,56 @@ func _add_partition_with_door(door_id: String, door_name: String, deck: int, bz:
 
 	var lw := d_left - left_edge
 	if lw > 0.08:
-		_add_box(visual_root, Vector3(lw, wall_h, 0.12), Vector3(left_edge + lw * 0.5, floor_y + wall_h * 0.5, bz), _mat_int_wall)
+		_add_box(visual_root, Vector3(lw, wall_h, 0.14), Vector3(left_edge + lw * 0.5, floor_y + wall_h * 0.5, bz), _mat_int_wall)
+		_add_box(visual_root, Vector3(lw, 0.10, 0.16), Vector3(left_edge + lw * 0.5, floor_y + 0.06, bz), _mat_rib_steel)
 	var rw := right_edge - d_right
 	if rw > 0.08:
-		_add_box(visual_root, Vector3(rw, wall_h, 0.12), Vector3(d_right + rw * 0.5, floor_y + wall_h * 0.5, bz), _mat_int_wall)
+		_add_box(visual_root, Vector3(rw, wall_h, 0.14), Vector3(d_right + rw * 0.5, floor_y + wall_h * 0.5, bz), _mat_int_wall)
+		_add_box(visual_root, Vector3(rw, 0.10, 0.16), Vector3(d_right + rw * 0.5, floor_y + 0.06, bz), _mat_rib_steel)
 
-	# Door header & cozy wooden frame trim
+	# Armored steel hatch frame collar, overhead lintel & yellow safety threshold strip!
 	var hdr_h := wall_h - door_h
-	_add_box(visual_root, Vector3(door_w + 0.14, hdr_h, 0.14), Vector3(door_x, floor_y + door_h + hdr_h * 0.5, bz), _mat_int_wall)
-	_add_box(visual_root, Vector3(0.09, door_h, 0.16), Vector3(d_left, floor_y + door_h * 0.5, bz), _mat_int_wood)
-	_add_box(visual_root, Vector3(0.09, door_h, 0.16), Vector3(d_right, floor_y + door_h * 0.5, bz), _mat_int_wood)
+	_add_box(visual_root, Vector3(door_w + 0.16, hdr_h, 0.16), Vector3(door_x, floor_y + door_h + hdr_h * 0.5, bz), _mat_int_wall)
+	_add_box(visual_root, Vector3(0.11, door_h, 0.20), Vector3(d_left, floor_y + door_h * 0.5, bz), _mat_rib_steel)
+	_add_box(visual_root, Vector3(0.11, door_h, 0.20), Vector3(d_right, floor_y + door_h * 0.5, bz), _mat_rib_steel)
+	_add_box(visual_root, Vector3(door_w + 0.16, 0.09, 0.20), Vector3(door_x, floor_y + door_h + 0.03, bz), _mat_rib_steel)
+	_add_box(visual_root, Vector3(door_w, 0.045, 0.22), Vector3(door_x, floor_y + 0.02, bz), _mat_yellow) # Hazard floor threshold
 
-	# Signs on both sides of doorway
-	_add_room_sign(fwd_sign, Vector3(door_x, floor_y + door_h + 0.16, bz + 0.09), 0.0)
-	_add_room_sign(back_sign, Vector3(door_x, floor_y + door_h + 0.16, bz - 0.09), 180.0)
+	# Live door status indicator lamp (Green=Open, Red/Amber=Sealed) cleanly beside hatch frame!
+	var led_mat := StandardMaterial3D.new()
+	led_mat.albedo_color = Color(1.0, 0.35, 0.16)
+	led_mat.emission_enabled = true
+	led_mat.emission = Color(1.0, 0.26, 0.10)
+	led_mat.emission_energy_multiplier = 2.4
+	_add_box(visual_root, Vector3(0.14, 0.06, 0.24), Vector3(d_right + 0.18, floor_y + door_h - 0.12, bz), led_mat)
 
-	# Animated Swinging Wooden Cabin Door with Porthole Glass & Brass Handle!
+	# Clean compact stenciled room nameplates (ZERO overlapping text!)
+	_add_room_sign(fwd_sign, Vector3(door_x, floor_y + door_h + 0.21, bz + 0.11), 0.0, 0.0048)
+	_add_room_sign(back_sign, Vector3(door_x, floor_y + door_h + 0.21, bz - 0.11), 180.0, 0.0048)
+
+	# Submarine-Style Armored Steel Bulkhead Hatch Door with Circular Porthole & Red Locking Wheel!
 	var pivot := Node3D.new()
-	pivot.position = Vector3(d_left + 0.04, floor_y, bz)
+	pivot.position = Vector3(d_left + 0.05, floor_y, bz)
 	visual_root.add_child(pivot)
-	_add_box(pivot, Vector3(door_w - 0.08, door_h - 0.04, 0.07), Vector3((door_w - 0.08) * 0.5, (door_h - 0.04) * 0.5, 0.0), _mat_door_wood)
-	_add_box(pivot, Vector3(0.46, 0.54, 0.09), Vector3((door_w - 0.08) * 0.5, 1.48, 0.0), _mat_glass)
-	_add_box(pivot, Vector3(0.14, 0.06, 0.16), Vector3(door_w - 0.24, 1.02, 0.0), _mat_yellow) # Brass door handle
+	var dw := door_w - 0.10
+	var dh := door_h - 0.04
+	_add_box(pivot, Vector3(dw, dh, 0.08), Vector3(dw * 0.5, dh * 0.5, 0.0), _mat_door_steel)
+	# Heavy reinforcement cross-ribs on hatch face
+	_add_box(pivot, Vector3(dw - 0.08, 0.08, 0.11), Vector3(dw * 0.5, 0.42, 0.0), _mat_rib_steel)
+	_add_box(pivot, Vector3(dw - 0.08, 0.08, 0.11), Vector3(dw * 0.5, 1.05, 0.0), _mat_rib_steel)
+	_add_box(pivot, Vector3(dw - 0.10, 0.05, 0.11), Vector3(dw * 0.5, 0.14, 0.0), _mat_yellow) # Safety bottom bar
+	# Circular Armored Porthole Viewport
+	_add_cyl(pivot, 0.25, 0.12, Vector3(dw * 0.5, 1.54, 0.0), _mat_rib_steel, Vector3(90, 0, 0))
+	_add_cyl(pivot, 0.19, 0.13, Vector3(dw * 0.5, 1.54, 0.0), _mat_glass, Vector3(90, 0, 0))
+	# Red Mechanical Handwheel Lock mounted on BOTH sides of bulkhead hatch!
+	for z_side: float in [-0.09, 0.09]:
+		_add_cyl(pivot, 0.13, 0.028, Vector3(dw - 0.24, 1.05, z_side), _mat_valve_red, Vector3(90, 0, 0))
+		_add_box(pivot, Vector3(0.24, 0.024, 0.026), Vector3(dw - 0.24, 1.05, z_side), _mat_valve_red)
+		_add_box(pivot, Vector3(0.024, 0.24, 0.026), Vector3(dw - 0.24, 1.05, z_side), _mat_valve_red)
+		_add_cyl(pivot, 0.038, 0.08, Vector3(dw - 0.24, 1.05, z_side * 0.5), _mat_rim, Vector3(90, 0, 0))
+	# Forged Steel Door Hinges
+	for hy: float in [0.42, 1.62]:
+		_add_cyl(pivot, 0.036, 0.18, Vector3(0.01, hy, 0.05), _mat_rib_steel)
 
 	interior_doors.append({
 		"id": door_id,
@@ -345,6 +486,7 @@ func _add_partition_with_door(door_id: String, door_name: String, deck: int, bz:
 		"half_w": door_w * 0.5,
 		"pos": Vector3(door_x, floor_y + 1.1, bz),
 		"pivot": pivot,
+		"led_mat": led_mat,
 		"open": false,
 		"angle": 0.0
 	})
@@ -373,37 +515,37 @@ func _build_double_decker_hull_and_rooms() -> void:
 	_add_box(visual_root, Vector3(4.85, 2.55, 0.25), Vector3(0.0, 2.55, -6.10), _mat_hull_red)
 	_add_box(visual_root, Vector3(4.95, 2.65, 0.28), Vector3(0.0, 2.55, 9.72), _mat_hull_red)
 
-	# Lower Deck Left Wall (-X = -2.45) + Cedar Wainscoting + Yellow Stripe + Windows
+	# Lower Deck Left Wall (-X = -2.45) + Armored Steel Interior Liner + Yellow Stripe + Windows
 	_add_box(visual_root, Vector3(0.24, 1.15, 16.2), Vector3(-2.45, 1.82, 1.6), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.05, 15.2), Vector3(-2.30, 1.82, 1.8), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.08, 1.08, 15.2), Vector3(-2.30, 1.82, 1.8), _mat_int_wall)
 	_add_box(visual_root, Vector3(0.28, 0.26, 16.4), Vector3(-2.46, 1.95, 1.6), _mat_yellow)
 	_add_box(visual_root, Vector3(0.24, 0.56, 16.2), Vector3(-2.45, 3.55, 1.6), _mat_hull_red)
-	for mz in [-5.8, -1.65, 1.25, 4.10, 6.85, 9.55]:
+	for mz: float in [-5.8, -2.38, 1.25, 4.10, 6.85, 9.55]:
 		_add_box(visual_root, Vector3(0.26, 1.15, 0.50), Vector3(-2.45, 2.85, mz), _mat_hull_red)
 	_add_box(visual_root, Vector3(0.08, 1.05, 15.0), Vector3(-2.45, 2.85, 1.8), _mat_glass)
 
 	# Lower Deck Right Wall (+X = +2.45) with Exterior Entry Doorway at z in [-0.7, +0.9]
 	_add_box(visual_root, Vector3(0.24, 1.15, 6.0), Vector3(2.45, 1.82, -3.7), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.05, 5.2), Vector3(2.30, 1.82, -3.5), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.08, 1.08, 5.2), Vector3(2.30, 1.82, -3.5), _mat_int_wall)
 	_add_box(visual_root, Vector3(0.28, 0.26, 6.0), Vector3(2.46, 1.95, -3.7), _mat_yellow)
 	_add_box(visual_root, Vector3(0.24, 0.56, 6.0), Vector3(2.45, 3.55, -3.7), _mat_hull_red)
 	_add_box(visual_root, Vector3(0.26, 1.15, 0.50), Vector3(2.45, 2.85, -5.8), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.26, 1.15, 0.50), Vector3(2.45, 2.85, -1.65), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.26, 1.15, 0.50), Vector3(2.45, 2.85, -2.38), _mat_hull_red)
 	_add_box(visual_root, Vector3(0.08, 1.05, 5.0), Vector3(2.45, 2.85, -3.5), _mat_glass)
 
 	_add_box(visual_root, Vector3(0.24, 1.15, 8.9), Vector3(2.45, 1.82, 5.35), _mat_hull_red)
-	_add_box(visual_root, Vector3(0.08, 1.05, 8.5), Vector3(2.30, 1.82, 5.35), _mat_int_wood)
+	_add_box(visual_root, Vector3(0.08, 1.08, 8.5), Vector3(2.30, 1.82, 5.35), _mat_int_wall)
 	_add_box(visual_root, Vector3(0.28, 0.26, 8.9), Vector3(2.46, 1.95, 5.35), _mat_yellow)
 	_add_box(visual_root, Vector3(0.24, 0.56, 8.9), Vector3(2.45, 3.55, 5.35), _mat_hull_red)
-	for mz in [1.25, 4.10, 6.85, 9.55]:
+	for mz: float in [1.25, 4.10, 6.85, 9.55]:
 		_add_box(visual_root, Vector3(0.26, 1.15, 0.50), Vector3(2.45, 2.85, mz), _mat_hull_red)
 	_add_box(visual_root, Vector3(0.08, 1.05, 8.3), Vector3(2.45, 2.85, 5.4), _mat_glass)
 
-	# Exterior Entry Doorway Header, Boarding Steps & Animated Crimson Hatch
+	# Exterior Entry Airlock Frame, Steel Steps & Animated Armored Hatch
 	_add_box(visual_root, Vector3(0.28, 0.56, 1.65), Vector3(2.45, 3.55, 0.1), _mat_hull_red)
 	_add_box(visual_root, Vector3(0.55, 0.12, 1.5), Vector3(2.85, 0.85, 0.1), _mat_dark_metal)
 	_add_box(visual_root, Vector3(0.55, 0.12, 1.5), Vector3(3.15, 0.45, 0.1), _mat_dark_metal)
-	_add_room_sign("ประตูขึ้นรถ SNOW CRUISER", Vector3(2.68, 3.55, 0.1), 90.0)
+	_add_room_sign("AIRLOCK • ประตูขึ้นรถ", Vector3(2.68, 3.55, 0.1), 90.0, 0.0062)
 
 	door_pivot = Node3D.new()
 	door_pivot.position = Vector3(2.48, 1.25, -0.68)
@@ -411,66 +553,81 @@ func _build_double_decker_hull_and_rooms() -> void:
 	_add_box(door_pivot, Vector3(0.16, 2.02, 1.56), Vector3(0.0, 1.01, 0.78), _mat_hull_red)
 	_add_box(door_pivot, Vector3(0.20, 0.26, 1.58), Vector3(0.0, 0.70, 0.78), _mat_yellow)
 	_add_box(door_pivot, Vector3(0.18, 0.65, 0.76), Vector3(0.0, 1.48, 0.78), _mat_glass)
+	_add_cyl(door_pivot, 0.16, 0.04, Vector3(-0.11, 1.02, 1.28), _mat_valve_red, Vector3(0, 0, 90))
 	_add_box(door_pivot, Vector3(0.28, 0.14, 0.26), Vector3(0.04, 0.98, 1.38), _mat_rim)
 
 	# ==============================================================
 	# UPPER DECK FLOOR & STAIRWELL CUTOUT (ชั้น 2: floor y = 3.85, ceiling y = 6.32)
-	# Cutout for Staircase on Left Side: x in [-2.35, -0.78], z in [-2.35, +1.05]
 	# ==============================================================
-	# Front Deck 2 floor (z = -7.6 .. -2.35)
 	_add_box(visual_root, Vector3(4.85, 0.18, 5.25), Vector3(0.0, 3.76, -4.98), _mat_int_floor)
-	# Mid-Right Deck 2 floor beside stairwell (x = -0.78 .. +2.42, z = -2.35 .. +1.05)
 	_add_box(visual_root, Vector3(3.20, 0.18, 3.40), Vector3(0.82, 3.76, -0.65), _mat_int_floor)
-	# Rear Deck 2 floor (z = +1.05 .. +8.45)
 	_add_box(visual_root, Vector3(4.85, 0.18, 7.40), Vector3(0.0, 3.76, 4.75), _mat_int_floor)
-	# Rear Deck 1 Roof Cap over tail bay (z = +8.45 .. +9.75)
 	_add_box(visual_root, Vector3(4.95, 0.22, 1.35), Vector3(0.0, 3.82, 9.10), _mat_hull_red)
-	# Woven cozy runner rug on Upper Deck!
+	# Ribbed dark industrial rubber runner mat on Upper Deck!
 	_add_box(visual_root, Vector3(1.05, 0.02, 7.2), Vector3(0.25, 3.87, 3.8), _mat_int_rug)
 
-	# === WALKABLE COZY WOODEN STAIRCASE (Deck 1 y=1.28 at z=+0.95 -> Deck 2 y=3.85 at z=-2.25) ===
+	# === INDUSTRIAL STEEL COMPANIONWAY STAIRCASE (Deck 1 y=1.28 -> Deck 2 y=3.85) ===
 	var num_steps := 10
 	for si in range(num_steps):
 		var t := (float(si) + 0.5) / float(num_steps)
 		var sy := lerpf(DECK1_Y, DECK2_Y, t)
 		var sz := lerpf(0.95, -2.25, t)
-		_add_box(visual_root, Vector3(1.18, 0.16, 0.36), Vector3(-1.42, sy - 0.06, sz), _mat_int_wood)
-	# Warm Brass/Steel Safety Railing along Stairwell on Upper Deck (x = -0.78, z = -2.15 .. +1.05)
-	_add_box(visual_root, Vector3(0.07, 0.07, 3.30), Vector3(-0.78, DECK2_Y + 0.92, -0.55), _mat_yellow)
-	for pz in [-2.15, -1.10, 0.0, 1.05]:
+		# Dark forged steel tread + safety-yellow anti-slip front nose strip!
+		_add_box(visual_root, Vector3(1.16, 0.09, 0.34), Vector3(-1.42, sy - 0.04, sz), _mat_rib_steel)
+		_add_box(visual_root, Vector3(1.14, 0.03, 0.045), Vector3(-1.42, sy + 0.005, sz + 0.16), _mat_yellow)
+	# Twin heavy sloped steel I-beam stringer rails along both sides of stairs!
+	for sx: float in [-1.98, -0.86]:
+		_add_box(visual_root, Vector3(0.08, 0.22, 4.15), Vector3(sx, 2.50, -0.65), _mat_rib_steel, Vector3(38.8, 0, 0))
+	# Industrial tubular yellow safety handrails along stairwell on Upper Deck!
+	_add_box(visual_root, Vector3(0.06, 0.06, 3.30), Vector3(-0.78, DECK2_Y + 0.94, -0.55), _mat_yellow)
+	_add_box(visual_root, Vector3(0.045, 0.045, 3.30), Vector3(-0.78, DECK2_Y + 0.50, -0.55), _mat_dark_metal)
+	for pz: float in [-2.15, -1.10, 0.0, 1.05]:
 		_add_cyl(visual_root, 0.035, 0.94, Vector3(-0.78, DECK2_Y + 0.47, pz), _mat_dark_metal)
-	# Back stair guard rail on Upper Deck (z = +1.05, x = -2.25 .. -0.78)
-	_add_box(visual_root, Vector3(1.50, 0.07, 0.07), Vector3(-1.52, DECK2_Y + 0.92, 1.05), _mat_yellow)
-	_add_room_sign("บันไดขึ้นชั้น 2 (UPSTAIRS)", Vector3(-1.42, DECK1_Y + 2.25, 1.02), 0.0)
-	_add_room_sign("บันไดลงชั้น 1 (DOWNSTAIRS)", Vector3(-1.42, DECK2_Y + 1.55, -2.30), 180.0)
-	# Low cozy under-stair wooden wainscot & handrail on Deck 1 so the climbing wooden steps are clearly visible!
-	_add_box(visual_root, Vector3(0.08, 0.82, 2.55), Vector3(-0.78, DECK1_Y + 0.41, -1.02), _mat_int_wood)
-	_add_box(visual_root, Vector3(0.08, 0.08, 2.60), Vector3(-0.78, DECK1_Y + 0.86, -1.02), _mat_yellow)
+	_add_box(visual_root, Vector3(1.50, 0.06, 0.06), Vector3(-1.52, DECK2_Y + 0.94, 1.05), _mat_yellow)
+	# Compact Staircase Metal Signs positioned cleanly AWAY from door signs (ZERO overlap!)
+	_add_room_sign("▲ DECK 2 • ชั้น 2", Vector3(-1.42, DECK1_Y + 1.85, 0.85), 0.0, 0.0046)
+	_add_room_sign("▼ DECK 1 • ชั้น 1", Vector3(-1.42, DECK2_Y + 1.35, -2.28), 180.0, 0.0046)
+	# Under-stair Industrial Steel Guard Rail & Hydraulic Pump Manifold on Deck 1!
+	_add_box(visual_root, Vector3(0.06, 0.06, 2.55), Vector3(-0.78, DECK1_Y + 0.90, -1.02), _mat_yellow)
+	_add_box(visual_root, Vector3(0.05, 0.05, 2.55), Vector3(-0.78, DECK1_Y + 0.46, -1.02), _mat_rib_steel)
+	for spz: float in [-2.22, -1.40, -0.58, 0.22]:
+		_add_cyl(visual_root, 0.035, 0.92, Vector3(-0.78, DECK1_Y + 0.46, spz), _mat_rib_steel)
+	_add_pressure_tank(Vector3(-1.48, DECK1_Y, -1.55), _mat_int_green)
+	_add_pressure_tank(Vector3(-1.48, DECK1_Y, -0.95), _mat_int_green)
 	_add_solid_box(1, -2.35, -0.78, -2.30, 0.35)
-	# Solid railing collider on Deck 2 so player enters stairs cleanly from z = -2.35!
 	_add_solid_box(2, -0.92, -0.68, -2.10, 1.15)
 	_add_solid_box(2, -2.35, -0.78, 0.95, 1.20)
 
-	# === UPPER DECK EXTERIOR WALLS, PANORAMIC WINDOWS & ROOF (z = -7.6 .. +8.45) ===
+	# === UPPER DECK EXTERIOR WALLS, ARMORED INTERIOR LINERS & STRUCTURAL RIBS ===
 	for side: float in [-1.0, 1.0]:
 		var wx: float = side * 2.42
 		_add_box(visual_root, Vector3(0.22, 0.95, 16.0), Vector3(wx, DECK2_Y + 0.48, 0.45), _mat_hull_red)
-		_add_box(visual_root, Vector3(0.08, 0.88, 15.4), Vector3(side * 2.28, DECK2_Y + 0.48, 0.45), _mat_int_wood)
-		_add_box(visual_root, Vector3(0.26, 0.14, 16.1), Vector3(side * 2.44, DECK2_Y + 0.20, 0.45), _mat_int_white) # White speed stripe!
+		_add_box(visual_root, Vector3(0.08, 0.90, 15.4), Vector3(side * 2.28, DECK2_Y + 0.48, 0.45), _mat_int_wall)
+		_add_box(visual_root, Vector3(0.26, 0.14, 16.1), Vector3(side * 2.44, DECK2_Y + 0.20, 0.45), _mat_int_white)
 		_add_box(visual_root, Vector3(0.22, 0.48, 16.0), Vector3(wx, DECK2_Y + 2.24, 0.45), _mat_hull_red)
 		for mz: float in [-7.4, -3.85, -1.2, 1.25, 4.85, 8.25]:
 			_add_box(visual_root, Vector3(0.24, 1.15, 0.48), Vector3(wx, DECK2_Y + 1.48, mz), _mat_hull_red)
 		_add_box(visual_root, Vector3(0.08, 1.12, 15.2), Vector3(wx, DECK2_Y + 1.48, 0.45), _mat_glass)
 
-	# Upper Deck Rear Observation Wall (z = +8.40) with Panoramic Rear Window!
+	# Upper Deck Rear Observation Wall (z = +8.40) with Armored Frame & Panoramic Window!
 	_add_box(visual_root, Vector3(4.85, 0.95, 0.24), Vector3(0.0, DECK2_Y + 0.48, 8.40), _mat_hull_red)
+	_add_box(visual_root, Vector3(4.65, 0.90, 0.08), Vector3(0.0, DECK2_Y + 0.48, 8.26), _mat_int_wall)
 	_add_box(visual_root, Vector3(4.85, 0.48, 0.24), Vector3(0.0, DECK2_Y + 2.24, 8.40), _mat_hull_red)
 	_add_box(visual_root, Vector3(4.55, 1.05, 0.08), Vector3(0.0, DECK2_Y + 1.48, 8.40), _mat_glass)
 
-	# Upper Deck Main Roof + Cozy Ceiling Wooden Rafters!
+	# Upper Deck Armored Steel Roof + Structural Hull Ribs & Overhead Copper Pipe Runs on BOTH Decks!
 	_add_box(visual_root, Vector3(4.95, 0.24, 16.2), Vector3(0.0, 6.38, 0.40), _mat_hull_red)
-	for rz in [-5.8, -3.0, -0.5, 2.2, 4.0, 6.2, 7.6]:
-		_add_box(visual_root, Vector3(4.45, 0.09, 0.14), Vector3(0.0, 6.22, rz), _mat_int_wood)
+	_add_box(visual_root, Vector3(4.65, 0.08, 15.6), Vector3(0.0, 6.26, 0.40), _mat_int_wall)
+	for rz: float in [-5.2, -3.5, 0.1, 2.7, 5.4, 8.1]:
+		_add_hull_rib(1, rz)
+	for rz: float in [-5.5, -2.6, 0.1, 2.9, 6.4]:
+		_add_hull_rib(2, rz)
+	# Continuous Overhead Copper Coolant Pipes & Dark Armored Power Conduits running down BOTH Decks!
+	for side: float in [-1.0, 1.0]:
+		_add_cyl(visual_root, 0.045, 15.2, Vector3(side * 2.16, 3.46, 1.8), _mat_copper_pipe, Vector3(90, 0, 0))
+		_add_cyl(visual_root, 0.032, 15.2, Vector3(side * 2.16, 3.34, 1.8), _mat_rib_steel, Vector3(90, 0, 0))
+		_add_cyl(visual_root, 0.045, 15.2, Vector3(side * 2.14, 6.06, 0.4), _mat_copper_pipe, Vector3(90, 0, 0))
+		_add_cyl(visual_root, 0.032, 15.2, Vector3(side * 2.14, 5.94, 0.4), _mat_rib_steel, Vector3(90, 0, 0))
 
 	# 3 Iconic Front Panoramic Clear Windshields on Upper Deck Cockpit (z = -7.65)!
 	for px in [-2.35, -0.82, 0.82, 2.35]:
@@ -511,42 +668,57 @@ func _build_double_decker_hull_and_rooms() -> void:
 	_add_partition_with_door("d2_bunk",    "ประตูห้องนอนชั้นบน",     2, 4.85,  "ห้องนั่งเล่นชมแสงเหนือ", "ห้องนอนชั้นบน (BUNK)", 0.0)
 
 	# ==============================================================
-	# DECK 1 FURNITURE & SOLID COLLIDERS
+	# DECK 1 MECHANICAL EQUIPMENT, CONTROL PANELS & SOLID COLLIDERS
 	# ==============================================================
-	# 1A. Engine & Fuel Bay (Deck 1, z = -5.8 .. -2.38)
-	_add_box(visual_root, Vector3(1.15, 1.05, 2.65), Vector3(-1.55, DECK1_Y + 0.54, -4.15), _mat_int_green)
+	# Entry Airlock Pressurization & Cabin Power Panel right inside Entry Hall!
+	_add_mech_panel(Vector3(1.62, DECK1_Y + 1.42, 1.14), 180.0, _mat_led_cyan, true)
+	_add_mech_panel(Vector3(1.68, DECK1_Y + 1.42, -2.26), 0.0, _mat_led_amber, true)
+
+	# 1A. Engine & Diesel-Electric Generator Bay (Deck 1, z = -5.8 .. -2.38)
+	_add_box(visual_root, Vector3(1.18, 1.05, 2.65), Vector3(-1.55, DECK1_Y + 0.54, -4.15), _mat_int_green)
 	for cz: float in [-5.0, -4.4, -3.8, -3.2]:
-		_add_cyl(visual_root, 0.16, 0.30, Vector3(-1.55, DECK1_Y + 1.18, cz), _mat_rim)
+		_add_cyl(visual_root, 0.16, 0.34, Vector3(-1.55, DECK1_Y + 1.20, cz), _mat_rim)
+		_add_cyl(visual_root, 0.055, 1.25, Vector3(-1.95, DECK1_Y + 1.75, cz), _mat_copper_pipe) # Vertical exhaust risers!
+	_add_cyl(visual_root, 0.36, 0.26, Vector3(-1.55, DECK1_Y + 0.65, -2.75), _mat_rib_steel, Vector3(90, 0, 0)) # Flywheel housing
+	_add_mech_panel(Vector3(0.0, DECK1_Y + 1.42, -5.92), 0.0, _mat_led_amber, true) # Main Engine Telemetry & Breaker Wall
 	_add_solid_box(1, -2.25, -0.85, -5.55, -2.75)
 	_spawn_gltf(visual_root, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(1.65, DECK1_Y + 0.02, -3.95), Vector3(0, -90, 0), Vector3(1.18, 1.18, 1.18))
 	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(1.55, DECK1_Y + 0.02, -5.05), Vector3(0, -35, 0), Vector3(1.30, 1.30, 1.30))
 	_add_solid_box(1, 1.05, 2.30, -5.45, -3.10)
 
-	# 1B. Galley Kitchen & Dining Room (Deck 1, z = +1.25 .. +4.10)
-	_add_box(visual_root, Vector3(0.92, 0.90, 2.25), Vector3(-1.82, DECK1_Y + 0.45, 2.68), _mat_int_white)
-	_add_box(visual_root, Vector3(0.96, 0.08, 2.28), Vector3(-1.82, DECK1_Y + 0.92, 2.68), _mat_int_wood)
-	_add_box(visual_root, Vector3(0.56, 0.54, 2.25), Vector3(-1.98, DECK1_Y + 1.92, 2.68), _mat_int_white)
+	# 1B. Expedition Steel Galley & Mess Hall (Deck 1, z = +1.25 .. +4.10)
+	_add_box(visual_root, Vector3(0.92, 0.90, 2.25), Vector3(-1.82, DECK1_Y + 0.45, 2.68), _mat_rib_steel)
+	_add_box(visual_root, Vector3(0.96, 0.08, 2.28), Vector3(-1.82, DECK1_Y + 0.92, 2.68), _mat_rim) # Stainless steel galley worktop!
+	_add_box(visual_root, Vector3(0.56, 0.54, 2.25), Vector3(-1.98, DECK1_Y + 1.92, 2.68), _mat_door_steel) # Steel overhead lockers
 	_add_cyl(visual_root, 0.20, 0.22, Vector3(-1.62, DECK1_Y + 1.06, 2.55), _mat_dash_glow)
+	_add_mech_panel(Vector3(1.58, DECK1_Y + 1.42, 1.36), 0.0, _mat_led_green, true) # Water-recycler & galley steam panel
 	_add_solid_box(1, -2.35, -1.25, 1.45, 3.90)
 	_spawn_gltf(visual_root, "res://assets/models/dining_table/dining_table.gltf", Vector3(1.55, DECK1_Y + 0.02, 2.68), Vector3(0, 90, 0), Vector3(0.62, 0.95, 0.68))
 	_spawn_gltf(visual_root, "res://assets/models/dining_chair_02/dining_chair_02.gltf", Vector3(0.96, DECK1_Y + 0.02, 2.68), Vector3(0, 90, 0), Vector3(0.95, 0.95, 0.95))
 	_add_solid_box(1, 0.85, 2.30, 2.00, 3.35)
 
-	# 1C. Medbay & Arctic Science Lab (Deck 1, z = +4.10 .. +6.85)
-	_add_box(visual_root, Vector3(0.88, 0.90, 2.05), Vector3(-1.80, DECK1_Y + 0.45, 5.48), _mat_int_white)
+	# 1C. Medbay & Cryo-Ice Core Science Lab (Deck 1, z = +4.10 .. +6.85)
+	_add_box(visual_root, Vector3(0.88, 0.90, 2.05), Vector3(-1.80, DECK1_Y + 0.45, 5.48), _mat_rib_steel)
+	_add_box(visual_root, Vector3(0.92, 0.06, 2.08), Vector3(-1.80, DECK1_Y + 0.91, 5.48), _mat_rim)
 	var mat_ice_sample := StandardMaterial3D.new()
 	mat_ice_sample.albedo_color = Color(0.25, 0.92, 1.0)
 	mat_ice_sample.emission_enabled = true
 	mat_ice_sample.emission = Color(0.18, 0.85, 1.0)
 	mat_ice_sample.emission_energy_multiplier = 2.2
-	for iz in [5.05, 5.48, 5.90]:
+	for iz: float in [5.05, 5.48, 5.90]:
 		_add_cyl(visual_root, 0.09, 0.54, Vector3(-1.68, DECK1_Y + 1.20, iz), mat_ice_sample)
+		_add_cyl(visual_root, 0.12, 0.06, Vector3(-1.68, DECK1_Y + 1.48, iz), _mat_rib_steel)
+	_add_mech_panel(Vector3(-1.55, DECK1_Y + 1.42, 4.22), 0.0, _mat_led_cyan, false) # Cryo-Lab & Biometric Scanner Console
+	_add_pressure_tank(Vector3(1.88, DECK1_Y, 4.48), _mat_led_cyan) # Pressurized Medical O2 Tank!
 	_add_solid_box(1, -2.35, -1.28, 4.35, 6.60)
-	_add_box(visual_root, Vector3(0.82, 0.90, 1.85), Vector3(1.82, DECK1_Y + 0.45, 5.48), _mat_int_white)
-	_spawn_gltf(visual_root, "res://assets/models/medical_box/medical_box.gltf", Vector3(1.72, DECK1_Y + 0.92, 5.48), Vector3(0, -90, 0), Vector3(1.35, 1.35, 1.35))
-	_add_solid_box(1, 1.30, 2.35, 4.45, 6.50)
+	_add_box(visual_root, Vector3(0.82, 0.90, 1.65), Vector3(1.82, DECK1_Y + 0.45, 5.65), _mat_door_steel)
+	_spawn_gltf(visual_root, "res://assets/models/medical_box/medical_box.gltf", Vector3(1.72, DECK1_Y + 0.92, 5.65), Vector3(0, -90, 0), Vector3(1.35, 1.35, 1.35))
+	_add_solid_box(1, 1.30, 2.35, 4.35, 6.55)
 
-	# 1D. Cargo Storage & Recessed Spare Tire Bay (Deck 1, z = +6.85 .. +9.55)
+	# 1D. Cargo Bay, Fuel Manifold & Hydraulic Spare Tire Hoist Bay (Deck 1, z = +6.85 .. +9.55)
+	_add_box(visual_root, Vector3(3.8, 0.14, 0.18), Vector3(0.0, 3.55, 8.68), _mat_yellow) # Overhead yellow tire-hoist gantry I-beam!
+	_add_cyl(visual_root, 0.035, 1.15, Vector3(0.0, 2.95, 8.68), _mat_rim) # Hoist winch cable
+	_add_mech_panel(Vector3(-1.55, DECK1_Y + 1.42, 6.96), 0.0, _mat_led_amber, true) # Fuel Transfer Pump & Hydraulic Hoist Control!
 	_spawn_gltf(visual_root, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(-1.60, DECK1_Y + 0.02, 7.85), Vector3(0, 15, 0), Vector3(1.65, 1.65, 1.65))
 	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(-1.35, DECK1_Y + 0.02, 7.25), Vector3(0, 35, 0), Vector3(1.30, 1.30, 1.30))
 	_add_solid_box(1, -2.35, -0.95, 7.05, 8.45)
@@ -561,35 +733,40 @@ func _build_double_decker_hull_and_rooms() -> void:
 		var w_inst := _spawn_gltf(st_holder, "res://assets/models/cruiser/cruiser_wheel.glb", Vector3.ZERO, Vector3(0, 0, 90), Vector3(0.47, 0.47, 0.47))
 		if w_inst:
 			spare_tire_meshes.append(w_inst)
-	# SOLID circular collider around spare tires so Explorer NEVER walks through them!
 	interior_circle_colliders.append({"deck": 1, "x": 0.0, "z": 8.68, "r": 1.04, "check_tires": true})
 
 	# ==============================================================
-	# DECK 2 FURNITURE & SOLID COLLIDERS (Upper Panoramic Level!)
+	# DECK 2 MECHANICAL CONSOLES, FURNITURE & SOLID COLLIDERS
 	# ==============================================================
 	# 2A. Upper Futuristic Sci-Fi Command Cockpit (Deck 2, z = -7.5 .. -3.85)
 	_build_scifi_cockpit_console(DECK2_Y)
-	for cx in [0.0, 1.38]:
+	for cx: float in [0.0, 1.38]:
 		_add_box(visual_root, Vector3(0.68, 0.14, 0.62), Vector3(cx, DECK2_Y + 0.48, -5.58), _mat_int_sofa)
 		_add_box(visual_root, Vector3(0.68, 0.78, 0.14), Vector3(cx, DECK2_Y + 0.88, -5.28), _mat_int_sofa)
 		_add_box(visual_root, Vector3(0.42, 0.20, 0.14), Vector3(cx, DECK2_Y + 1.34, -5.28), _mat_dark_metal)
 		_add_cyl(visual_root, 0.09, 0.45, Vector3(cx, DECK2_Y + 0.24, -5.58), _mat_dark_metal)
 	_add_solid_box(2, -2.35, 2.35, -7.60, -6.25)
 
-	# 2B. Upper Navigation Chart Desk & Radio Landing (Deck 2, z = -3.85 .. +1.25)
-	_add_box(visual_root, Vector3(0.92, 0.85, 2.05), Vector3(1.76, DECK2_Y + 0.43, -1.65), _mat_int_wood)
-	_add_box(visual_root, Vector3(0.62, 0.03, 0.96), Vector3(1.68, DECK2_Y + 0.87, -1.65), _mat_dash_glow)
+	# 2B. Upper Navigation Chart Desk & Polar Telemetry Rack (Deck 2, z = -3.85 .. +1.25)
+	_add_box(visual_root, Vector3(0.92, 0.85, 2.05), Vector3(1.76, DECK2_Y + 0.43, -1.65), _mat_rib_steel)
+	_add_box(visual_root, Vector3(0.62, 0.03, 0.96), Vector3(1.68, DECK2_Y + 0.87, -1.65), _mat_led_cyan) # Backlit Tactical Radar Map!
 	_spawn_gltf(visual_root, "res://assets/models/desk_lamp_arm_01/desk_lamp_arm_01.gltf", Vector3(1.88, DECK2_Y + 0.87, -1.05), Vector3(0, -120, 0), Vector3(1.0, 1.0, 1.0))
 	_spawn_gltf(visual_root, "res://assets/models/boombox/boombox.gltf", Vector3(1.78, DECK2_Y + 0.87, -2.30), Vector3(0, -85, 0), Vector3(1.05, 1.05, 1.05))
+	_add_mech_panel(Vector3(1.58, DECK2_Y + 1.42, -3.72), 0.0, _mat_led_cyan, false) # Satellite & Long-Range Radio Telemetry Rack
+	_add_mech_panel(Vector3(1.58, DECK2_Y + 1.42, 1.12), 180.0, _mat_led_green, true) # Cabin Environmental Master Panel
 	_add_solid_box(2, 1.22, 2.35, -2.75, -0.55)
 
-	# 2C. Upper Panoramic Sky Lounge & Cast-Iron Hearth Stove (Deck 2, z = +1.25 .. +4.85)
+	# 2C. Upper Panoramic Observation Lounge & Expedition Hearth Stove (Deck 2, z = +1.25 .. +4.85)
 	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, DECK2_Y + 0.02, 2.30), Vector3(0, 68, 0), Vector3(1.05, 1.05, 1.05))
 	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, DECK2_Y + 0.02, 3.65), Vector3(0, 112, 0), Vector3(1.05, 1.05, 1.05))
 	_spawn_gltf(visual_root, "res://assets/models/coffee_table_round_01/coffee_table_round_01.gltf", Vector3(-0.72, DECK2_Y + 0.02, 2.98), Vector3.ZERO, Vector3(0.85, 0.85, 0.85))
 	_add_solid_box(2, -2.35, -0.35, 1.85, 4.25)
 	_spawn_gltf(visual_root, "res://assets/models/barrel_stove/barrel_stove.gltf", Vector3(1.62, DECK2_Y + 0.02, 2.60), Vector3(0, -100, 0), Vector3(1.05, 1.05, 1.05))
-	for lx in [1.45, 1.65, 1.85]:
+	# Vertical armored steel chimney flue pipe rising from stove straight through the steel ceiling!
+	_add_cyl(visual_root, 0.11, 1.65, Vector3(1.62, DECK2_Y + 1.60, 2.60), _mat_rib_steel)
+	_add_cyl(visual_root, 0.16, 0.08, Vector3(1.62, 6.20, 2.60), _mat_copper_pipe)
+	_add_mech_panel(Vector3(1.55, DECK2_Y + 1.42, 4.72), 180.0, _mat_led_amber, true) # Thermal Distribution & Heater Valve Console!
+	for lx: float in [1.45, 1.65, 1.85]:
 		_add_cyl(visual_root, 0.08, 0.55, Vector3(lx, DECK2_Y + 0.10, 3.35), _mat_int_wood, Vector3(90, 10, 0))
 	_add_solid_box(2, 1.15, 2.35, 2.05, 3.85)
 	stove_fire_light = OmniLight3D.new()
@@ -600,15 +777,18 @@ func _build_double_decker_hull_and_rooms() -> void:
 	stove_fire_light.shadow_enabled = not OS.has_feature("web")
 	visual_root.add_child(stove_fire_light)
 
-	# 2D. Upper Cozy Captain's Bunk Quarters (Deck 2, z = +4.85 .. +8.25)
-	_add_box(visual_root, Vector3(1.18, 0.22, 2.15), Vector3(-1.68, DECK2_Y + 0.38, 6.55), _mat_int_bunk)
-	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, DECK2_Y + 0.56, 5.75), _mat_int_white)
-	_add_box(visual_root, Vector3(1.18, 0.22, 2.15), Vector3(-1.68, DECK2_Y + 1.38, 6.55), _mat_int_bunk)
-	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, DECK2_Y + 1.56, 5.75), _mat_int_white)
-	for post_z in [5.50, 7.60]:
-		_add_cyl(visual_root, 0.055, 2.20, Vector3(-1.10, DECK2_Y + 1.10, post_z), _mat_int_wood)
+	# 2D. Upper Armored Crew Bunk Quarters & Life-Support Bay (Deck 2, z = +4.85 .. +8.25)
+	_add_box(visual_root, Vector3(1.22, 0.10, 2.20), Vector3(-1.68, DECK2_Y + 0.28, 6.55), _mat_rib_steel) # Steel bunk frame
+	_add_box(visual_root, Vector3(1.16, 0.20, 2.12), Vector3(-1.68, DECK2_Y + 0.42, 6.55), _mat_int_bunk)
+	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, DECK2_Y + 0.58, 5.75), _mat_int_white)
+	_add_box(visual_root, Vector3(1.22, 0.10, 2.20), Vector3(-1.68, DECK2_Y + 1.28, 6.55), _mat_rib_steel)
+	_add_box(visual_root, Vector3(1.16, 0.20, 2.12), Vector3(-1.68, DECK2_Y + 1.42, 6.55), _mat_int_bunk)
+	_add_box(visual_root, Vector3(0.65, 0.14, 0.42), Vector3(-1.68, DECK2_Y + 1.58, 5.75), _mat_int_white)
+	for post_z: float in [5.50, 7.60]:
+		_add_cyl(visual_root, 0.05, 2.35, Vector3(-1.08, DECK2_Y + 1.18, post_z), _mat_rib_steel)
 	_add_cyl(visual_root, 0.09, 0.18, Vector3(-2.15, DECK2_Y + 0.96, 5.75), _mat_dash_glow)
 	_add_cyl(visual_root, 0.09, 0.18, Vector3(-2.15, DECK2_Y + 1.96, 5.75), _mat_dash_glow)
+	_add_mech_panel(Vector3(1.55, DECK2_Y + 1.42, 4.98), 0.0, _mat_led_cyan, true) # Crew Cabin Life-Support & O2 Monitor!
 	_add_solid_box(2, -2.35, -1.02, 5.38, 7.75)
 	_spawn_gltf(visual_root, "res://assets/models/modern_wooden_cabinet/modern_wooden_cabinet.gltf", Vector3(1.74, DECK2_Y + 0.02, 6.55), Vector3(0, -90, 0), Vector3(0.85, 0.85, 0.85))
 	_add_solid_box(2, 1.25, 2.35, 5.75, 7.45)
@@ -618,17 +798,17 @@ func _build_double_decker_hull_and_rooms() -> void:
 	# ==============================================================
 	var is_web := OS.has_feature("web")
 	var lamp_defs := [
-		# Deck 1 Lamps
-		{"y": 3.62, "z": -3.7, "col": Color(1.0, 0.78, 0.44), "e": 1.60, "sh": false},
-		{"y": 3.62, "z": -0.2, "col": Color(1.0, 0.80, 0.48), "e": 1.50, "sh": false},
-		{"y": 3.62, "z": 2.65, "col": Color(1.0, 0.80, 0.46), "e": 1.75, "sh": not is_web},
-		{"y": 3.62, "z": 5.45, "col": Color(0.82, 0.96, 1.0), "e": 1.55, "sh": false},
-		{"y": 3.62, "z": 8.20, "col": Color(1.0, 0.78, 0.46), "e": 1.65, "sh": false},
+		# Deck 1 Lamps (Warm amber tungsten caged bulbs + cool cyan cryo-lab light contrasting dark gunmetal steel!)
+		{"y": 3.62, "z": -3.7, "col": Color(1.0, 0.78, 0.44), "e": 2.25, "sh": false},
+		{"y": 3.62, "z": -0.2, "col": Color(1.0, 0.82, 0.50), "e": 2.15, "sh": false},
+		{"y": 3.62, "z": 2.65, "col": Color(1.0, 0.80, 0.48), "e": 2.35, "sh": not is_web},
+		{"y": 3.62, "z": 5.45, "col": Color(0.76, 0.94, 1.0), "e": 2.15, "sh": false},
+		{"y": 3.62, "z": 8.20, "col": Color(1.0, 0.78, 0.46), "e": 2.25, "sh": false},
 		# Deck 2 Lamps
-		{"y": 6.26, "z": -4.6, "col": Color(0.86, 0.94, 1.0), "e": 1.15, "sh": false},
-		{"y": 6.20, "z": -1.6, "col": Color(1.0, 0.78, 0.45), "e": 1.65, "sh": false},
-		{"y": 6.20, "z": 3.00, "col": Color(1.0, 0.74, 0.40), "e": 1.55, "sh": not is_web},
-		{"y": 6.20, "z": 6.55, "col": Color(1.0, 0.72, 0.38), "e": 1.50, "sh": false},
+		{"y": 6.26, "z": -4.6, "col": Color(0.84, 0.94, 1.0), "e": 1.65, "sh": false},
+		{"y": 6.20, "z": -1.6, "col": Color(1.0, 0.80, 0.48), "e": 2.20, "sh": false},
+		{"y": 6.20, "z": 3.00, "col": Color(1.0, 0.74, 0.42), "e": 2.15, "sh": not is_web},
+		{"y": 6.20, "z": 6.55, "col": Color(1.0, 0.74, 0.40), "e": 2.10, "sh": false},
 	]
 	for ld in lamp_defs:
 		var ly: float = ld["y"]
@@ -1155,11 +1335,16 @@ func _process(delta: float) -> void:
 		door_angle = lerpf(door_angle, target_d, delta * 7.5)
 		door_pivot.rotation.y = door_angle
 
-	# Smoothly animate all 7 interior swinging room doors!
+	# Smoothly animate all 7 armored bulkhead hatch doors + green/red status LEDs!
 	for d in interior_doors:
-		var t_a := deg_to_rad(95.0) if bool(d["open"]) else 0.0
+		var is_open := bool(d["open"])
+		var t_a := deg_to_rad(95.0) if is_open else 0.0
 		d["angle"] = lerpf(float(d["angle"]), t_a, delta * 8.0)
 		d["pivot"].rotation.y = float(d["angle"])
+		if d.has("led_mat"):
+			var lm: StandardMaterial3D = d["led_mat"]
+			lm.albedo_color = Color(0.20, 0.98, 0.52) if is_open else Color(1.0, 0.30, 0.14)
+			lm.emission = Color(0.12, 0.92, 0.44) if is_open else Color(1.0, 0.22, 0.08)
 
 	# Cozy flickering stove firelight!
 	var t_f := Time.get_ticks_msec() * 0.001

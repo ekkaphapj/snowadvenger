@@ -22,6 +22,7 @@ var yaw: float = 0.0
 var pitch: float = -0.06
 var cruiser_local_pos: Vector3 = Vector3(0.65, 1.28, 0.1)
 var _was_driving: bool = false
+var _lmb_held: bool = false
 var _rmb_held: bool = false
 var _current_interact: Dictionary = {}
 
@@ -130,6 +131,8 @@ func _on_player_mode_changed(new_mode: int) -> void:
 		return
 	if new_mode == GameState.PlayerMode.DRIVING:
 		_was_driving = true
+		_lmb_held = false
+		_rmb_held = false
 		body_root.visible = false
 		GameState.interact_prompt_changed.emit(false, "", "")
 	elif new_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
@@ -138,10 +141,14 @@ func _on_player_mode_changed(new_mode: int) -> void:
 			cruiser_local_pos = cruiser_ref.get_cockpit_stand_local_pos()
 			yaw = 0.0
 		_was_driving = false
+		if not GameState.mobile_controls_enabled:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		_update_visibility()
 	elif new_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		_was_driving = false
 		camera.current = true
+		if not GameState.mobile_controls_enabled:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		_update_visibility()
 
 func _on_camera_view_changed(_new_view: int) -> void:
@@ -167,6 +174,31 @@ func _on_touch_lights() -> void:
 	AudioManager.play_sfx("click")
 	GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
 
+func _input(event: InputEvent) -> void:
+	if GameState.phase != GameState.Phase.PLAYING:
+		return
+	if GameState.player_mode == GameState.PlayerMode.DRIVING:
+		_lmb_held = false
+		_rmb_held = false
+		return
+
+	# Handle mouse-look in _input() so HUD panels NEVER block camera rotation inside or outside the cruiser!
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			_lmb_held = mb.pressed
+			if mb.pressed and not GameState.mobile_controls_enabled and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+				# Ignore clicks on top-left touch toggle button
+				if not (mb.position.x < 210.0 and mb.position.y < 62.0):
+					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_held = mb.pressed
+	elif event is InputEventMouseMotion:
+		if not GameState.mobile_controls_enabled and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or _lmb_held or _rmb_held):
+			var mm := event as InputEventMouseMotion
+			yaw -= mm.relative.x * 0.0040
+			pitch = clampf(pitch - mm.relative.y * 0.0036, deg_to_rad(-65.0), deg_to_rad(58.0))
+
 func _unhandled_input(event: InputEvent) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
 		return
@@ -177,21 +209,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_lmb_held = false
+		_rmb_held = false
 		return
-
-	if event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-			if not GameState.mobile_controls_enabled and GameState.player_mode != GameState.PlayerMode.DRIVING and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		elif event.button_index == MOUSE_BUTTON_RIGHT:
-			_rmb_held = event.pressed
 
 	if GameState.player_mode == GameState.PlayerMode.DRIVING:
 		return
-
-	if event is InputEventMouseMotion and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or _rmb_held):
-		yaw -= event.relative.x * 0.0038
-		pitch = clampf(pitch - event.relative.y * 0.0035, deg_to_rad(-65.0), deg_to_rad(58.0))
 
 	if event.is_action_pressed("interact"):
 		if not GameState.can_switch_mode():
@@ -354,18 +377,28 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 		var look_local := local_eye + Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch)) * 5.0
 		camera.look_at(vr.to_global(look_local), vr.global_transform.basis.y)
 	else:
-		var cam_offset_local := Vector3(sin(yaw) * cos(pitch), -sin(pitch) + 0.14, cos(yaw) * cos(pitch)) * 1.95
+		# Keep 3rd-person interior camera cleanly inside the current room (never clipping behind a bulkhead wall or panel!)
+		var cam_offset_local := Vector3(sin(yaw) * cos(pitch), -sin(pitch) + 0.14, cos(yaw) * cos(pitch)) * 1.48
 		var cam_local := local_eye + cam_offset_local
 		cam_local.x = clampf(cam_local.x, -2.02, 2.02)
 		var cur_deck := cruiser_ref.get_deck_for_y(cruiser_local_pos.y)
 		var on_stair_well := (cruiser_local_pos.x < -0.78 and cruiser_local_pos.z >= -2.35 and cruiser_local_pos.z <= 1.15)
+		var min_cam_z := -5.85 if (cur_deck == 1 and not on_stair_well) else -7.05
+		var max_cam_z := 9.35 if (cur_deck == 1 and not on_stair_well) else 8.15
+		for d in cruiser_ref.interior_doors:
+			if int(d["deck"]) != cur_deck:
+				continue
+			var bz: float = float(d["z"])
+			if cruiser_local_pos.z > bz and bz + 0.24 > min_cam_z:
+				min_cam_z = bz + 0.24
+			elif cruiser_local_pos.z < bz and bz - 0.24 < max_cam_z:
+				max_cam_z = bz - 0.24
+		cam_local.z = clampf(cam_local.z, min_cam_z, max_cam_z)
 		if cur_deck == 1 and not on_stair_well:
-			cam_local.z = clampf(cam_local.z, -5.85, 9.35)
 			cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, 3.55)
 		else:
-			cam_local.z = clampf(cam_local.z, -7.05, 8.15)
 			cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, 6.12)
-		camera.global_position = camera.global_position.lerp(vr.to_global(cam_local), delta * 14.0)
+		camera.global_position = camera.global_position.lerp(vr.to_global(cam_local), delta * 18.0)
 		camera.look_at(vr.to_global(local_eye), vr.global_transform.basis.y)
 
 func _scan_outside_interactables() -> void:
