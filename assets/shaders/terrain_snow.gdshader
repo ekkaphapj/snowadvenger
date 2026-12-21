@@ -73,21 +73,21 @@ void fragment() {
 	vec3 albedo = mix(s_col, r_col, rock_mask);
 	albedo = mix(albedo, i_col, ice_mask);
 
-	// Subtle sunlit sparkle on fresh snow
+	// Subtle moonlit ice-crystal sparkle on dark polar snow
 	vec3 cell = floor(world_pos * 14.0);
-	float sparkle = step(0.985, hash31(cell)) * (1.0 - rock_mask) * (1.0 - ice_mask);
-	albedo += vec3(0.18, 0.22, 0.28) * sparkle;
+	float sparkle = step(0.986, hash31(cell)) * (1.0 - rock_mask) * (1.0 - ice_mask);
+	albedo += vec3(0.14, 0.22, 0.34) * sparkle;
 
-	// Deep crevasse shadow/cyan inner glow so chasms read dramatically
-	float chasm_depth = clamp((-world_pos.y - 1.5) / 14.0, 0.0, 1.0) * ice_mask;
-	vec3 chasm_glow = vec3(0.04, 0.26, 0.42) * chasm_depth * (1.0 - chasm_depth * 0.4);
-	albedo = mix(albedo, vec3(0.03, 0.11, 0.20), chasm_depth * 0.65);
+	// Eerie abyssal turquoise-cyan inner glow rising from deep glacial crevasses at night!
+	float chasm_depth = clamp((-world_pos.y - 1.2) / 14.0, 0.0, 1.0) * ice_mask;
+	vec3 chasm_glow = vec3(0.03, 0.32, 0.52) * (0.28 + chasm_depth * 0.95);
+	albedo = mix(albedo, vec3(0.02, 0.08, 0.16), chasm_depth * 0.72);
 
-	ALBEDO = albedo;
+	ALBEDO = albedo * vec3(0.84, 0.91, 1.0);
 	NORMAL_MAP = mix(mix(s_nrm, r_nrm, rock_mask), i_nrm, ice_mask);
-	NORMAL_MAP_DEPTH = mix(0.65, 1.15, max(rock_mask, ice_mask));
-	ROUGHNESS = mix(mix(0.72, 0.92, rock_mask), 0.18, ice_mask);
+	NORMAL_MAP_DEPTH = mix(0.75, 1.25, max(rock_mask, ice_mask));
+	ROUGHNESS = mix(mix(0.68, 0.92, rock_mask), 0.16, ice_mask);
 	METALLIC = 0.0;
-	SPECULAR = mix(0.45, 0.85, ice_mask);
-	EMISSION = chasm_glow;
+	SPECULAR = mix(0.55, 0.92, ice_mask);
+	EMISSION = chasm_glow * ice_mask;
 }

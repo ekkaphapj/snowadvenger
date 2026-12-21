@@ -5,6 +5,7 @@ class_name PlayerController
 @export var cruiser_ref: SnowCruiser
 
 var camera: Camera3D
+var headlamp: SpotLight3D
 var body_root: Node3D
 var human_model: Node3D
 var anim_player: AnimationPlayer
@@ -96,6 +97,16 @@ func _build_camera() -> void:
 	camera.near = 0.08
 	camera.far = 950.0
 	add_child(camera)
+
+	# Explorer's Personal Headlamp Flashlight for walking out in the pitch-black Antarctic night!
+	headlamp = SpotLight3D.new()
+	headlamp.light_color = Color(0.95, 0.96, 1.0)
+	headlamp.light_energy = 7.5
+	headlamp.spot_range = 42.0
+	headlamp.spot_angle = 36.0
+	headlamp.spot_attenuation = 0.72
+	headlamp.light_volumetric_fog_energy = 2.0
+	camera.add_child(headlamp)
 
 func reset_to_station_alpha() -> void:
 	var sx := 7.4
@@ -192,6 +203,14 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
 		return
+
+	if headlamp:
+		headlamp.visible = (
+			GameState.phase == GameState.Phase.PLAYING and
+			GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and
+			not GameState.is_in_warehouse and
+			GameState.headlights_on
+		)
 
 	for k in carried_props:
 		carried_props[k].visible = (k == GameState.carrying_type)

@@ -490,24 +490,27 @@ func _build_wheels() -> void:
 		_spawn_gltf(spin_node, "res://assets/models/cruiser/cruiser_wheel.glb", Vector3.ZERO)
 
 func _build_lights_and_particles() -> void:
+	# Powerful twin polar night halogen beams slicing through dark volumetric mist!
 	for hx in [-1.55, 1.55]:
 		var sl := SpotLight3D.new()
 		sl.position = Vector3(hx, 2.25, -8.45)
-		sl.rotation_degrees = Vector3(-9.0, 0.0, 0.0)
-		sl.light_color = Color(1.0, 0.91, 0.72)
-		sl.light_energy = 16.0
-		sl.spot_range = 82.0
-		sl.spot_angle = 34.0
-		sl.spot_attenuation = 0.75
-		sl.light_volumetric_fog_energy = 2.4
+		sl.rotation_degrees = Vector3(-8.5, 0.0, 0.0)
+		sl.light_color = Color(1.0, 0.90, 0.70)
+		sl.light_energy = 28.0
+		sl.spot_range = 115.0
+		sl.spot_angle = 38.0
+		sl.spot_attenuation = 0.68
+		sl.light_volumetric_fog_energy = 3.8
 		visual_root.add_child(sl)
 		headlights.append(sl)
 
+	# Eerie crimson pulsing roof beacon casting red glow across night snowdrifts
 	beacon_light = OmniLight3D.new()
 	beacon_light.position = Vector3(0.0, 5.25, -5.8)
-	beacon_light.light_color = Color(1.0, 0.22, 0.12)
-	beacon_light.light_energy = 2.4
-	beacon_light.omni_range = 13.0
+	beacon_light.light_color = Color(1.0, 0.16, 0.10)
+	beacon_light.light_energy = 4.2
+	beacon_light.omni_range = 22.0
+	beacon_light.light_volumetric_fog_energy = 2.6
 	visual_root.add_child(beacon_light)
 
 	snow_spray_l = _create_snow_spray(Vector3(-2.55, 0.5, 5.5))
@@ -898,8 +901,8 @@ func _process(delta: float) -> void:
 
 	# Roof beacon & headlights
 	var t := Time.get_ticks_msec() * 0.001
-	var pulse := 0.55 + 0.45 * sin(t * 5.0)
-	beacon_light.light_energy = (1.1 + 2.5 * pulse) if GameState.headlights_on else 0.3
+	var pulse := 0.40 + 0.60 * pow(0.5 + 0.5 * sin(t * 4.5), 2.0)
+	beacon_light.light_energy = (1.6 + 4.4 * pulse) if GameState.headlights_on else 0.5
 	for hl in headlights:
 		hl.visible = GameState.headlights_on and (GameState.fuel > 0.05 or GameState.phase == GameState.Phase.TITLE)
 

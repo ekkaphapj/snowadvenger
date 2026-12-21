@@ -176,47 +176,47 @@ func _setup_environment() -> void:
 	sky.sky_material = sky_mat
 	env_res.sky = sky
 
-	# Realistic Cinematic Lighting (auto-adapt Forward+ features for WebGL 2.0 browsers!)
+	# Haunting, Beautiful Polar Night Atmosphere (The Thing / The Long Dark night mood!)
 	var is_web := OS.has_feature("web")
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env_res.ambient_light_sky_contribution = 0.75
-	env_res.ambient_light_energy = 0.92 if is_web else 0.85
+	env_res.ambient_light_sky_contribution = 0.78
+	env_res.ambient_light_energy = 0.42 if is_web else 0.34
 	env_res.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_res.tonemap_exposure = 0.98
+	env_res.tonemap_exposure = 1.04
 	env_res.ssao_enabled = not is_web
 	env_res.ssao_radius = 1.6
-	env_res.ssao_intensity = 1.8
+	env_res.ssao_intensity = 2.0
 	env_res.ssil_enabled = not is_web
-	env_res.ssil_intensity = 0.55
+	env_res.ssil_intensity = 0.65
 
-	# Refined realistic bloom
+	# Crisp ghostly night bloom so aurora, headlights, beacons & flares glow eerily in the dark!
 	env_res.glow_enabled = not is_web
-	env_res.glow_intensity = 0.42
-	env_res.glow_bloom = 0.12
-	env_res.glow_hdr_threshold = 1.15
+	env_res.glow_intensity = 0.62
+	env_res.glow_bloom = 0.22
+	env_res.glow_hdr_threshold = 0.95
 
-	# Distance Fog (+ Volumetric Fog on desktop Vulkan Forward+)
+	# Deep Midnight Blue-Black Mist + Volumetric Fog (makes headlights & beacons slice through the darkness!)
 	env_res.fog_enabled = true
 	env_res.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env_res.fog_light_color = Color(0.62, 0.74, 0.86)
-	env_res.fog_density = 0.0022
-	env_res.fog_sky_affect = 0.55
+	env_res.fog_light_color = Color(0.032, 0.062, 0.115)
+	env_res.fog_density = 0.0046
+	env_res.fog_sky_affect = 0.58
 
 	env_res.volumetric_fog_enabled = not is_web
-	env_res.volumetric_fog_density = 0.0045
-	env_res.volumetric_fog_albedo = Color(0.78, 0.87, 0.96)
-	env_res.volumetric_fog_emission = Color(0.06, 0.11, 0.18)
-	env_res.volumetric_fog_anisotropy = 0.55
-	env_res.volumetric_fog_length = 160.0
+	env_res.volumetric_fog_density = 0.0105
+	env_res.volumetric_fog_albedo = Color(0.16, 0.25, 0.38)
+	env_res.volumetric_fog_emission = Color(0.008, 0.015, 0.030)
+	env_res.volumetric_fog_anisotropy = 0.65
+	env_res.volumetric_fog_length = 170.0
 
 	world_env.environment = env_res
 	add_child(world_env)
 
-	# Low-angle polar sun casting crisp, acne-free shadows across the snow
+	# Cold Pale Polar Moonlight casting long eerie shadows across the dark snow!
 	sun_light = DirectionalLight3D.new()
-	sun_light.rotation_degrees = Vector3(-26.0, -34.0, 0.0)
-	sun_light.light_color = Color(1.0, 0.91, 0.78)
-	sun_light.light_energy = 1.35
+	sun_light.rotation_degrees = Vector3(-24.0, -34.0, 0.0)
+	sun_light.light_color = Color(0.46, 0.65, 0.96)
+	sun_light.light_energy = 0.30
 	sun_light.shadow_enabled = true
 	sun_light.shadow_bias = 0.08
 	sun_light.shadow_normal_bias = 3.0
@@ -824,6 +824,7 @@ func _build_abandoned_stations() -> void:
 			"door_angle": 0.0,
 			"beacon_light": bl,
 			"beacon_bulb": b_bulb,
+			"in_light": in_light,
 			"fuel_pos": center + Vector3(back_x, 1.2, -3.2),
 			"food_pos": center + Vector3(back_x, 1.2, 0.0),
 			"gear_pos": center + Vector3(back_x, 1.2, 3.2),
@@ -1224,10 +1225,17 @@ func _process(delta: float) -> void:
 		warehouse_door_angle = lerpf(warehouse_door_angle, target_a, delta * 7.0)
 		warehouse_door_pivot.rotation.y = warehouse_door_angle
 
-	for st in abandoned_stations:
+	var t_now := Time.get_ticks_msec() * 0.001
+	for i in range(abandoned_stations.size()):
+		var st := abandoned_stations[i]
 		var t_ang := deg_to_rad(105.0 * (-float(st["door_side"]))) if st["door_open"] else 0.0
 		st["door_angle"] = lerpf(float(st["door_angle"]), t_ang, delta * 7.0)
 		st["door_pivot"].rotation.y = float(st["door_angle"])
+		# Eerie slow distress beacon pulse & subtle derelict flickering interior lamp!
+		var b_pulse := 0.35 + 0.65 * pow(0.5 + 0.5 * sin(t_now * 2.4 + float(i) * 1.7), 2.0)
+		st["beacon_light"].light_energy = 14.0 * b_pulse
+		var flk := 1.0 if sin(t_now * 19.0 + float(i) * 3.1) > -0.78 else 0.35
+		st["in_light"].light_energy = 2.4 * flk
 
 	# Sync live avalanche boulder positions for Cockpit & HUD Radar!
 	GameState.radar_boulders.clear()
@@ -1244,19 +1252,19 @@ func _process(delta: float) -> void:
 
 func _update_weather(delta: float) -> void:
 	if GameState.phase == GameState.Phase.TITLE:
-		# Showcase vivid polar twilight + glowing emerald/violet Aurora Borealis at Station Alpha!
-		GameState.storm_intensity = lerpf(GameState.storm_intensity, 0.04, delta)
+		# Hauntingly beautiful Polar Night with glowing emerald/violet Aurora Borealis at Station Alpha!
+		GameState.storm_intensity = lerpf(GameState.storm_intensity, 0.08, delta)
 		GameState.aurora_intensity = lerpf(GameState.aurora_intensity, 1.0, delta)
-		GameState.outside_temp = -20.0
+		GameState.outside_temp = -28.0
 		_apply_atmosphere_visuals(delta)
 		return
 
-	# Keep Station Alpha weather calm while preparing supplies!
+	# Calm, eerie starlit & aurora night while preparing at Station Alpha
 	if cruiser and cruiser.global_position.z > -45.0:
-		GameState.weather = GameState.Weather.CLEAR
-		GameState.storm_intensity = lerpf(GameState.storm_intensity, 0.05, delta)
-		GameState.aurora_intensity = lerpf(GameState.aurora_intensity, 0.55, delta)
-		GameState.outside_temp = -18.0
+		GameState.weather = GameState.Weather.AURORA
+		GameState.storm_intensity = lerpf(GameState.storm_intensity, 0.06, delta)
+		GameState.aurora_intensity = lerpf(GameState.aurora_intensity, 0.92, delta)
+		GameState.outside_temp = -26.0
 		_apply_atmosphere_visuals(delta)
 		return
 
@@ -1265,46 +1273,45 @@ func _update_weather(delta: float) -> void:
 		var was_bliz := (GameState.weather == GameState.Weather.BLIZZARD)
 		if was_bliz:
 			GameState.storms_survived += 1
-			GameState.notify("พายุหิมะเริ่มซาลงแล้ว ท้องฟ้าแอนตาร์กติกาเปิดอีกครั้ง", "good")
+			GameState.notify("พายุหิมะกลางคืนเริ่มซาลง แสงจันทร์และแสงเหนือกลับมาส่องสว่างอีกครั้ง", "good")
 
-		# Choose next weather dramatically!
 		var roll := randf()
 		if was_bliz:
-			if roll < 0.55:
+			if roll < 0.62:
 				GameState.weather = GameState.Weather.AURORA
 				_target_storm = 0.06
-				_target_aurora = 0.95
+				_target_aurora = 1.0
 				_weather_timer = 46.0
-				GameState.notify("แสงเหนือ Aurora Borealis ส่องสว่างบนท้องฟ้า!", "info")
+				GameState.notify("แสงเหนือสีมรกต-ม่วงพาดผ่านท้องฟ้าราตรีอันเงียบสงัด...", "info")
 			else:
 				GameState.weather = GameState.Weather.CLEAR
 				_target_storm = 0.0
-				_target_aurora = 0.35
+				_target_aurora = 0.45
 				_weather_timer = 44.0
 		elif roll < 0.38:
 			GameState.weather = GameState.Weather.BLIZZARD
 			_target_storm = 0.95
 			_target_aurora = 0.0
 			_weather_timer = 38.0
-			GameState.notify("⚠️ พายุหิมะรุนแรงกำลังพัดถล่ม! เปิดไฟหน้าและเร่งฮีตเตอร์ [H]", "danger")
-		elif roll < 0.72:
+			GameState.notify("⚠️ พายุหิมะมืดมิดกำลังพัดถล่ม! เปิดไฟหน้ารถ [L] ยิงพลุ [F] และเร่งฮีตเตอร์ [H]", "danger")
+		elif roll < 0.70:
 			GameState.weather = GameState.Weather.SNOWING
 			_target_storm = 0.45
-			_target_aurora = 0.2
+			_target_aurora = 0.35
 			_weather_timer = 36.0
-			GameState.notify("หิมะเริ่มตกหนัก อุณหภูมิภายนอกลดต่ำลง", "warn")
+			GameState.notify("หิมะเริ่มโปรยหนักในความมืด อุณหภูมิภายนอกดิ่งลง", "warn")
 		else:
 			GameState.weather = GameState.Weather.AURORA
 			_target_storm = 0.08
-			_target_aurora = 0.95
+			_target_aurora = 1.0
 			_weather_timer = 45.0
 
 	GameState.storm_intensity = lerpf(GameState.storm_intensity, _target_storm, delta * 0.25)
 	GameState.aurora_intensity = lerpf(GameState.aurora_intensity, _target_aurora, delta * 0.3)
 
-	var target_temp := lerpf(-19.0, -56.0, GameState.storm_intensity)
+	var target_temp := lerpf(-26.0, -60.0, GameState.storm_intensity)
 	if GameState.weather == GameState.Weather.AURORA:
-		target_temp -= 12.0
+		target_temp -= 6.0
 	GameState.outside_temp = lerpf(GameState.outside_temp, target_temp, delta * 0.4)
 
 	_apply_atmosphere_visuals(delta)
@@ -1313,35 +1320,34 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	var s := GameState.storm_intensity
 	var a := GameState.aurora_intensity
 
-	# Sky shader parameters
-	var top_day := Color(0.08, 0.20, 0.38)
-	var top_aur := Color(0.03, 0.07, 0.16)
-	var hor_day := Color(0.62, 0.76, 0.88)
-	var hor_aur := Color(0.18, 0.34, 0.48)
+	# Permanent Polar Night palette: Abyssal Indigo -> Ghostly Slate-Teal Horizon
+	var top_moon := Color(0.010, 0.018, 0.045)
+	var top_aur := Color(0.006, 0.016, 0.032)
+	var hor_moon := Color(0.055, 0.105, 0.175)
+	var hor_aur := Color(0.038, 0.115, 0.145)
 
-	var top_col := top_day.lerp(top_aur, a * 0.85)
-	var hor_col := hor_day.lerp(hor_aur, a * 0.75)
+	var top_col := top_moon.lerp(top_aur, a * 0.8)
+	var hor_col := hor_moon.lerp(hor_aur, a * 0.75)
 
 	sky_mat.set_shader_parameter("sky_top_color", top_col)
 	sky_mat.set_shader_parameter("sky_horizon_color", hor_col)
 	sky_mat.set_shader_parameter("storm_intensity", s)
 	sky_mat.set_shader_parameter("aurora_intensity", a)
-	sky_mat.set_shader_parameter("star_intensity", a * 0.9)
+	sky_mat.set_shader_parameter("star_intensity", 0.95)
 
-	# Directional sunlight dims during blizzards & aurora twilight
-	sun_light.light_energy = lerpf(1.65, 0.38, maxf(s * 0.85, a * 0.55))
-	sun_light.light_color = Color(1.0, 0.90, 0.76).lerp(Color(0.55, 0.78, 0.96), maxf(s, a * 0.7))
+	# Cold ghostly moonlight dims into near-darkness during a Midnight Blizzard
+	sun_light.light_energy = lerpf(0.32, 0.09, s)
+	sun_light.light_color = Color(0.46, 0.65, 0.96).lerp(Color(0.28, 0.42, 0.64), s)
 
-	# Fog thickens dramatically during Whiteout Blizzards!
-	env_res.fog_density = lerpf(0.0018, 0.0155, s * s)
-	env_res.fog_light_color = hor_col.lerp(Color(0.68, 0.75, 0.83), s)
-	env_res.volumetric_fog_density = lerpf(0.0038, 0.024, s)
+	# Eerie midnight fog thickens dramatically during blizzards!
+	env_res.fog_density = lerpf(0.0044, 0.0185, s * s)
+	env_res.fog_light_color = hor_col.lerp(Color(0.045, 0.072, 0.115), s)
+	env_res.volumetric_fog_density = lerpf(0.0095, 0.029, s)
 
-	# Snow particle wind speed & density
 	snow_pm.direction = Vector3(lerpf(-0.25, -2.4, s), -1.0, lerpf(0.1, 0.65, s)).normalized()
 	snow_pm.initial_velocity_min = lerpf(3.5, 16.0, s)
 	snow_pm.initial_velocity_max = lerpf(6.5, 26.0, s)
-	snow_particles.amount_ratio = clampf(0.24 + s * 0.76, 0.2, 1.0)
+	snow_particles.amount_ratio = clampf(0.28 + s * 0.72, 0.25, 1.0)
 
 func _update_avalanches(delta: float) -> void:
 	# Update active tumbling snow/ice boulders

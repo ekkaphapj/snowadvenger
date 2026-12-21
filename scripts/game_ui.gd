@@ -388,22 +388,29 @@ func _apply_mobile_layout() -> void:
 		_mode_panel.visible = not mob
 	if _vit_panel:
 		if mob:
-			# Move vitals panel to Top-Left so Bottom-Left is 100% free for the left thumbstick!
-			_vit_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
-			_vit_panel.position = Vector2(14, 58)
-			_vit_panel.scale = Vector2(0.82, 0.82)
+			_vit_panel.anchor_left = 0.0; _vit_panel.anchor_right = 0.0
+			_vit_panel.anchor_top = 0.0; _vit_panel.anchor_bottom = 0.0
+			_vit_panel.offset_left = 14.0; _vit_panel.offset_top = 56.0
+			_vit_panel.offset_right = 374.0; _vit_panel.offset_bottom = 322.0
+			_vit_panel.scale = Vector2(0.80, 0.80)
 		else:
-			_vit_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-			_vit_panel.position = Vector2(18, -290)
+			_vit_panel.anchor_left = 0.0; _vit_panel.anchor_right = 0.0
+			_vit_panel.anchor_top = 1.0; _vit_panel.anchor_bottom = 1.0
+			_vit_panel.offset_left = 18.0; _vit_panel.offset_top = -286.0
+			_vit_panel.offset_right = 378.0; _vit_panel.offset_bottom = -18.0
 			_vit_panel.scale = Vector2(1.0, 1.0)
 	if _hud_radar_panel:
 		if mob:
-			_hud_radar_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-			_hud_radar_panel.position = Vector2(-190, 90)
+			_hud_radar_panel.anchor_left = 1.0; _hud_radar_panel.anchor_right = 1.0
+			_hud_radar_panel.anchor_top = 0.0; _hud_radar_panel.anchor_bottom = 0.0
+			_hud_radar_panel.offset_left = -205.0; _hud_radar_panel.offset_top = 86.0
+			_hud_radar_panel.offset_right = 25.0; _hud_radar_panel.offset_bottom = 300.0
 			_hud_radar_panel.scale = Vector2(0.76, 0.76)
 		else:
-			_hud_radar_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-			_hud_radar_panel.position = Vector2(-248, -424)
+			_hud_radar_panel.anchor_left = 1.0; _hud_radar_panel.anchor_right = 1.0
+			_hud_radar_panel.anchor_top = 1.0; _hud_radar_panel.anchor_bottom = 1.0
+			_hud_radar_panel.offset_left = -248.0; _hud_radar_panel.offset_top = -424.0
+			_hud_radar_panel.offset_right = -18.0; _hud_radar_panel.offset_bottom = -210.0
 			_hud_radar_panel.scale = Vector2(1.0, 1.0)
 
 func _build_end_screen() -> void:
@@ -533,8 +540,8 @@ func _update_hud() -> void:
 	]
 	_progress_bar.value = absf(GameState.DESTINATION_Z) - GameState.distance_remaining
 
-	var w_names: Array[String] = ["ฟ้าโปร่ง", "หิมะตกหนัก", "พายุหิมะ!!", "แสงเหนือ Aurora"]
-	var w_cols: Array[Color] = [Color(0.75, 0.94, 1.0), Color(0.82, 0.90, 0.98), Color(1.0, 0.45, 0.35), Color(0.45, 1.0, 0.78)]
+	var w_names: Array[String] = ["คืนแสงจันทร์", "หิมะตกกลางคืน", "พายุหิมะมืดมิด!!", "คืนแสงเหนือ Aurora"]
+	var w_cols: Array[Color] = [Color(0.72, 0.86, 1.0), Color(0.76, 0.84, 0.96), Color(1.0, 0.42, 0.35), Color(0.36, 1.0, 0.74)]
 	_lbl_weather.text = w_names[GameState.weather]
 	_lbl_weather.add_theme_color_override("font_color", w_cols[GameState.weather])
 	_lbl_temps.text = "นอก %.0f°C | ในรถ %+.0f°C" % [GameState.outside_temp, GameState.cabin_temp]
