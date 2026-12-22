@@ -229,11 +229,13 @@ func _process(delta: float) -> void:
 		return
 
 	if headlamp:
+		var need_headlamp := GameState.is_night_time() or GameState.storm_intensity > 0.30 or GameState.time_of_day < 6.8 or GameState.time_of_day > 17.2
 		headlamp.visible = (
 			GameState.phase == GameState.Phase.PLAYING and
 			GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and
 			not GameState.is_in_warehouse and
-			GameState.headlights_on
+			GameState.headlights_on and
+			need_headlamp
 		)
 
 	for k in carried_props:

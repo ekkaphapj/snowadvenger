@@ -122,15 +122,15 @@ void sky() {
 		float clouds = fbm(cuv + vec2(TIME * 0.028, TIME * 0.014));
 		float cloud_mask = smoothstep(mix(0.46, 0.34, storm_intensity), 0.78, clouds) * smoothstep(-0.02, 0.22, elev);
 		vec3 night_cloud = mix(vec3(0.05, 0.09, 0.15), vec3(0.08, 0.11, 0.16), storm_intensity);
-		vec3 day_cloud = mix(vec3(0.86, 0.92, 0.98), vec3(0.56, 0.65, 0.76), storm_intensity);
+		vec3 day_cloud = mix(vec3(0.74, 0.82, 0.92), vec3(0.44, 0.54, 0.66), storm_intensity);
 		vec3 cloud_col = mix(night_cloud, day_cloud, day_factor);
 		cloud_col = mix(cloud_col, mix(twilight_color, vec3(0.96, 0.76, 0.62), 0.45), twilight_factor * 0.55 * (1.0 - storm_intensity * 0.6));
 		col = mix(col, cloud_col, cloud_mask * (0.36 + 0.52 * storm_intensity));
 	}
 
-	// Storm Snow-Haze (Blinding Icy Whiteout during Day Blizzards, Pitch-Dark Haze during Night Blizzards!)
+	// Storm Snow-Haze (Stormy Steel-Blue Whiteout during Day Blizzards, Pitch-Dark Haze during Night Blizzards!)
 	vec3 dark_blizzard = vec3(0.05, 0.08, 0.13);
-	vec3 day_blizzard = vec3(0.58, 0.68, 0.79);
+	vec3 day_blizzard = vec3(0.42, 0.52, 0.64);
 	vec3 storm_haze = mix(dark_blizzard, day_blizzard, day_factor);
 	col = mix(col, storm_haze, storm_intensity * 0.82);
 

@@ -227,11 +227,12 @@ func _setup_environment() -> void:
 	if is_mobile_web:
 		get_viewport().scaling_3d_scale = 0.85
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
-	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env_res.ambient_light_sky_contribution = 0.78
-	env_res.ambient_light_energy = 0.42 if is_web else 0.34
+	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env_res.ambient_light_color = Color(0.16, 0.28, 0.46)
+	env_res.ambient_light_sky_contribution = 0.45
+	env_res.ambient_light_energy = 0.30 if is_web else 0.26
 	env_res.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_res.tonemap_exposure = 1.04
+	env_res.tonemap_exposure = 0.94
 	env_res.ssao_enabled = not is_web
 	env_res.ssao_radius = 1.6
 	env_res.ssao_intensity = 2.0
@@ -267,9 +268,10 @@ func _setup_environment() -> void:
 	sun_light.light_color = Color(0.60, 0.80, 1.0)
 	sun_light.light_energy = 0.62 if is_web else 0.56
 	sun_light.shadow_enabled = true
-	sun_light.shadow_bias = 0.06
-	sun_light.shadow_normal_bias = 2.2
-	sun_light.directional_shadow_max_distance = 220.0 if is_web else 280.0
+	sun_light.shadow_bias = 0.04
+	sun_light.shadow_normal_bias = 1.6
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if is_web else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun_light.directional_shadow_max_distance = 175.0 if is_web else 260.0
 	add_child(sun_light)
 
 	# Subtle Opposite-Side Aurora Rim Fill Light (no shadows = zero perf cost, turns dark snow hollows rich polar teal-blue!)
@@ -1708,10 +1710,10 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	var twilight_f := exp(-pow(sun_elev / 0.22, 2.0))
 	var night_f := 1.0 - smoothstep(-0.20, 0.14, sun_elev)
 
-	# Sky palette smoothly blending Polar Day <-> Golden Alpenglow Twilight <-> Aurora Polar Night!
-	var top_day := Color(0.11, 0.30, 0.58)
-	var hor_day := Color(0.62, 0.79, 0.93)
-	var gnd_day := Color(0.45, 0.56, 0.68)
+	# Sky palette smoothly blending Rich Polar Day <-> Golden Alpenglow Twilight <-> Aurora Polar Night!
+	var top_day := Color(0.08, 0.24, 0.52)
+	var hor_day := Color(0.38, 0.58, 0.78)
+	var gnd_day := Color(0.24, 0.36, 0.50)
 
 	var top_moon := Color(0.010, 0.018, 0.045)
 	var top_aur := Color(0.006, 0.018, 0.036)
@@ -1723,7 +1725,7 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	var hor_night := hor_moon.lerp(hor_aur, a * 0.75)
 
 	var top_col := top_night.lerp(top_day, day_f)
-	var hor_col := hor_night.lerp(hor_day, day_f).lerp(Color(0.86, 0.48, 0.32), twilight_f * 0.42 * (1.0 - s * 0.7))
+	var hor_col := hor_night.lerp(hor_day, day_f).lerp(Color(0.86, 0.46, 0.28), twilight_f * 0.48 * (1.0 - s * 0.7))
 	var gnd_col := gnd_night.lerp(gnd_day, day_f)
 
 	sky_mat.set_shader_parameter("sky_top_color", top_col)
@@ -1735,47 +1737,50 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	sky_mat.set_shader_parameter("aurora_intensity", a)
 	sky_mat.set_shader_parameter("star_intensity", 0.95)
 
-	# Directional Celestial Light: Low Polar Sun arc by Day, Eerie Polar Moonlight by Night!
-	if day_f >= 0.32:
-		var pitch_deg := lerpf(-9.0, -42.0, clampf(sun_elev, 0.0, 1.0))
-		var yaw_deg := lerpf(-78.0, 78.0, clampf((GameState.time_of_day - 6.0) / 12.0, 0.0, 1.0))
+	# Directional Celestial Light: Low Grazing Polar Sun (11°..24°) casts LONG dramatic shadows across snowdrifts!
+	if day_f >= 0.30:
+		var pitch_deg := lerpf(-11.0, -24.0, clampf(sun_elev, 0.0, 1.0))
+		var yaw_deg := lerpf(-72.0, 72.0, clampf((GameState.time_of_day - 6.0) / 12.0, 0.0, 1.0))
 		sun_light.rotation_degrees = Vector3(pitch_deg, yaw_deg, 0.0)
 	else:
 		sun_light.rotation_degrees = Vector3(-19.0, -38.0, 0.0)
 
-	var day_sun_col := Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.62, 0.36), twilight_f * 0.78)
+	var day_sun_col := Color(1.0, 0.93, 0.84).lerp(Color(1.0, 0.58, 0.32), twilight_f * 0.82)
 	var night_moon_col := Color(0.62, 0.82, 1.0)
 	var calm_col := night_moon_col.lerp(day_sun_col, day_f)
-	var storm_col := Color(0.32, 0.48, 0.72).lerp(Color(0.76, 0.84, 0.94), day_f)
+	var storm_col := Color(0.32, 0.48, 0.72).lerp(Color(0.68, 0.76, 0.86), day_f)
 	sun_light.light_color = calm_col.lerp(storm_col, s)
 
-	var calm_energy := lerpf(0.62 if is_web else 0.56, 1.62, day_f)
-	var storm_energy := lerpf(0.14, 0.52, day_f)
+	var calm_energy := lerpf(0.60 if is_web else 0.54, 1.08, day_f)
+	var storm_energy := lerpf(0.14, 0.46, day_f)
 	sun_light.light_energy = lerpf(calm_energy, storm_energy, s)
 
-	# Ambient sky energy & Opposite-Side Fill Light (Icy sky bounce by Day, Emerald Aurora glow by Night!)
-	env_res.ambient_light_energy = lerpf(0.42 if is_web else 0.34, 0.92, day_f) * lerpf(1.0, 0.78, s)
+	# Crisp Shadow Contrast: LOW cool-blue ambient by day so shadows stay rich glacial blue instead of washed-out white!
+	env_res.tonemap_exposure = lerpf(1.02, 0.86, day_f)
+	env_res.ambient_light_color = Color(0.10, 0.18, 0.30).lerp(Color(0.22, 0.38, 0.60), day_f)
+	env_res.ambient_light_sky_contribution = lerpf(0.68, 0.28, day_f)
+	env_res.ambient_light_energy = lerpf(0.36 if is_web else 0.30, 0.28, day_f) * lerpf(1.0, 0.82, s)
 	if aurora_fill_light:
-		var day_fill_col := Color(0.55, 0.76, 1.0)
+		var day_fill_col := Color(0.32, 0.52, 0.82)
 		var night_aur_col := Color(0.20, 0.88, 0.78)
 		aurora_fill_light.light_color = night_aur_col.lerp(day_fill_col, day_f)
-		var night_fill_e := lerpf(0.14, 0.38, a) * (1.0 - s * 0.75)
-		var day_fill_e := lerpf(0.28, 0.16, s)
+		var night_fill_e := lerpf(0.14, 0.36, a) * (1.0 - s * 0.75)
+		var day_fill_e := lerpf(0.08, 0.05, s)
 		aurora_fill_light.light_energy = lerpf(night_fill_e, day_fill_e, day_f)
 
 	if _mat_terrain:
 		_mat_terrain.set_shader_parameter("day_factor", day_f)
 		_mat_terrain.set_shader_parameter("aurora_bounce", a * night_f * (1.0 - s * 0.7))
 
-	# Dynamic Fog & Volumetric Mist (Crystal clear calm day -> Eerie night mist -> Whiteout/Midnight Blizzard!)
-	var calm_fog := lerpf(0.0042, 0.0017, day_f)
-	var storm_fog := lerpf(0.0195, 0.0172, day_f)
+	# Dynamic Fog & Volumetric Mist (Deep atmospheric clarity by day -> Eerie night mist -> Blizzard haze!)
+	var calm_fog := lerpf(0.0042, 0.0014, day_f)
+	var storm_fog := lerpf(0.0195, 0.0160, day_f)
 	env_res.fog_density = lerpf(calm_fog, storm_fog, s * s)
-	var storm_fog_col := Color(0.045, 0.072, 0.115).lerp(Color(0.62, 0.72, 0.82), day_f)
+	var storm_fog_col := Color(0.045, 0.072, 0.115).lerp(Color(0.46, 0.56, 0.68), day_f)
 	env_res.fog_light_color = hor_col.lerp(storm_fog_col, s)
 
-	env_res.volumetric_fog_density = lerpf(lerpf(0.0092, 0.0032, day_f), lerpf(0.029, 0.024, day_f), s)
-	env_res.volumetric_fog_albedo = Color(0.16, 0.25, 0.38).lerp(Color(0.74, 0.84, 0.94), day_f)
+	env_res.volumetric_fog_density = lerpf(lerpf(0.0092, 0.0026, day_f), lerpf(0.029, 0.022, day_f), s)
+	env_res.volumetric_fog_albedo = Color(0.16, 0.25, 0.38).lerp(Color(0.56, 0.68, 0.82), day_f)
 
 	# Snowfall & Ground Drift intensify smoothly from Calm -> Snowing -> Raging Blizzard!
 	snow_pm.direction = Vector3(lerpf(-0.18, -2.5, s), -1.0, lerpf(0.08, 0.65, s)).normalized()

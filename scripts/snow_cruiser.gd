@@ -1373,8 +1373,10 @@ func _process(delta: float) -> void:
 
 	var pulse := 0.40 + 0.60 * pow(0.5 + 0.5 * sin(t_f * 4.5), 2.0)
 	beacon_light.light_energy = (1.6 + 4.4 * pulse) if GameState.headlights_on else 0.5
+	var high_beam := GameState.is_night_time() or GameState.storm_intensity > 0.25 or GameState.time_of_day < 6.8 or GameState.time_of_day > 17.2
 	for hl in headlights:
 		hl.visible = GameState.headlights_on and (GameState.fuel > 0.05 or GameState.phase == GameState.Phase.TITLE)
+		hl.light_energy = 28.0 if high_beam else 4.5
 
 	var engine_running := (GameState.fuel > 0.05 and (GameState.player_mode == GameState.PlayerMode.DRIVING or GameState.phase == GameState.Phase.TITLE))
 	exhaust_particles.emitting = engine_running
