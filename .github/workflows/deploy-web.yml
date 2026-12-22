@@ -1,0 +1,119 @@
+name: Build & Deploy Godot Web to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.8"
+  GODOT_RELEASE: "4.8-stable"
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Godot 4.8 Linux binary & Web export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot-bin
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_RELEASE }}-linux-web-v1
+
+      - name: Download Godot 4.8 & Web export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot-bin ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable /tmp/godot-tpl
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d ~/godot-bin
+          chmod +x ~/godot-bin/Godot_v${GODOT_RELEASE}_linux.x86_64
+          rm -f /tmp/godot.zip
+
+          curl -fsSL -o /tmp/templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          unzip -q /tmp/templates.tpz "templates/web_*" -d /tmp/godot-tpl
+          mv /tmp/godot-tpl/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          echo "${GODOT_VERSION}.stable" > ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/version.txt
+          rm -rf /tmp/templates.tpz /tmp/godot-tpl
+
+      - name: Generate Web export preset
+        run: |
+          cat << 'EOF' > export_presets.cfg
+          [preset.0]
+
+          name="Web"
+          platform="Web"
+          runnable=true
+          advanced_options=false
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter="server/*, *.bat, README.md, .github/*"
+          export_path="web_build/index.html"
+          patches=PackedStringArray()
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          seed=0
+          encrypt_pck=false
+          encrypt_directory=false
+          script_export_mode=2
+
+          [preset.0.options]
+
+          custom_template/debug=""
+          custom_template/release=""
+          variant/extensions_support=false
+          variant/thread_support=false
+          vram_texture_compression/for_desktop=true
+          vram_texture_compression/for_mobile=true
+          html/export_icon=true
+          html/custom_html_shell=""
+          html/head_include="<style>html,body,canvas{touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none;}</style>"
+          html/canvas_resize_policy=2
+          html/focus_canvas_on_start=true
+          html/experimental_virtual_keyboard=true
+          progressive_web_app/enabled=false
+          progressive_web_app/ensure_cross_origin_isolation_headers=false
+          progressive_web_app/offline_page=""
+          progressive_web_app/icon_144x144=""
+          progressive_web_app/icon_180x180=""
+          progressive_web_app/icon_512x512=""
+          progressive_web_app/background_color=Color(0, 0, 0, 1)
+          EOF
+
+      - name: Import assets & Export Web release
+        run: |
+          GODOT=~/godot-bin/Godot_v${GODOT_RELEASE}_linux.x86_64
+          mkdir -p web_build
+          "$GODOT" --headless --path . --import
+          "$GODOT" --headless --path . --export-release "Web" web_build/index.html
+          touch web_build/.nojekyll
+          ls -lh web_build/
+          test -s web_build/index.html
+          test -s web_build/index.pck
+          test -s web_build/index.wasm
+          test -s web_build/index.js
+
+      - name: Deploy to gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./web_build
+          publish_branch: gh-pages
+          force_orphan: true
+          commit_message: "Deploy Web build from ${{ github.sha }}"
