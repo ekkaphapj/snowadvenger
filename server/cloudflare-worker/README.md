@@ -1,20 +1,29 @@
 # Antarctic Snow Cruiser — Cloudflare Workers + D1 Co-op Server
 
-เซิร์ฟเวอร์สำหรับโหมดเล่นหลายคน (Co-op Expedition) ใช้ **Cloudflare Workers + Cloudflare D1 (SQLite)** ฟรีและรองรับทั้งเวอร์ชันเว็บ (`https://ekkaphapj.github.io/snowadvenger/`) และเวอร์ชัน PC
+เซิร์ฟเวอร์สำหรับโหมดเล่นหลายคน (Co-op Expedition) ใช้ **Cloudflare Workers + Durable Objects** (ห้องเล่น) และ **D1** (บัญชีผู้เล่น) บนแพ็กเกจฟรีและรองรับทั้งเวอร์ชันเว็บ (`https://ekkaphapj.github.io/snowadvenger/`) และเวอร์ชัน PC
 
 ## วิธี Deploy ขึ้น Cloudflare (ใช้เวลา ~2 นาที)
 1. ดับเบิลคลิก [deploy_cloudflare.bat](./deploy_cloudflare.bat) (หรือรันคำสั่งด้านล่างทีละบรรทัด):
    ```bash
    npx wrangler login
-   npx wrangler d1 create snow_cruiser_coop
+   npx wrangler d1 create snow-cruiser-coop
    ```
 2. นำค่า `database_id` ที่ได้ไปใส่แทน `REPLACE_WITH_YOUR_D1_DATABASE_ID` ใน [wrangler.toml](./wrangler.toml)
 3. สร้างตารางใน D1 และ Deploy Worker:
    ```bash
-   npx wrangler d1 execute snow_cruiser_coop --remote --file=./schema.sql
+   npx wrangler d1 execute snow-cruiser-coop --remote --file=./schema.sql
    npx wrangler deploy
    ```
 4. นำลิงก์ `https://snow-cruiser-coop-d1.<subdomain>.workers.dev` ที่ได้ ไปวางในเมนู **เล่นหลายคน (Co-op)** ภายในเกม (เกมจะบันทึก URL ให้อัตโนมัติ) แล้วกด **สร้างห้อง** เพื่อแชร์รหัส 4 ตัวให้เพื่อนเข้าร่วมได้เลย!
+
+## ทำไมห้องเล่นถึงไม่อยู่ใน D1
+ตำแหน่งรถและผู้เล่นเปลี่ยนวินาทีละหลายครั้ง ถ้าเขียนลง D1 ทุกครั้งโควตาฟรี (100,000 แถว/วัน) จะหมดในไม่กี่ชั่วโมง
+- `src/room.js` — Durable Object ห้องละ 1 ตัว เก็บสถานะในหน่วยความจำ บันทึกลงดิสก์เมื่อมีคนทำกิจกรรม หรืออย่างมากทุก 30 วินาที
+- `src/index.js` — ล็อกอิน/สมัคร/บันทึกสถิติ (ใช้ D1) และส่งต่อคำขอห้อง
+- เกมต่อผ่าน WebSocket `/api/rooms/<รหัส>/ws` ถ้าต่อไม่ได้จะกลับไปใช้ HTTP เอง
+
+**อัปเดตจากรุ่นเก่า:** รัน `npx wrangler deploy` ก่อน แล้วค่อย push ตัวเกม ห้องที่เปิดค้างอยู่ใน D1 จะใช้ต่อไม่ได้ (บัญชีผู้เล่นอยู่ครบ)
+ตาราง `rooms`, `players`, `events` เดิมใน D1 ไม่ถูกใช้แล้ว จะเก็บไว้หรือลบก็ได้
 
 ## การเล่นร่วมกัน (Co-op Roles)
 - **ผลัดกันขับรถ:** เดินขึ้นชั้น 2 ไปที่เบาะคนขับ กด `[E]` เพื่อควบคุมรถ เมื่อเหนื่อยหรือต้องพักให้จอดรถแล้วกด `[E]` ลุกจากเบาะเพื่อให้เพื่อนขึ้นขับแทน

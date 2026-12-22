@@ -86,6 +86,10 @@ var touch_brake: bool = false
 var current_interact_visible: bool = false
 var current_interact_text: String = ""
 
+# True on web builds. Desktop runs can preview the same settings with: godot --path . -- --web-profile
+var is_web: bool = OS.has_feature("web") or "--web-profile" in OS.get_cmdline_user_args()
+var is_mobile: bool = OS.has_feature("web_android") or OS.has_feature("web_ios") or OS.has_feature("mobile") or "--mobile-profile" in OS.get_cmdline_user_args()
+
 func _ready() -> void:
 	# Auto-enable touch controls on phones, tablets, or touchscreens!
 	mobile_controls_enabled = (
@@ -341,7 +345,7 @@ func update_survival(delta: float) -> void:
 	var effective_heater := heater_level if fuel > 0.1 else 0
 	var heater_burn_rates := [0.0, 0.07, 0.17, 0.32]
 	if effective_heater > 0:
-		fuel = maxf(0.0, fuel - heater_burn_rates[effective_heater] * delta)
+		wear_vehicle(heater_burn_rates[effective_heater] * delta)
 
 	var insulation := lerpf(0.45, 1.0, hull_integrity / 100.0)
 	if cruiser_door_open:
@@ -439,10 +443,26 @@ func update_survival(delta: float) -> void:
 	elif hull_integrity <= 0.0:
 		trigger_game_over("ตัวถังรถ Snow Cruiser เสียหายหนักจนไม่สามารถกันลมหนาวได้")
 
+func wear_vehicle(fuel_used: float, hull_dmg: float = 0.0, engine_dmg: float = 0.0, tire_dmg: float = 0.0) -> void:
+	# Every gradual or sudden loss goes through here so co-op can report it.
+	# In co-op only the client simulating the vehicle applies it; the rest receive it from the server.
+	if not NetworkManager.is_vehicle_owner():
+		return
+	fuel_used = minf(fuel_used, fuel)
+	hull_dmg = minf(hull_dmg, hull_integrity)
+	engine_dmg = minf(engine_dmg, engine_integrity)
+	tire_dmg = minf(tire_dmg, tire_integrity)
+	fuel -= fuel_used
+	hull_integrity -= hull_dmg
+	engine_integrity -= engine_dmg
+	tire_integrity -= tire_dmg
+	NetworkManager.record_drain("fuel", fuel_used)
+	NetworkManager.record_drain("hull", hull_dmg)
+	NetworkManager.record_drain("engine", engine_dmg)
+	NetworkManager.record_drain("tires", tire_dmg)
+
 func apply_damage(hull_dmg: float, engine_dmg: float, tire_dmg: float, reason: String = "") -> void:
-	hull_integrity = maxf(0.0, hull_integrity - hull_dmg)
-	engine_integrity = maxf(0.0, engine_integrity - engine_dmg)
-	tire_integrity = maxf(0.0, tire_integrity - tire_dmg)
+	wear_vehicle(0.0, hull_dmg, engine_dmg, tire_dmg)
 	AudioManager.play_sfx("impact")
 	if reason != "":
 		notify(reason, "danger")
@@ -562,6 +582,7 @@ func sleep_in_quarters() -> bool:
 	AudioManager.play_sfx("eat")
 	sleep_transition_started.emit(3.0)
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
 		NetworkManager.send_action("sleep_rest")
 		notify("พักงีบในห้องนอนชั้น 2 เรียบร้อย (+68% พลังงาน — พร้อมผลัดขึ้นขับรถต่อ!)", "good")
 	else:

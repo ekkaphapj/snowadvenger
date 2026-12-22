@@ -63,7 +63,7 @@ jobs:
           custom_features=""
           export_filter="all_resources"
           include_filter=""
-          exclude_filter="server/*, *.bat, README.md, .github/*"
+          exclude_filter="server/*, tools/*, *.bat, README.md, .github/*, assets/models/boulder_01/boulder_01.gltf, assets/fonts/tahoma*.ttf, assets/fonts/ui_semilight.ttf, assets/pbr/metal_plate/diff.jpg, assets/pbr/rock_face_03/rough.jpg, assets/pbr/snow_02/rough.jpg, assets/textures/cruiser_hull.png, assets/textures/frost_overlay.png, assets/textures/ice_*.png, assets/textures/rock_*.png, assets/textures/snow_*.png, assets/textures/station_metal.png, assets/textures/tire_tread.png"
           export_path="web_build/index.html"
           patches=PackedStringArray()
           encryption_include_filters=""

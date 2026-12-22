@@ -13,7 +13,12 @@ signal remote_flare_launched(origin: Vector3, fwd: Vector3)
 
 const CONFIG_PATH := "user://mp_config.cfg"
 const DEFAULT_SERVER_URL := "https://snow-cruiser-coop-d1.ekapap-j.workers.dev"
-const SYNC_INTERVAL := 0.28
+const SYNC_INTERVAL := 0.25        # crewmates in the room: smooth shared movement
+const SYNC_INTERVAL_SOLO := 2.0    # alone in the room: nobody to show movement to
+const SYNC_INTERVAL_HTTP := 0.5    # fallback when WebSocket is blocked (each sync is a billed request)
+const WS_CONNECT_TIMEOUT := 6.0
+const WS_REPLY_TIMEOUT := 8.0
+const WS_MAX_FAILURES := 3
 
 var server_url: String = DEFAULT_SERVER_URL
 var player_id: String = ""
@@ -48,6 +53,19 @@ var _sync_busy: bool = false
 var _action_busy: bool = false
 var _sync_timer: float = 0.0
 var _action_queue: Array[Dictionary] = []
+
+# Live room connection. Falls back to HTTP polling if it cannot be opened.
+var _ws: WebSocketPeer
+var _ws_closing: WebSocketPeer # still polled so the last messages and the close handshake go out
+var _ws_timer: float = 0.0
+var _ws_failures: int = 0
+var _pending_actions: int = 0
+
+# Fuel and damage this client has used up while in charge of the vehicle, as a running
+# total since joining. The server subtracts what it has not counted yet and acknowledges
+# the total, so the local value is always: server value - (total - acknowledged).
+var vehicle_owner_id: String = ""
+var _drained: Dictionary = {"fuel": 0.0, "hull": 0.0, "engine": 0.0, "tires": 0.0}
 
 var local_pose: Dictionary = {
 	"mode": 0, "lx": 0.65, "ly": 1.28, "lz": 0.10,
@@ -208,6 +226,36 @@ func is_local_driver() -> bool:
 		return true
 	return driver_id == player_id
 
+func is_vehicle_owner() -> bool:
+	# True for the one client that simulates the vehicle (driver, or a stand-in while the seat is empty).
+	if not is_multiplayer:
+		return true
+	if vehicle_owner_id != "":
+		return vehicle_owner_id == player_id
+	return driver_id == player_id or (driver_id == "" and is_host)
+
+func record_drain(key: String, amount: float) -> void:
+	if is_multiplayer and amount > 0.0:
+		_drained[key] += amount
+
+func claim_driver_seat() -> void:
+	# Take the wheel at once; the server confirms or refuses through driver_claim_result.
+	mark_local_override("driver", 3000)
+	driver_id = player_id
+	driver_name = player_name
+	vehicle_owner_id = player_id
+	send_action("claim_driver")
+
+func _reset_live_session() -> void:
+	_close_ws()
+	_ws_failures = 0
+	_pending_actions = 0
+	_sync_timer = 0.0
+	_sync_busy = false
+	vehicle_owner_id = ""
+	for k in _drained:
+		_drained[k] = 0.0
+
 func can_local_claim_driver() -> bool:
 	if not is_multiplayer:
 		return true
@@ -257,6 +305,7 @@ func create_room(url_raw: String, p_name: String) -> void:
 			is_host = true
 			room_code = str(parsed.get("code", ""))
 			last_event_id = 0
+			_reset_live_session()
 			_apply_snapshot(parsed)
 			room_joined.emit(room_code, true)
 		else:
@@ -292,6 +341,7 @@ func join_room(url_raw: String, p_name: String, code_raw: String) -> void:
 			is_host = false
 			room_code = str(parsed.get("code", rc))
 			last_event_id = 0
+			_reset_live_session()
 			_apply_snapshot(parsed)
 			room_joined.emit(room_code, false)
 		else:
@@ -306,6 +356,7 @@ func join_room(url_raw: String, p_name: String, code_raw: String) -> void:
 func leave_room() -> void:
 	if is_multiplayer and is_local_driver():
 		send_action("release_driver")
+	_reset_live_session()
 	is_multiplayer = false
 	is_host = false
 	room_code = ""
@@ -330,26 +381,33 @@ func has_local_override(key: String) -> bool:
 func send_action(action_name: String, payload: Dictionary = {}) -> void:
 	if not is_multiplayer or room_code == "":
 		return
-	_action_queue.append({"action": action_name, "payload": payload})
-	_pump_action_queue()
+	var item := {"action": action_name, "payload": payload}
+	if _ws_is_open():
+		_ws_send_action(item)
+	else:
+		_action_queue.append(item)
+		if _ws == null:
+			_pump_action_queue()
+
+func _action_body(item: Dictionary) -> Dictionary:
+	return {
+		"player_id": player_id,
+		"name": player_name,
+		"action": item["action"],
+		"payload": item["payload"],
+		"last_event_id": last_event_id
+	}
 
 func _pump_action_queue() -> void:
 	if _action_busy or _action_queue.is_empty() or not is_multiplayer:
 		return
 	var item: Dictionary = _action_queue.pop_front()
 	_action_busy = true
-	var body := JSON.stringify({
-		"player_id": player_id,
-		"name": player_name,
-		"action": item["action"],
-		"payload": item["payload"],
-		"last_event_id": last_event_id
-	})
 	var err := _action_http.request(
 		"%s/api/rooms/%s/action" % [server_url, room_code],
 		["Content-Type: application/json"],
 		HTTPClient.METHOD_POST,
-		body
+		JSON.stringify(_action_body(item))
 	)
 	if err != OK:
 		_action_busy = false
@@ -359,22 +417,113 @@ func _on_action_completed(_result: int, code: int, _headers: PackedStringArray, 
 	if code == 200 and is_multiplayer:
 		var parsed = JSON.parse_string(body.get_string_from_utf8())
 		if typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
-			var accepted := bool(parsed.get("accepted", true))
-			var notice := str(parsed.get("notice", ""))
-			_local_override_until_ms.clear()
-			_apply_snapshot(parsed)
-			if not accepted and notice != "":
-				GameState.notify(notice, "warn")
-			if str(parsed.get("room", {}).get("driver_id", "")) == player_id or not accepted:
-				driver_claim_result.emit(accepted, notice)
+			_apply_action_reply(parsed, _action_queue.is_empty())
 	_pump_action_queue()
 
+func _apply_action_reply(parsed: Dictionary, is_last: bool) -> void:
+	var accepted := bool(parsed.get("accepted", true))
+	var notice := str(parsed.get("notice", ""))
+	if is_last:
+		# Nothing else on the way, so this snapshot already contains every local change.
+		_local_override_until_ms.clear()
+	_apply_snapshot(parsed)
+	if not accepted and notice != "":
+		GameState.notify(notice, "warn")
+	if str(parsed.get("room", {}).get("driver_id", "")) == player_id or not accepted:
+		driver_claim_result.emit(accepted, notice)
+
+# ---------------------------------------------------------------- WebSocket
+func _ws_is_open() -> bool:
+	return _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN
+
+func _open_ws() -> void:
+	_ws = WebSocketPeer.new()
+	_ws.inbound_buffer_size = 262144
+	_ws_timer = 0.0
+	var url := "%s/api/rooms/%s/ws" % [server_url.replace("https://", "wss://").replace("http://", "ws://"), room_code]
+	if _ws.connect_to_url(url) != OK:
+		_ws_failed()
+
+func _close_ws() -> void:
+	if _ws != null:
+		if _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+			_ws.close()
+			_ws_closing = _ws
+		_ws = null
+
+func _ws_failed() -> void:
+	_ws = null
+	_ws_failures += 1
+	_sync_busy = false
+	_pending_actions = 0
+	_sync_timer = 1.0
+	if _ws_failures >= WS_MAX_FAILURES:
+		_pump_action_queue()
+
+func _ws_send_action(item: Dictionary) -> void:
+	var body := _action_body(item)
+	body["t"] = "action"
+	if _ws.send_text(JSON.stringify(body)) == OK:
+		_pending_actions += 1
+
+func _poll_ws(delta: float) -> void:
+	_ws.poll()
+	match _ws.get_ready_state():
+		WebSocketPeer.STATE_CONNECTING:
+			_ws_timer += delta
+			if _ws_timer > WS_CONNECT_TIMEOUT:
+				_ws_failed()
+		WebSocketPeer.STATE_OPEN:
+			while not _action_queue.is_empty():
+				_ws_send_action(_action_queue.pop_front())
+			while _ws != null and _ws.get_available_packet_count() > 0:
+				_ws_timer = 0.0
+				_ws_failures = 0
+				_on_ws_message(_ws.get_packet().get_string_from_utf8())
+			if _sync_busy:
+				_ws_timer += delta
+				if _ws_timer > WS_REPLY_TIMEOUT:
+					_ws_failed()
+		WebSocketPeer.STATE_CLOSED:
+			_ws_failed()
+
+func _on_ws_message(raw: String) -> void:
+	var msg = JSON.parse_string(raw)
+	if typeof(msg) != TYPE_DICTIONARY:
+		return
+	if msg.get("t") == "sync":
+		_sync_busy = false
+	else:
+		_pending_actions = maxi(0, _pending_actions - 1)
+	if not bool(msg.get("ok", false)):
+		return
+	if msg.get("t") == "sync":
+		_apply_snapshot(msg)
+	else:
+		_apply_action_reply(msg, _pending_actions == 0 and _action_queue.is_empty())
+
 func _process(delta: float) -> void:
-	if not is_multiplayer or room_code == "" or GameState.phase != GameState.Phase.PLAYING:
+	if _ws_closing != null:
+		_ws_closing.poll()
+		if _ws_closing.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+			_ws_closing = null
+	if not is_multiplayer or room_code == "":
+		return
+	if _ws != null:
+		_poll_ws(delta)
+	if GameState.phase != GameState.Phase.PLAYING:
 		return
 	_sync_timer -= delta
-	if _sync_timer <= 0.0 and not _sync_busy:
-		_sync_timer = SYNC_INTERVAL
+	if _sync_timer > 0.0 or _sync_busy:
+		return
+	if _ws == null and _ws_failures < WS_MAX_FAILURES:
+		_open_ws()
+		return
+	if _ws_is_open():
+		_sync_timer = SYNC_INTERVAL if all_players.size() > 1 else SYNC_INTERVAL_SOLO
+		_do_sync()
+	elif _ws == null:
+		_sync_timer = SYNC_INTERVAL_HTTP if all_players.size() > 1 else SYNC_INTERVAL_SOLO
 		_do_sync()
 
 func _do_sync() -> void:
@@ -384,10 +533,18 @@ func _do_sync() -> void:
 		"player_id": player_id,
 		"name": player_name,
 		"last_event_id": last_event_id,
-		"player": local_pose
+		"player": local_pose,
+		"drain": _drained
 	}
-	if is_local_driver() or (driver_id == "" and is_host):
+	if is_vehicle_owner():
 		body_dict["vehicle"] = local_vehicle
+
+	if _ws_is_open():
+		body_dict["t"] = "sync"
+		_ws_timer = 0.0
+		if _ws.send_text(JSON.stringify(body_dict)) != OK:
+			_sync_busy = false
+		return
 
 	var err := _sync_http.request(
 		"%s/api/rooms/%s/sync" % [server_url, room_code],
@@ -406,30 +563,40 @@ func _on_sync_completed(_result: int, code: int, _headers: PackedStringArray, bo
 	if typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
 		_apply_snapshot(parsed)
 
+func _apply_vehicle_condition(r: Dictionary, ack: Variant) -> void:
+	var fields := {
+		"fuel": "fuel", "hull": "hull_integrity", "engine": "engine_integrity", "tires": "tire_integrity"
+	}
+	for k in fields:
+		if not r.has(k):
+			continue
+		var value := float(r[k])
+		if typeof(ack) == TYPE_DICTIONARY:
+			# Subtract what has been used since the total the server last counted.
+			value = maxf(0.0, value - maxf(0.0, _drained[k] - float(ack.get(k, 0.0))))
+		elif is_vehicle_owner():
+			# Server older than "drain": it only knows final values, so keep the previous rule.
+			value = maxf(float(GameState.get(fields[k])), value)
+		GameState.set(fields[k], value)
+
 func _apply_snapshot(snap: Dictionary) -> void:
 	var r = snap.get("room", {})
 	if typeof(r) == TYPE_DICTIONARY and not r.is_empty():
 		latest_room = r
-		driver_id = str(r.get("driver_id", ""))
-		driver_name = str(r.get("driver_name", ""))
+		if not has_local_override("driver"):
+			driver_id = str(r.get("driver_id", ""))
+			driver_name = str(r.get("driver_name", ""))
+			vehicle_owner_id = str(r.get("vehicle_owner", ""))
 
-		if not is_local_driver():
-			GameState.fuel = float(r.get("fuel", GameState.fuel))
-			GameState.hull_integrity = float(r.get("hull", GameState.hull_integrity))
-			GameState.engine_integrity = float(r.get("engine", GameState.engine_integrity))
-			GameState.tire_integrity = float(r.get("tires", GameState.tire_integrity))
+		if not is_vehicle_owner():
 			GameState.weather = int(r.get("weather", GameState.weather))
 			GameState.storm_intensity = float(r.get("storm_intensity", GameState.storm_intensity))
 			GameState.aurora_intensity = float(r.get("aurora_intensity", GameState.aurora_intensity))
 			if r.has("time_of_day"):
 				GameState.time_of_day = float(r.get("time_of_day", GameState.time_of_day))
-		else:
-			GameState.fuel = maxf(GameState.fuel, float(r.get("fuel", GameState.fuel)))
-			GameState.hull_integrity = maxf(GameState.hull_integrity, float(r.get("hull", GameState.hull_integrity)))
-			GameState.engine_integrity = maxf(GameState.engine_integrity, float(r.get("engine", GameState.engine_integrity)))
-			GameState.tire_integrity = maxf(GameState.tire_integrity, float(r.get("tires", GameState.tire_integrity)))
 
 		if not has_local_override("supplies"):
+			_apply_vehicle_condition(r, snap.get("drain_ack"))
 			GameState.reserve_fuel = float(r.get("reserve_fuel", GameState.reserve_fuel))
 			GameState.food = int(r.get("food", GameState.food))
 			GameState.spare_parts = int(r.get("spare_parts", GameState.spare_parts))

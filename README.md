@@ -24,3 +24,11 @@
 
 ## วิธีเปิดเล่น
 - ดับเบิลคลิก `Play_Game.bat` (ต้องมี Godot 4.8) หรือเปิดโปรเจกต์ `project.godot` ด้วย Godot 4.8 Editor
+
+## สำหรับแก้ฉาก
+- ภูมิประเทศถูกคำนวณเก็บไว้ใน `assets/terrain/` เพื่อให้โหลดเร็ว ถ้าแก้ความสูง ทะเลสาบ หรือเหวใน `scripts/antarctic_world.gd` ต้องรันใหม่:
+  ```
+  godot --headless --path . -s res://tools/bake_terrain.gd
+  godot --headless --path . --import
+  ```
+- ดูภาพแบบเดียวกับเวอร์ชันเว็บบนเดสก์ท็อป: `godot --path . --rendering-method gl_compatibility -- --web-profile`

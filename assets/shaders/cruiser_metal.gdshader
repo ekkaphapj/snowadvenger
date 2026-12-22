@@ -1,61 +1,47 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
-
+// Painted, riveted steel. Patterned in the vehicle's own space so it does not slide while driving.
 uniform vec3 paint_color : source_color = vec3(0.54, 0.07, 0.09);
-uniform sampler2D metal_normal : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D metal_roughness : filter_linear_mipmap, repeat_enable;
-uniform float tex_scale = 0.52;
-uniform float frost_amount : hint_range(0.0, 1.0) = 0.58;
-
-varying vec3 w_pos;
-varying vec3 w_nrm;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(127.1, 311.7));
-	p += dot(p, p + 34.5);
-	return fract(p.x * p.y);
-}
-
-float noise2(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-		f.y
-	);
-}
-
+uniform sampler2D fx_noise : filter_linear_mipmap, repeat_enable;
+uniform float frost_amount : hint_range(0.0, 1.0) = 0.6;
+varying vec3 obj_pos;
+varying vec3 obj_nrm;
+varying float up_facing;
 void vertex() {
-	w_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	w_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	obj_pos = VERTEX;
+	obj_nrm = NORMAL;
+	up_facing = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
 }
-
 void fragment() {
-	vec3 wn = normalize(w_nrm);
-	vec3 b = pow(abs(wn), vec3(4.0));
-	b /= max(b.x + b.y + b.z, 0.0001);
+	vec3 a = abs(obj_nrm);
+	// Panel coordinates on the dominant face.
+	vec2 q = a.x > max(a.y, a.z) ? obj_pos.zy : (a.y > a.z ? obj_pos.zx : obj_pos.xy);
+	vec4 big = texture(fx_noise, q * 0.09);
+	vec4 fine = texture(fx_noise, q * 0.55);
 
-	vec3 nrm = texture(metal_normal, w_pos.zy * tex_scale).rgb * b.x
-	         + texture(metal_normal, w_pos.xz * tex_scale).rgb * b.y
-	         + texture(metal_normal, w_pos.xy * tex_scale).rgb * b.z;
-	float rgh = texture(metal_roughness, w_pos.zy * tex_scale).r * b.x
-	          + texture(metal_roughness, w_pos.xz * tex_scale).r * b.y
-	          + texture(metal_roughness, w_pos.xy * tex_scale).r * b.z;
+	vec2 cell = vec2(1.45, 1.28);
+	vec2 e = (0.5 - abs(fract(q / cell) - 0.5)) * cell; // distance to the nearest seam
+	float px = length(fwidth(q));
+	float seam = 1.0 - smoothstep(0.008, 0.016 + px, min(e.x, e.y));
+	vec2 rc = fract(q / 0.145) - 0.5;
+	float near_seam = step(min(e.x, e.y), 0.085) * step(0.03, min(e.x, e.y));
+	float rivet = (1.0 - smoothstep(0.10, 0.17, length(rc))) * near_seam * (1.0 - smoothstep(0.01, 0.045, px));
 
-	// Natural Antarctic snow/frost dusting clinging to top shoulders & panel edges!
-	float patch_n = noise2(w_pos.xz * 0.75 + w_pos.y * 0.5) * 0.65 + noise2(w_pos.xz * 2.8) * 0.35;
-	float top_snow = smoothstep(0.52, 0.90, wn.y) * smoothstep(0.28, 0.72, patch_n) * frost_amount;
-	float rim_frost = pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 3.0) * 0.16 * frost_amount;
+	vec3 col = paint_color * (0.80 + 0.36 * big.r);
+	col = mix(col, paint_color * 1.25 + 0.03, rivet * 0.5);
+	col *= 1.0 - seam * 0.55 * (1.0 - smoothstep(0.02, 0.10, px));
+	// Chipped paint and rust streaks below seams, road grime near the bottom.
+	float chip = smoothstep(0.90, 0.98, fine.r * 0.6 + big.b * 0.5);
+	col = mix(col, vec3(0.20, 0.12, 0.08), chip * 0.7);
+	float low = 1.0 - smoothstep(0.9, 2.6, obj_pos.y);
+	col = mix(col, vec3(0.62, 0.68, 0.75), low * smoothstep(0.35, 0.8, fine.r + low * 0.35) * 0.65);
 
-	vec3 weathered_paint = paint_color * (0.86 + 0.24 * rgh);
-	vec3 snow_col = vec3(0.84, 0.90, 0.97);
+	float snow = smoothstep(0.55, 0.80, up_facing + (big.r - 0.5) * 0.7) * frost_amount * 1.5;
+	snow = max(snow, smoothstep(0.62, 0.95, fine.r * 0.5 + big.b * 0.6) * frost_amount * 0.22);
+	snow = clamp(snow, 0.0, 0.96);
 
-	ALBEDO = mix(weathered_paint, snow_col, clamp(top_snow + rim_frost, 0.0, 0.88));
-	NORMAL_MAP = nrm;
-	NORMAL_MAP_DEPTH = mix(0.62, 0.25, top_snow);
-	METALLIC = mix(0.45, 0.02, clamp(top_snow * 1.4, 0.0, 1.0));
-	ROUGHNESS = mix(clamp(rgh * 0.82 + 0.16, 0.22, 0.85), 0.88, top_snow);
-	SPECULAR = mix(0.62, 0.35, top_snow);
+	ALBEDO = mix(col, vec3(0.90, 0.93, 0.97), snow);
+	NORMAL = normalize(NORMAL + (VIEW_MATRIX * MODEL_MATRIX * vec4(vec3(big.r - 0.5, big.b - 0.5, fine.r - 0.5) * 0.10, 0.0)).xyz);
+	METALLIC = 0.15 * (1.0 - snow);
+	ROUGHNESS = mix(0.36 + fine.r * 0.22 + chip * 0.3, 0.8, snow);
+	SPECULAR = mix(0.55, 0.35, snow);
 }

@@ -17,6 +17,11 @@ var crevasse_recover_cooldown: float = 0.0
 var visual_root: Node3D
 var door_pivot: Node3D
 var door_angle: float = 0.0
+var _interior_root: Node3D
+var _glass_root: Node3D
+var _glass_ready: bool = false
+var _lamp_strength: float = 1.0 # outside lamps are barely visible in daylight
+var _radar_vp: SubViewport
 var steering_wheel_node: Node3D
 var heater_glow_mat: StandardMaterial3D
 var stove_fire_light: OmniLight3D
@@ -59,6 +64,10 @@ var _last_track_pos: Vector3 = Vector3(9999, 0, 9999)
 var _mat_hull_red: Material
 var _mat_yellow: StandardMaterial3D
 var _mat_glass: StandardMaterial3D
+var _mat_glass_ext: ShaderMaterial
+var _mat_rubber: StandardMaterial3D
+var _mat_canvas: StandardMaterial3D
+var _mat_tail_light: StandardMaterial3D
 var _mat_dash_glow: StandardMaterial3D
 var _mat_rim: StandardMaterial3D
 var _mat_dark_metal: StandardMaterial3D
@@ -89,6 +98,8 @@ func _ready() -> void:
 	add_child(visual_root)
 
 	_build_double_decker_hull_and_rooms()
+	_build_exterior_details()
+	_optimize_meshes()
 	_build_wheels()
 	_build_lights_and_particles()
 	_build_camera()
@@ -101,6 +112,7 @@ func _ready() -> void:
 			cam_yaw_offset = 0.0
 			cam_pitch_deg = -7.0 if v == GameState.CameraView.FIRST_PERSON else 15.0
 	)
+	NetworkManager.driver_claim_result.connect(_on_driver_claim_result)
 	GameState.touch_interact_pressed.connect(_on_touch_exit_seat)
 	GameState.touch_flare_pressed.connect(_on_touch_flare)
 	GameState.touch_lights_pressed.connect(_on_touch_lights)
@@ -115,24 +127,27 @@ func _create_materials() -> void:
 	var leather_nor = load("res://assets/pbr/brown_leather/nor.jpg")
 	var leather_rough = load("res://assets/pbr/brown_leather/rough.jpg")
 
-	var hull_shader_mat := ShaderMaterial.new()
-	hull_shader_mat.shader = load("res://assets/shaders/cruiser_metal.gdshader")
-	hull_shader_mat.set_shader_parameter("paint_color", Color(0.54, 0.07, 0.09))
-	if metal_nor: hull_shader_mat.set_shader_parameter("metal_normal", metal_nor)
-	if metal_rough: hull_shader_mat.set_shader_parameter("metal_roughness", metal_rough)
-	hull_shader_mat.set_shader_parameter("frost_amount", 0.58)
-	_mat_hull_red = hull_shader_mat
+	_mat_hull_red = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.62, 0.055, 0.045), "frost_amount": 0.60})
+	_mat_glass_ext = Scenery.shader_material("res://assets/shaders/glass_exterior.gdshader")
 
 	_mat_yellow = StandardMaterial3D.new()
-	_mat_yellow.albedo_color = Color(0.88, 0.66, 0.12)
-	if metal_nor:
-		_mat_yellow.normal_enabled = true
-		_mat_yellow.normal_texture = metal_nor
-		_mat_yellow.normal_scale = 0.45
+	_mat_yellow.albedo_color = Color(0.90, 0.60, 0.09)
 	_mat_yellow.roughness = 0.45
-	_mat_yellow.metallic = 0.25
-	_mat_yellow.uv1_triplanar = true
-	_mat_yellow.uv1_scale = Vector3(0.5, 0.5, 0.5)
+	_mat_yellow.metallic = 0.10
+
+	_mat_rubber = StandardMaterial3D.new()
+	_mat_rubber.albedo_color = Color(0.05, 0.05, 0.055)
+	_mat_rubber.roughness = 0.9
+
+	_mat_canvas = StandardMaterial3D.new()
+	_mat_canvas.albedo_color = Color(0.36, 0.34, 0.24)
+	_mat_canvas.roughness = 0.95
+
+	_mat_tail_light = StandardMaterial3D.new()
+	_mat_tail_light.albedo_color = Color(0.9, 0.05, 0.03)
+	_mat_tail_light.emission_enabled = true
+	_mat_tail_light.emission = Color(1.0, 0.06, 0.02)
+	_mat_tail_light.emission_energy_multiplier = 1.6
 
 	_mat_glass = StandardMaterial3D.new()
 	_mat_glass.albedo_color = Color(0.76, 0.88, 0.96, 0.12)
@@ -552,7 +567,7 @@ func _build_double_decker_hull_and_rooms() -> void:
 	visual_root.add_child(door_pivot)
 	_add_box(door_pivot, Vector3(0.16, 2.02, 1.56), Vector3(0.0, 1.01, 0.78), _mat_hull_red)
 	_add_box(door_pivot, Vector3(0.20, 0.26, 1.58), Vector3(0.0, 0.70, 0.78), _mat_yellow)
-	_add_box(door_pivot, Vector3(0.18, 0.65, 0.76), Vector3(0.0, 1.48, 0.78), _mat_glass)
+	_add_box(door_pivot, Vector3(0.18, 0.65, 0.76), Vector3(0.0, 1.48, 0.78), _mat_glass_ext)
 	_add_cyl(door_pivot, 0.16, 0.04, Vector3(-0.11, 1.02, 1.28), _mat_valve_red, Vector3(0, 0, 90))
 	_add_box(door_pivot, Vector3(0.28, 0.14, 0.26), Vector3(0.04, 0.98, 1.38), _mat_rim)
 
@@ -774,7 +789,7 @@ func _build_double_decker_hull_and_rooms() -> void:
 	stove_fire_light.light_color = Color(1.0, 0.48, 0.16)
 	stove_fire_light.light_energy = 2.4
 	stove_fire_light.omni_range = 6.5
-	stove_fire_light.shadow_enabled = not OS.has_feature("web")
+	stove_fire_light.shadow_enabled = not GameState.is_web
 	visual_root.add_child(stove_fire_light)
 
 	# 2D. Upper Armored Crew Bunk Quarters & Life-Support Bay (Deck 2, z = +4.85 .. +8.25)
@@ -796,7 +811,7 @@ func _build_double_decker_hull_and_rooms() -> void:
 	# ==============================================================
 	# WARM COZY PENDANT LAMPS ACROSS BOTH DECKS!
 	# ==============================================================
-	var is_web := OS.has_feature("web")
+	var is_web := GameState.is_web
 	var lamp_defs := [
 		# Deck 1 Lamps (Warm amber tungsten caged bulbs + cool cyan cryo-lab light contrasting dark gunmetal steel!)
 		{"y": 3.62, "z": -3.7, "col": Color(1.0, 0.78, 0.44), "e": 2.25, "sh": false},
@@ -878,7 +893,8 @@ func _build_scifi_cockpit_console(base_y: float) -> void:
 	_add_box(visual_root, Vector3(4.28, 0.028, 0.04), Vector3(0.0, base_y + 0.75, -6.56), mat_cyan)
 
 	var radar_vp := SubViewport.new()
-	radar_vp.size = Vector2i(256 if OS.has_feature("web") else 384, 256 if OS.has_feature("web") else 384)
+	_radar_vp = radar_vp
+	radar_vp.size = Vector2i(256 if GameState.is_web else 384, 256 if GameState.is_web else 384)
 	radar_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	radar_vp.transparent_bg = false
 	add_child(radar_vp)
@@ -961,6 +977,145 @@ func _build_scifi_cockpit_console(base_y: float) -> void:
 	_add_box(steering_wheel_node, Vector3(0.05, 0.04, 0.07), Vector3(-0.26, 0.12, 0.02), mat_amber)
 	_add_box(steering_wheel_node, Vector3(0.05, 0.04, 0.07), Vector3(0.26, 0.12, 0.02), mat_emerald)
 
+func _build_exterior_details() -> void:
+	# --- Rear face: the side players look at for most of the drive ---
+	# Window mullions and frame
+	for mx: float in [-2.28, -0.76, 0.76, 2.28]:
+		_add_box(visual_root, Vector3(0.12, 1.10, 0.30), Vector3(mx, DECK2_Y + 1.48, 8.42), _mat_hull_red)
+	# Cargo hatch with frame, hinges and handle
+	_add_box(visual_root, Vector3(2.30, 1.95, 0.10), Vector3(-0.55, 2.62, 9.90), _mat_dark_metal)
+	_add_box(visual_root, Vector3(2.12, 1.77, 0.12), Vector3(-0.55, 2.62, 9.93), _mat_hull_red)
+	_add_box(visual_root, Vector3(0.06, 1.70, 0.14), Vector3(-0.55, 2.62, 9.95), _mat_dark_metal)
+	for hx: float in [-1.52, 0.42]:
+		for hy: float in [2.05, 3.15]:
+			_add_box(visual_root, Vector3(0.30, 0.10, 0.18), Vector3(hx, hy, 9.95), _mat_rim)
+	for hx: float in [-0.67, -0.43]:
+		_add_box(visual_root, Vector3(0.05, 0.42, 0.10), Vector3(hx, 2.55, 10.03), _mat_rim)
+	# Ladder up to the roof
+	for lx: float in [1.35, 1.85]:
+		_add_box(visual_root, Vector3(0.06, 2.55, 0.06), Vector3(lx, 2.75, 10.02), _mat_rim)
+		_add_box(visual_root, Vector3(0.06, 2.75, 0.06), Vector3(lx, 5.25, 8.72), _mat_rim)
+	for i in range(8):
+		_add_box(visual_root, Vector3(0.50, 0.045, 0.05), Vector3(1.60, 1.70 + i * 0.32, 10.02), _mat_rim)
+		_add_box(visual_root, Vector3(0.50, 0.045, 0.05), Vector3(1.60, 4.15 + i * 0.32, 8.72), _mat_rim)
+	# Tail lights, bumper, tow hooks and mud flaps
+	for side: float in [-1.0, 1.0]:
+		_add_box(visual_root, Vector3(0.34, 0.50, 0.10), Vector3(side * 2.18, 1.86, 9.90), _mat_dark_metal)
+		_add_box(visual_root, Vector3(0.24, 0.20, 0.12), Vector3(side * 2.18, 1.96, 9.92), _mat_tail_light)
+		_add_box(visual_root, Vector3(0.24, 0.12, 0.12), Vector3(side * 2.18, 1.74, 9.92), _mat_yellow)
+		_add_box(visual_root, Vector3(0.22, 0.30, 0.30), Vector3(side * 1.2, 1.18, 10.0), _mat_dark_metal)
+		_add_box(visual_root, Vector3(1.00, 1.05, 0.05), Vector3(side * 2.62, 0.95, 7.55), _mat_rubber)
+	_add_box(visual_root, Vector3(5.10, 0.26, 0.26), Vector3(0.0, 1.20, 9.98), _mat_dark_metal)
+	# Rolled canvas and shovels on the step above the hatch
+	_add_cyl(visual_root, 0.24, 2.6, Vector3(-0.75, 4.18, 9.10), _mat_canvas, Vector3(0, 0, 90))
+	for rx: float in [-1.6, -0.75, 0.1]:
+		_add_cyl(visual_root, 0.25, 0.07, Vector3(rx, 4.18, 9.10), _mat_rubber, Vector3(0, 0, 90))
+
+	# --- Roof rack with expedition cargo ---
+	for rz: float in [-2.2, 0.0, 2.2, 4.4, 6.6]:
+		_add_box(visual_root, Vector3(4.40, 0.07, 0.10), Vector3(0.0, 6.62, rz), _mat_dark_metal)
+	for i in range(9):
+		for side: float in [-1.0, 1.0]:
+			_add_box(visual_root, Vector3(0.05, 0.36, 0.05), Vector3(side * 2.15, 6.72, -2.6 + i * 1.28), _mat_dark_metal)
+	for side: float in [-1.0, 1.0]:
+		_add_box(visual_root, Vector3(0.06, 0.06, 10.4), Vector3(side * 2.15, 6.90, 2.5), _mat_dark_metal)
+	_add_box(visual_root, Vector3(1.7, 0.75, 2.2), Vector3(-0.95, 7.02, 1.1), _mat_canvas)
+	_add_box(visual_root, Vector3(1.3, 0.55, 1.6), Vector3(-0.95, 7.60, 1.0), _mat_canvas, Vector3(0, 7, 0))
+	for sz: float in [0.5, 1.7]:
+		_add_box(visual_root, Vector3(1.74, 0.79, 0.07), Vector3(-0.95, 7.02, sz), _mat_rubber)
+	_add_box(visual_root, Vector3(1.5, 0.85, 1.5), Vector3(0.95, 7.07, 3.6), _mat_int_wood, Vector3(0, -4, 0))
+	_add_box(visual_root, Vector3(1.1, 0.62, 1.2), Vector3(0.95, 6.95, 1.6), _mat_int_wood, Vector3(0, 6, 0))
+	for i in range(3):
+		_add_box(visual_root, Vector3(0.24, 0.62, 0.48), Vector3(-1.55 + i * 0.42, 6.97, 5.0), _mat_yellow)
+		_add_box(visual_root, Vector3(0.06, 0.08, 0.30), Vector3(-1.55 + i * 0.42, 7.31, 5.0), _mat_dark_metal)
+	_add_mesh(Scenery.snow_blanket(Vector2(1.5, 1.5), 0.20, 5), Vector3(0.95, 7.50, 3.6))
+	_add_mesh(Scenery.snow_blanket(Vector2(1.3, 1.6), 0.20, 9), Vector3(-0.95, 7.88, 1.0))
+
+	# --- Front: bumper, grille and winch ---
+	_add_box(visual_root, Vector3(4.6, 0.30, 0.30), Vector3(0.0, 1.18, -8.62), _mat_dark_metal)
+	for i in range(7):
+		_add_box(visual_root, Vector3(0.07, 0.62, 0.10), Vector3(-0.66 + i * 0.22, 2.12, -8.70), _mat_dark_metal)
+	_add_cyl(visual_root, 0.17, 0.9, Vector3(0.0, 1.45, -8.72), _mat_rim, Vector3(0, 0, 90))
+
+func _add_mesh(mesh: Mesh, pos: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.position = pos
+	var snow := StandardMaterial3D.new()
+	snow.albedo_color = Color(0.91, 0.94, 0.98)
+	snow.roughness = 0.8
+	mi.material_override = snow
+	visual_root.add_child(mi)
+
+func _optimize_meshes() -> void:
+	# The vehicle is assembled from well over a thousand small parts. Merge everything that never
+	# moves, and keep the furnished interior separate so it is drawn only when it can be seen.
+	var moving: Array = [door_pivot, steering_wheel_node]
+	for d in interior_doors:
+		moving.append(d["pivot"])
+	for t in spare_tire_meshes:
+		moving.append(t)
+	var all: Array[MeshInstance3D] = []
+	Scenery.collect_meshes(visual_root, moving, all)
+	var outside: Array[MeshInstance3D] = []
+	var glass: Array[MeshInstance3D] = []
+	var inside: Array[MeshInstance3D] = []
+	for mi in all:
+		if mi.material_override == _mat_glass:
+			glass.append(mi)
+			continue
+		var xf := mi.transform
+		var n := mi.get_parent()
+		while n != visual_root:
+			xf = (n as Node3D).transform * xf
+			n = n.get_parent()
+		var box := xf * mi.mesh.get_aabb()
+		var fits_inside := box.position.x > -2.40 and box.end.x < 2.40 and box.position.y > 1.18 and box.end.y < 6.34 and box.position.z > -7.7 and box.end.z < 9.6
+		if fits_inside and mi.material_override != _mat_hull_red:
+			inside.append(mi)
+		else:
+			outside.append(mi)
+	Scenery.merge(visual_root, outside, "Exterior")
+	_glass_root = Scenery.merge(visual_root, glass, "Glass", 0.0, false)
+	_interior_root = Scenery.merge(visual_root, inside, "Interior", 0.0, false)
+	for d in interior_doors:
+		Scenery.merge_below(d["pivot"])
+		d["pivot"].reparent(_interior_root)
+	steering_wheel_node.reparent(_interior_root)
+	for t in spare_tire_meshes:
+		t.get_parent().reparent(_interior_root)
+	for l in cabin_lights:
+		l.reparent(_interior_root)
+	stove_fire_light.reparent(_interior_root)
+	for c in visual_root.get_children():
+		if c is Label3D and absf(c.position.x) < 2.4:
+			c.reparent(_interior_root)
+	_update_interior_visibility()
+
+func _update_interior_visibility() -> void:
+	var show := false
+	match GameState.player_mode:
+		GameState.PlayerMode.ON_FOOT_IN_CRUISER:
+			show = true
+		GameState.PlayerMode.DRIVING:
+			show = GameState.camera_view == GameState.CameraView.FIRST_PERSON
+		GameState.PlayerMode.ON_FOOT_OUTSIDE:
+			show = GameState.cruiser_door_open and GameState.player_world_pos.distance_to(global_position) < 13.0
+	if GameState.phase == GameState.Phase.TITLE:
+		show = false
+	if _interior_root.visible == show and _glass_ready:
+		return
+	_glass_ready = true
+	_interior_root.visible = show
+	for g in _glass_root.get_children():
+		g.material_override = _mat_glass if show else _mat_glass_ext
+	_radar_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if show else SubViewport.UPDATE_DISABLED
+
+func set_exterior_light(day_factor: float, sky_tint: Color) -> void:
+	_mat_glass_ext.set_shader_parameter("lamp_glow", lerpf(1.05, 0.22, day_factor))
+	_mat_glass_ext.set_shader_parameter("sky_tint", sky_tint)
+	_lamp_strength = lerpf(1.0, 0.06, day_factor)
+
 func _build_wheels() -> void:
 	var wheel_coords := [
 		Vector3(-2.62, 1.48, -3.55),
@@ -989,7 +1144,7 @@ func _build_lights_and_particles() -> void:
 		sl.spot_range = 115.0
 		sl.spot_angle = 38.0
 		sl.spot_attenuation = 0.68
-		sl.shadow_enabled = not OS.has_feature("web")
+		sl.shadow_enabled = not GameState.is_web
 		sl.shadow_bias = 0.06
 		sl.light_volumetric_fog_energy = 3.8
 		visual_root.add_child(sl)
@@ -1069,7 +1224,7 @@ func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 64.0
 	camera.near = 0.15
-	camera.far = 900.0
+	camera.far = 1100.0
 	add_child(camera)
 	camera.current = true
 
@@ -1079,7 +1234,7 @@ func _build_track_ribbon() -> void:
 	_track_inst.mesh = _track_mesh
 	_track_inst.top_level = true
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.62, 0.72, 0.84, 0.55)
+	mat.albedo_color = Color(0.50, 0.60, 0.74, 0.50)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.roughness = 0.95
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -1113,6 +1268,12 @@ func _on_player_mode_changed(new_mode: int) -> void:
 		GameState.current_room_name = "ชั้น 2: ห้องขับรถ (กำลังขับ Snow Cruiser)"
 		cam_yaw_offset = 0.0
 		cam_pitch_deg = -7.0 if GameState.camera_view == GameState.CameraView.FIRST_PERSON else 15.0
+
+func _on_driver_claim_result(accepted: bool, _notice: String) -> void:
+	# Someone else took the seat first: stand up again instead of steering a vehicle we do not control.
+	if not accepted and GameState.player_mode == GameState.PlayerMode.DRIVING and not NetworkManager.is_local_driver():
+		velocity_fwd = 0.0
+		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
 
 func _update_spare_tire_visuals() -> void:
 	for i in range(spare_tire_meshes.size()):
@@ -1346,6 +1507,7 @@ func _on_touch_lights() -> void:
 		GameState.toggle_headlights()
 
 func _process(delta: float) -> void:
+	_update_interior_visibility()
 	# Animate exterior boarding door!
 	if door_pivot:
 		var target_d := deg_to_rad(-108.0) if GameState.cruiser_door_open else 0.0
@@ -1372,11 +1534,11 @@ func _process(delta: float) -> void:
 		heater_glow_mat.emission_energy_multiplier = float(GameState.heater_level) * 1.15
 
 	var pulse := 0.40 + 0.60 * pow(0.5 + 0.5 * sin(t_f * 4.5), 2.0)
-	beacon_light.light_energy = (1.6 + 4.4 * pulse) if GameState.headlights_on else 0.5
+	beacon_light.light_energy = ((1.6 + 4.4 * pulse) if GameState.headlights_on else 0.5) * _lamp_strength
 	var high_beam := GameState.is_night_time() or GameState.storm_intensity > 0.25 or GameState.time_of_day < 6.8 or GameState.time_of_day > 17.2
 	for hl in headlights:
 		hl.visible = GameState.headlights_on and (GameState.fuel > 0.05 or GameState.phase == GameState.Phase.TITLE)
-		hl.light_energy = 28.0 if high_beam else 4.5
+		hl.light_energy = 13.0 if high_beam else 2.0
 
 	var engine_running := (GameState.fuel > 0.05 and (GameState.player_mode == GameState.PlayerMode.DRIVING or GameState.phase == GameState.Phase.TITLE))
 	exhaust_particles.emitting = engine_running
@@ -1399,7 +1561,7 @@ func _process(delta: float) -> void:
 				var did := str(d["id"])
 				if dp.has(did) and not NetworkManager.has_local_override("door:" + did):
 					d["open"] = bool(dp[did])
-		if NetworkManager.is_local_driver() or (NetworkManager.driver_id == "" and NetworkManager.is_host):
+		if NetworkManager.is_vehicle_owner():
 			NetworkManager.local_vehicle = {
 				"vx": global_position.x, "vy": global_position.y, "vz": global_position.z,
 				"heading": heading_rad, "speed": velocity_fwd,
@@ -1484,7 +1646,7 @@ func _update_driving(delta: float) -> void:
 		var burn := (0.34 + absf(throttle) * 0.42 + maxf(slope_grad, 0.0) * 0.6) * GameState.get_weight_ratio()
 		if GameState.low_gear:
 			burn *= 1.22
-		GameState.fuel = maxf(0.0, GameState.fuel - burn * delta)
+		GameState.wear_vehicle(burn * delta)
 		if GameState.fuel <= 0.05 and GameState.reserve_fuel > 1.0:
 			GameState.notify("น้ำมันถังหลักหมด! ลงไปชั้น 1 ห้องเก็บเสบียงเพื่อถ่ายน้ำมันสำรอง", "danger")
 	else:
@@ -1550,8 +1712,7 @@ func _update_driving(delta: float) -> void:
 		GameState.current_room_name = "ขับรถ • " + bname
 
 	if speed_abs > 1.5:
-		GameState.tire_integrity = maxf(0.0, GameState.tire_integrity - 0.030 * speed_abs * delta)
-		GameState.engine_integrity = maxf(0.0, GameState.engine_integrity - 0.016 * speed_abs * delta)
+		GameState.wear_vehicle(0.0, 0.0, 0.016 * speed_abs * delta, 0.030 * speed_abs * delta)
 
 	_update_tracks()
 
@@ -1612,7 +1773,7 @@ func _update_camera(delta: float) -> void:
 		var orbit_t := Time.get_ticks_msec() * 0.00018
 		var angle := -0.60 + sin(orbit_t) * 0.16
 		var target_cam := global_position + Vector3(sin(angle) * 18.5, 4.6, -cos(angle) * 18.5)
-		camera.global_position = camera.global_position.lerp(target_cam, delta * 3.0)
+		camera.global_position = camera.global_position.lerp(target_cam, minf(1.0, delta * 3.0))
 		camera.look_at(global_position + Vector3(1.2, 3.6, 0.0), Vector3.UP)
 		return
 
@@ -1647,6 +1808,6 @@ func _update_camera(delta: float) -> void:
 		if world_ref and world_ref.has_method("get_terrain_height"):
 			var cam_ground: float = world_ref.get_terrain_height(desired_pos.x, desired_pos.z) + 1.8
 			desired_pos.y = maxf(desired_pos.y, cam_ground)
-		camera.global_position = camera.global_position.lerp(desired_pos, delta * 5.8) + shake_vec
+		camera.global_position = camera.global_position.lerp(desired_pos, minf(1.0, delta * 5.8)) + shake_vec
 		var look_ahead := global_position + Vector3(-sin(heading_rad) * 4.0, 4.2, -cos(heading_rad) * 4.0)
 		camera.look_at(look_ahead, Vector3.UP)

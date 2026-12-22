@@ -97,7 +97,7 @@ func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 64.0
 	camera.near = 0.08
-	camera.far = 950.0
+	camera.far = 1100.0
 	add_child(camera)
 
 	# Explorer's Personal Headlamp Flashlight for walking out in the pitch-black Antarctic night!
@@ -358,7 +358,7 @@ func _process_outside_walk(delta: float) -> void:
 				desired = head_pos + cam_dir * 1.65 + Vector3(0.0, 0.25, 0.0)
 			if world_ref:
 				desired.y = maxf(desired.y, world_ref.get_terrain_height(desired.x, desired.z) + 0.55)
-		camera.global_position = camera.global_position.lerp(desired, delta * 14.0)
+		camera.global_position = camera.global_position.lerp(desired, minf(1.0, delta * 14.0))
 		camera.look_at(head_pos + Vector3(0, 0.05, 0), Vector3.UP)
 
 func _process_cruiser_interior_walk(delta: float) -> void:
@@ -414,7 +414,7 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 			cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, 3.55)
 		else:
 			cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, 6.12)
-		camera.global_position = camera.global_position.lerp(vr.to_global(cam_local), delta * 18.0)
+		camera.global_position = camera.global_position.lerp(vr.to_global(cam_local), minf(1.0, delta * 18.0))
 		camera.look_at(vr.to_global(local_eye), vr.global_transform.basis.y)
 
 func _scan_outside_interactables() -> void:
@@ -643,9 +643,7 @@ func _trigger_current_interact() -> void:
 						if not NetworkManager.can_local_claim_driver():
 							GameState.notify("ขณะนี้ '%s' กำลังขับรถอยู่ รอให้เขาลุกจากเบาะก่อนผลัดขับ!" % NetworkManager.driver_name, "warn")
 							return
-						NetworkManager.send_action("claim_driver")
-						NetworkManager.driver_id = NetworkManager.player_id
-						NetworkManager.driver_name = NetworkManager.player_name
+						NetworkManager.claim_driver_seat()
 					AudioManager.play_sfx("click")
 					GameState.set_player_mode(GameState.PlayerMode.DRIVING)
 					GameState.notify("นั่งประจำที่คนขับแล้ว! ใช้ WASD ขับรถ | V สลับมุมกล้อง 1st/3rd | E ลุกจากเบาะ", "info")

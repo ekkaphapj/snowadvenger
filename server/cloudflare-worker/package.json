@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "db:init:local": "wrangler d1 execute snow_cruiser_coop --local --file=./schema.sql",
-    "db:init:remote": "wrangler d1 execute snow_cruiser_coop --remote --file=./schema.sql"
+    "db:init:local": "wrangler d1 execute snow-cruiser-coop --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute snow-cruiser-coop --remote --file=./schema.sql"
   }
 }

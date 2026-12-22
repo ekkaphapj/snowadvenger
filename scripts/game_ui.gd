@@ -185,6 +185,8 @@ void fragment() {
 """
 	var sm := ShaderMaterial.new()
 	sm.shader = sh
+	# get_shader_parameter() returns null until a value is set, even if the shader has a default.
+	sm.set_shader_parameter("frost_amount", 0.0)
 	_frost_rect.material = sm
 	add_child(_frost_rect)
 

@@ -1,6 +1,12 @@
 extends Node3D
 class_name AntarcticWorld
 
+# Area covered by the baked terrain. tools/bake_terrain.gd uses the same values.
+const TERRAIN_X_HALF: float = 330.0
+const TERRAIN_Z_NORTH: float = 240.0
+const TERRAIN_Z_SOUTH: float = -2640.0
+const TERRAIN_CHUNKS: int = 20
+
 signal world_load_progress(pct: float, ready: bool)
 
 @export var cruiser: SnowCruiser
@@ -48,6 +54,10 @@ var _weather_timer: float = 26.0
 var _target_storm: float = 0.0
 var _target_aurora: float = 0.65
 var _was_in_blizzard: bool = false
+var _flags_root: Node3D
+var _lamp_strength: float = 1.0
+var _night_lights: Array = [] # [light, full energy]; dimmed by day
+var _last_sky_state: Vector4 = Vector4(-1.0, 0.0, 0.0, 0.0)
 
 # Dynamic Avalanches
 var _avalanche_cooldown: float = 22.0
@@ -60,6 +70,11 @@ var _active_flares: Array[Dictionary] = []
 
 # Shared Materials
 var _mat_terrain: ShaderMaterial
+var _mat_rock: ShaderMaterial
+var _mat_ice: ShaderMaterial
+var _mat_snow: StandardMaterial3D
+var _mat_module_orange: ShaderMaterial
+var _mat_module_white: ShaderMaterial
 var _mat_station: StandardMaterial3D
 var _mat_station_orange: StandardMaterial3D
 var _mat_window_glow: StandardMaterial3D
@@ -71,13 +86,37 @@ var _mat_beacon_orange: StandardMaterial3D
 
 var _noise: FastNoiseLite
 var _detail_noise: FastNoiseLite
+var _ridge_noise: FastNoiseLite
 
 func _ready() -> void:
+	setup_terrain_functions()
+	_create_materials()
+	_setup_environment()
+	# The chunk around Station Alpha first, so the title screen appears without freezing the browser.
+	_load_terrain_chunk(1)
+	_build_station_alpha()
+	_build_snowfall_particles()
+	_sync_radar_static_data()
+
+	GameState.request_sleep_skip.connect(_on_sleep_skip)
+	NetworkManager.state_synced.connect(_on_coop_state_synced)
+	NetworkManager.remote_flare_launched.connect(_on_remote_flare_launched)
+	_build_remaining_world_async()
+
+func setup_terrain_functions() -> void:
 	_noise = FastNoiseLite.new()
 	_noise.seed = 1939
 	_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_noise.frequency = 0.0085
 	_noise.fractal_octaves = 4
+
+	_ridge_noise = FastNoiseLite.new()
+	_ridge_noise.seed = 1911
+	_ridge_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_ridge_noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_ridge_noise.frequency = 0.0052
+	_ridge_noise.fractal_octaves = 5
+	_ridge_noise.fractal_gain = 0.46
 
 	_detail_noise = FastNoiseLite.new()
 	_detail_noise.seed = 2026
@@ -89,30 +128,19 @@ func _ready() -> void:
 	for lk in frozen_lakes:
 		lk["x"] = get_corridor_center_x(float(lk["z"])) + float(lk["dx"])
 
-	_create_materials()
-	_setup_environment()
-	# Build Chunk 0 + Station Alpha immediately so Title Screen appears without freezing Web browsers!
-	_build_single_terrain_chunk(0)
-	_build_station_alpha()
-	_build_snowfall_particles()
-	_sync_radar_static_data()
-
-	GameState.request_sleep_skip.connect(_on_sleep_skip)
-	NetworkManager.state_synced.connect(_on_coop_state_synced)
-	NetworkManager.remote_flare_launched.connect(_on_remote_flare_launched)
-	_build_remaining_world_async()
-
 func _build_remaining_world_async() -> void:
-	# Progressively construct remaining 8 terrain chunks, stations, rocks & caches across frames so WebGL never hangs!
-	var total_steps := 12.0
+	# Everything else is spread over several frames so the browser stays responsive.
+	var total_steps := 1.0 + ceilf(TERRAIN_CHUNKS / 4.0) + 3.0
 	var done_steps := 1.0
 	world_load_progress.emit(done_steps / total_steps, false)
 
-	for c in range(1, 9):
-		await get_tree().process_frame
-		_build_single_terrain_chunk(c)
-		done_steps += 1.0
-		world_load_progress.emit(done_steps / total_steps, false)
+	for c in range(TERRAIN_CHUNKS):
+		if c % 4 == 0:
+			await get_tree().process_frame
+			done_steps += 1.0
+			world_load_progress.emit(done_steps / total_steps, false)
+		if c != 1:
+			_load_terrain_chunk(c)
 
 	await get_tree().process_frame
 	_build_station_omega()
@@ -134,17 +162,28 @@ func _build_remaining_world_async() -> void:
 	world_load_progress.emit(1.0, true)
 
 func _create_materials() -> void:
-	_mat_terrain = ShaderMaterial.new()
-	_mat_terrain.shader = load("res://assets/shaders/terrain_snow.gdshader")
-	# Real photographed Poly Haven 1K Snow & Alpine Cliff Rock PBR maps!
-	_mat_terrain.set_shader_parameter("snow_albedo", load("res://assets/pbr/snow_02/diff.jpg"))
-	_mat_terrain.set_shader_parameter("snow_normal", load("res://assets/pbr/snow_02/nor.jpg"))
-	_mat_terrain.set_shader_parameter("rock_albedo", load("res://assets/pbr/rock_face_03/diff.jpg"))
-	_mat_terrain.set_shader_parameter("rock_normal", load("res://assets/pbr/rock_face_03/nor.jpg"))
-	_mat_terrain.set_shader_parameter("ice_albedo", load("res://assets/textures/ice_albedo.png"))
-	_mat_terrain.set_shader_parameter("ice_normal", load("res://assets/textures/ice_normal.png"))
-	_mat_terrain.set_shader_parameter("snow_scale", 0.08)
-	_mat_terrain.set_shader_parameter("rock_scale", 0.065)
+	_mat_terrain = Scenery.shader_material("res://assets/shaders/terrain_snow.gdshader", {
+		"macro_map": load("res://assets/terrain/macro_map.png"),
+		"macro_rect": Vector4(-TERRAIN_X_HALF, TERRAIN_Z_SOUTH, 0.5 / TERRAIN_X_HALF, 1.0 / (TERRAIN_Z_NORTH - TERRAIN_Z_SOUTH)),
+		"snow_normal": load("res://assets/pbr/snow_02/nor.jpg"),
+		"rock_albedo": load("res://assets/pbr/rock_face_03/diff.jpg"),
+		"rock_normal": load("res://assets/pbr/rock_face_03/nor.jpg"),
+	})
+	_mat_rock = Scenery.shader_material("res://assets/shaders/snow_capped.gdshader", {
+		"albedo_tex": load("res://assets/models/boulder_01/textures/boulder_01_diff_1k.jpg"),
+		"normal_tex": load("res://assets/models/boulder_01/textures/boulder_01_nor_gl_1k.jpg"),
+	})
+	_mat_ice = Scenery.shader_material("res://assets/shaders/glacier_ice.gdshader")
+	_mat_module_orange = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.80, 0.27, 0.08), "frost_amount": 0.45})
+	_mat_module_white = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.72, 0.74, 0.74), "frost_amount": 0.45})
+	_mat_snow = StandardMaterial3D.new()
+	_mat_snow.albedo_color = Color(0.91, 0.94, 0.98)
+	_mat_snow.roughness = 0.8
+	_mat_snow.normal_enabled = true
+	_mat_snow.normal_texture = load("res://assets/pbr/snow_02/nor.jpg")
+	_mat_snow.normal_scale = 0.6
+	_mat_snow.uv1_triplanar = true
+	_mat_snow.uv1_scale = Vector3(0.4, 0.4, 0.4)
 
 	var corr_diff = load("res://assets/pbr/corrugated_iron_02/diff.jpg")
 	var corr_nor = load("res://assets/pbr/corrugated_iron_02/nor.jpg")
@@ -158,7 +197,8 @@ func _create_materials() -> void:
 		_mat_station.normal_texture = corr_nor
 		_mat_station.normal_scale = 1.15
 	if corr_rough: _mat_station.roughness_texture = corr_rough
-	_mat_station.metallic = 0.55
+	_mat_station.albedo_color = Color(0.92, 0.96, 1.0)
+	_mat_station.metallic = 0.25
 	_mat_station.uv1_triplanar = true
 	_mat_station.uv1_scale = Vector3(0.35, 0.35, 0.35)
 
@@ -175,7 +215,7 @@ func _create_materials() -> void:
 	_mat_window_glow.albedo_color = Color(1.0, 0.85, 0.52)
 	_mat_window_glow.emission_enabled = true
 	_mat_window_glow.emission = Color(1.0, 0.72, 0.28)
-	_mat_window_glow.emission_energy_multiplier = 1.9
+	_mat_window_glow.emission_energy_multiplier = 1.25
 
 	_mat_dark_steel = StandardMaterial3D.new()
 	_mat_dark_steel.albedo_color = Color(0.18, 0.21, 0.25)
@@ -221,41 +261,35 @@ func _setup_environment() -> void:
 	sky.sky_material = sky_mat
 	env_res.sky = sky
 
-	# Haunting, Beautiful Polar Night Atmosphere (The Thing / The Long Dark night mood!)
-	var is_web := OS.has_feature("web")
-	var is_mobile_web := OS.has_feature("web_android") or OS.has_feature("web_ios") or OS.has_feature("mobile")
-	if is_mobile_web:
+	# Reflections come from a small sky map that is refreshed only when the light changes.
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL if not GameState.is_web else Sky.PROCESS_MODE_QUALITY
+	sky_mat.set_shader_parameter("fx_noise", Scenery.fx_noise())
+	sky_mat.set_shader_parameter("aurora_steps", 7 if GameState.is_mobile else (12 if GameState.is_web else 18))
+
+	var is_web := GameState.is_web
+	if GameState.is_mobile:
 		get_viewport().scaling_3d_scale = 0.85
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env_res.ambient_light_color = Color(0.16, 0.28, 0.46)
-	env_res.ambient_light_sky_contribution = 0.45
-	env_res.ambient_light_energy = 0.30 if is_web else 0.26
-	env_res.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_res.tonemap_exposure = 0.94
+	env_res.ambient_light_sky_contribution = 0.0
+	env_res.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env_res.tonemap_white = 4.0
 	env_res.ssao_enabled = not is_web
 	env_res.ssao_radius = 1.6
-	env_res.ssao_intensity = 2.0
-	env_res.ssil_enabled = not is_web
-	env_res.ssil_intensity = 0.65
+	env_res.ssao_intensity = 1.6
 
-	# Crisp ghostly night bloom so aurora, headlights, beacons & flares glow eerily in the dark!
-	env_res.glow_enabled = not is_web
-	env_res.glow_intensity = 0.62
-	env_res.glow_bloom = 0.22
-	env_res.glow_hdr_threshold = 0.95
+	env_res.glow_enabled = not GameState.is_mobile
+	env_res.glow_intensity = 0.55
+	env_res.glow_bloom = 0.0
+	env_res.glow_hdr_threshold = 1.0
 
-	# Deep Midnight Blue-Black Mist + Volumetric Fog (makes headlights & beacons slice through the darkness!)
 	env_res.fog_enabled = true
 	env_res.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env_res.fog_light_color = Color(0.032, 0.062, 0.115)
-	env_res.fog_density = 0.0046
-	env_res.fog_sky_affect = 0.58
+	env_res.fog_sky_affect = 0.0
 
 	env_res.volumetric_fog_enabled = not is_web
-	env_res.volumetric_fog_density = 0.0105
-	env_res.volumetric_fog_albedo = Color(0.16, 0.25, 0.38)
-	env_res.volumetric_fog_emission = Color(0.008, 0.015, 0.030)
+	env_res.volumetric_fog_emission = Color(0.0, 0.0, 0.0)
 	env_res.volumetric_fog_anisotropy = 0.65
 	env_res.volumetric_fog_length = 170.0
 
@@ -268,10 +302,11 @@ func _setup_environment() -> void:
 	sun_light.light_color = Color(0.60, 0.80, 1.0)
 	sun_light.light_energy = 0.62 if is_web else 0.56
 	sun_light.shadow_enabled = true
-	sun_light.shadow_bias = 0.04
-	sun_light.shadow_normal_bias = 1.6
+	sun_light.shadow_bias = 0.06
+	sun_light.shadow_normal_bias = 2.0
+	sun_light.shadow_blur = 1.4
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if is_web else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 175.0 if is_web else 260.0
+	sun_light.directional_shadow_max_distance = 130.0 if is_web else 240.0
 	add_child(sun_light)
 
 	# Subtle Opposite-Side Aurora Rim Fill Light (no shadows = zero perf cost, turns dark snow hollows rich polar teal-blue!)
@@ -280,6 +315,7 @@ func _setup_environment() -> void:
 	aurora_fill_light.light_color = Color(0.24, 0.82, 0.78)
 	aurora_fill_light.light_energy = 0.24
 	aurora_fill_light.shadow_enabled = false
+	aurora_fill_light.light_specular = 0.0
 	add_child(aurora_fill_light)
 
 # ==============================================================
@@ -396,10 +432,16 @@ func get_terrain_height(x: float, z: float) -> float:
 	# Flanking Antarctic Mountain Walls: push far back on open Plains, tower sharply in Mountain Pass!
 	var corridor_half_w := lerpf(44.0, 108.0, plains_w)
 	corridor_half_w = lerpf(corridor_half_w, 34.0, mtn_w * 0.85)
-	var wall_t := clampf((dist_from_corridor - corridor_half_w) / 132.0, 0.0, 1.85)
-	var ridge_noise := 1.0 - absf(_noise.get_noise_2d(x * 1.45 + 120.0, z * 1.35))
-	var mtn_scale := lerpf(1.0, 1.62, mtn_w) * lerpf(1.0, 0.72, plains_w)
-	var mountains := pow(wall_t, 1.82) * (48.0 + 78.0 * ridge_noise) * mtn_scale
+	var wall_t := clampf((dist_from_corridor - corridor_half_w) / 132.0, 0.0, 1.9)
+	var ridge := _ridge_noise.get_noise_2d(x, z) * 0.5 + 0.5
+	var mtn_scale := lerpf(0.80, 1.45, mtn_w) * lerpf(1.0, 0.52, plains_w)
+	var rise := pow(wall_t, 1.7)
+	rise = rise / (1.0 + 0.42 * rise) # steep at first, levelling out into a ridge line instead of a wall
+	var mountains := rise * (12.0 + 92.0 * ridge) * mtn_scale
+
+	# Close off both ends of the valley, beyond where anyone can drive.
+	var end_t := clampf(maxf(z - 75.0, GameState.DESTINATION_Z - 85.0 - z) / 130.0, 0.0, 1.4)
+	mountains = maxf(mountains, pow(end_t, 1.7) * (10.0 + 62.0 * ridge))
 
 	var h := (base_rolls + detail_snow + pass_elevation + mountains) * pad_flat
 
@@ -426,80 +468,21 @@ func get_nearest_safe_point(pos: Vector3) -> Vector3:
 	var cx := get_corridor_center_x(pos.z + 14.0)
 	return Vector3(cx, get_terrain_height(cx, pos.z + 14.0), pos.z + 14.0)
 
-func _build_single_terrain_chunk(c: int) -> void:
-	# Build 1 of 9 terrain chunks spanning z = +110 down to -2560, x = -245..+245
-	# Lighter vertex density on WebGL for 3.4x faster load & smooth browser/mobile FPS!
-	var z_start := 110.0
-	var z_end := -2560.0
-	var num_chunks := 9
-	var chunk_len := (z_start - z_end) / float(num_chunks)
+func get_terrain_masks(x: float, z: float) -> Color:
+	# r = crevasse ice, g = packed trail, b = lake ice (read by terrain_snow.gdshader)
+	var lake := float(_lake_factor(x, z)["mask"])
+	var trail := (1.0 - smoothstep(4.0, 13.0, absf(x - get_corridor_center_x(z)))) * (1.0 - lake)
+	return Color(float(_crevasse_factor(x, z)["ice"]), trail, lake, 1.0)
 
-	var x_min := -245.0
-	var x_max := 245.0
-	var is_web := OS.has_feature("web")
-	var nx := 44 if is_web else 76
-	var nz := 40 if is_web else 72
-	var dx := (x_max - x_min) / float(nx)
-
-	var cz0 := z_start - c * chunk_len
-	var cz1 := cz0 - chunk_len
-	var dz := (cz1 - cz0) / float(nz)
-
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	# Precompute grid heights & vertex colors
-	var heights: PackedFloat32Array = PackedFloat32Array()
-	var colors: PackedColorArray = PackedColorArray()
-	heights.resize((nx + 1) * (nz + 1))
-	colors.resize((nx + 1) * (nz + 1))
-
-	for iz in range(nz + 1):
-		var wz := cz0 + iz * dz
-		var cx := get_corridor_center_x(wz)
-		for ix in range(nx + 1):
-			var wx := x_min + ix * dx
-			var idx := iz * (nx + 1) + ix
-			heights[idx] = get_terrain_height(wx, wz)
-			var cr := _crevasse_factor(wx, wz)
-			var lk := _lake_factor(wx, wz)
-			var lk_mask := float(lk["mask"])
-			var trail := (1.0 - smoothstep(5.0, 18.0, absf(wx - cx))) * (1.0 - lk_mask)
-			colors[idx] = Color(float(cr["ice"]), trail, lk_mask, 1.0)
-
-	for iz in range(nz):
-		for ix in range(nx):
-			var i00 := iz * (nx + 1) + ix
-			var i10 := i00 + 1
-			var i01 := (iz + 1) * (nx + 1) + ix
-			var i11 := i01 + 1
-
-			var x0 := x_min + ix * dx
-			var x1 := x0 + dx
-			var z0 := cz0 + iz * dz
-			var z1 := z0 + dz
-
-			var v00 := Vector3(x0, heights[i00], z0)
-			var v10 := Vector3(x1, heights[i10], z0)
-			var v01 := Vector3(x0, heights[i01], z1)
-			var v11 := Vector3(x1, heights[i11], z1)
-
-			# Triangle 1 (CCW facing +Y since z1 < z0)
-			st.set_color(colors[i00]); st.add_vertex(v00)
-			st.set_color(colors[i01]); st.add_vertex(v01)
-			st.set_color(colors[i10]); st.add_vertex(v10)
-
-			# Triangle 2
-			st.set_color(colors[i10]); st.add_vertex(v10)
-			st.set_color(colors[i01]); st.add_vertex(v01)
-			st.set_color(colors[i11]); st.add_vertex(v11)
-
-	st.generate_normals()
-	var mesh := st.commit()
+func _load_terrain_chunk(c: int) -> void:
+	# Meshes and the lighting map are baked from get_terrain_height() by tools/bake_terrain.gd.
+	# Run that tool again after changing any terrain function.
 	var mi := MeshInstance3D.new()
 	mi.name = "TerrainChunk_%d" % c
-	mi.mesh = mesh
+	mi.mesh = load("res://assets/terrain/chunk_%02d.res" % c)
 	mi.material_override = _mat_terrain
+	if GameState.is_web:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # relief is already in the lighting map
 	add_child(mi)
 
 # ==============================================================
@@ -542,6 +525,86 @@ func _add_cyl(parent: Node3D, r: float, h: float, pos: Vector3, mat: Material, r
 	parent.add_child(mi)
 	return mi
 
+func _add_mesh(parent: Node3D, mesh: Mesh, pos: Vector3, mat: Material, yaw_deg: float = 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees.y = yaw_deg
+	parent.add_child(mi)
+	return mi
+
+func _add_roof_snow(parent: Node3D, size: Vector2, pos: Vector3, thickness: float = 0.42) -> void:
+	_add_mesh(parent, Scenery.snow_blanket(size, thickness, int(absf(pos.x * 7.0 + pos.z * 13.0 + size.x))), pos, _mat_snow)
+
+func _add_drift(parent: Node3D, length: float, height: float, depth: float, pos: Vector3, yaw_deg: float) -> void:
+	_add_mesh(parent, Scenery.snow_drift(length, height, depth, int(absf(pos.x * 11.0 + pos.z * 5.0 + yaw_deg))), pos, _mat_snow, yaw_deg)
+
+func _add_multimesh(mesh: Mesh, mat: Material, transforms: Array[Transform3D], mm_name: String) -> void:
+	# One draw call per ~240 m stretch of the route, so whatever is behind the camera is skipped.
+	var groups: Dictionary = {}
+	for xf in transforms:
+		var g := int(-xf.origin.z / 240.0)
+		if not groups.has(g):
+			groups[g] = []
+		groups[g].append(xf)
+	for g in groups:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = groups[g].size()
+		for i in range(mm.instance_count):
+			mm.set_instance_transform(i, groups[g][i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "%s_%d" % [mm_name, g]
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		add_child(mmi)
+
+func _collect_props(node: Node, out: Array[MeshInstance3D]) -> void:
+	# Meshes that belong to imported models (crates, lamps, tools...).
+	for c in node.get_children():
+		if c.scene_file_path != "":
+			Scenery.collect_meshes(c, [], out)
+		else:
+			_collect_props(c, out)
+
+func _build_habitat_module(root: Node3D, center: Vector3, size: Vector3, mat: Material) -> void:
+	# Raised living module: panelled walls, lit windows, stilts with bracing, snow on the roof.
+	_add_box(root, size, center, mat)
+	_add_box(root, Vector3(size.x + 0.3, 0.30, size.z + 0.3), center + Vector3(0, size.y * 0.5, 0), _mat_dark_steel)
+	_add_box(root, Vector3(size.x + 0.2, 0.35, size.z + 0.2), center - Vector3(0, size.y * 0.5, 0), _mat_dark_steel)
+	_add_roof_snow(root, Vector2(size.x, size.z), center + Vector3(0, size.y * 0.5 + 0.15, 0))
+	var n := int(size.x / 2.6)
+	for i in range(n):
+		var wx := center.x - size.x * 0.5 + (i + 0.5) * size.x / n
+		for zs in [-1.0, 1.0]:
+			var wz: float = center.z + zs * (size.z * 0.5)
+			_add_box(root, Vector3(1.25, 0.95, 0.14), Vector3(wx, center.y + 0.35, wz), _mat_dark_steel)
+			_add_box(root, Vector3(1.02, 0.72, 0.20), Vector3(wx, center.y + 0.35, wz), _mat_window_glow)
+	var leg := center.y - size.y * 0.5
+	var bays := maxi(1, int(size.x / 5.0))
+	for zs in [-0.42, 0.42]:
+		for i in range(bays + 1):
+			var lx := center.x + (float(i) / bays - 0.5) * size.x * 0.88
+			_add_cyl(root, 0.17, leg + 0.6, Vector3(lx, leg * 0.5 - 0.3, center.z + zs * size.z), _mat_dark_steel)
+			_add_cyl(root, 0.55, 0.12, Vector3(lx, 0.08, center.z + zs * size.z), _mat_dark_steel)
+
+func _build_stairs(root: Node3D, top: Vector3, dir: Vector3, width: float) -> void:
+	# Open steel steps with handrails from `top` down to the snow, heading along `dir`.
+	var steps := int(top.y / 0.24)
+	var side := dir.cross(Vector3.UP)
+	var yaw := rad_to_deg(atan2(dir.x, dir.z))
+	for i in range(steps):
+		_add_box(root, Vector3(width, 0.05, 0.30), top + dir * (i + 0.5) * 0.30 - Vector3(0, (i + 1) * 0.24, 0), _mat_dark_steel, Vector3(0, yaw, 0))
+	var run := dir * steps * 0.30 - Vector3(0, steps * 0.24, 0)
+	var pitch := rad_to_deg(atan2(0.24, 0.30))
+	for ss in [-0.5, 0.5]:
+		for hy in [0.0, 0.95]:
+			_add_box(root, Vector3(0.06, 0.06, run.length()), top + run * 0.5 + side * ss * width + Vector3(0, hy, 0), _mat_module_orange if hy > 0.5 else _mat_dark_steel, Vector3(pitch, yaw, 0))
+		for i in range(0, steps + 1, 4):
+			_add_box(root, Vector3(0.05, 0.95, 0.05), top + run * (float(i) / steps) + side * ss * width + Vector3(0, 0.47, 0), _mat_dark_steel)
+
 func _build_station_alpha() -> void:
 	var root := Node3D.new()
 	root.name = "StationAlpha"
@@ -549,36 +612,69 @@ func _build_station_alpha() -> void:
 	root.position = Vector3(0.0, base_y, 0.0)
 	add_child(root)
 
-	# Main Elevated Antarctic Research Habitat (left of departure pad)
-	_add_box(root, Vector3(16.0, 4.6, 10.5), Vector3(-19.5, 3.6, 2.0), _mat_station)
-	_add_box(root, Vector3(16.4, 0.55, 10.9), Vector3(-19.5, 6.0, 2.0), _mat_station_orange)
-	for sx in [-26.0, -19.5, -13.0]:
-		for sz in [-2.0, 6.0]:
-			_add_cyl(root, 0.35, 2.6, Vector3(sx, 1.0, sz), _mat_dark_steel)
-	for wz in [-1.0, 2.0, 5.0]:
-		_add_box(root, Vector3(0.2, 1.6, 2.0), Vector3(-11.42, 4.0, wz), _mat_window_glow)
+	# Two linked living modules on stilts, left of the departure pad
+	_build_habitat_module(root, Vector3(-19.5, 4.3, -1.6), Vector3(16.0, 3.4, 5.6), _mat_module_orange)
+	_build_habitat_module(root, Vector3(-21.5, 4.3, 7.4), Vector3(12.0, 3.4, 5.2), _mat_module_white)
+	_add_box(root, Vector3(2.4, 2.5, 4.0), Vector3(-20.5, 4.1, 3.0), _mat_dark_steel)
+	_add_box(root, Vector3(0.16, 2.1, 1.1), Vector3(-11.46, 3.8, -1.6), _mat_dark_steel)
+	_add_box(root, Vector3(2.0, 0.10, 2.4), Vector3(-10.4, 2.6, -1.6), _mat_dark_steel)
+	_build_stairs(root, Vector3(-9.4, 2.65, -1.6), Vector3(1, 0, 0), 1.5)
 
-	# Fuel Silos & Radio Tower on Left Side
-	for fz in [12.0, 16.5]:
-		_add_cyl(root, 2.0, 6.5, Vector3(-16.0, 3.2, fz), _mat_station_orange)
-		_add_cyl(root, 2.06, 0.4, Vector3(-16.0, 4.6, fz), _mat_dark_steel)
+	# Radar dome and satellite dish on the roofs
+	var dome := SphereMesh.new()
+	dome.radius = 1.9
+	dome.height = 3.8
+	dome.radial_segments = 24
+	dome.rings = 12
+	_add_mesh(root, dome, Vector3(-24.6, 7.4, -1.6), _mat_module_white)
+	_add_cyl(root, 1.3, 0.6, Vector3(-24.6, 6.2, -1.6), _mat_dark_steel)
+	_add_cyl(root, 0.09, 1.6, Vector3(-18.6, 6.8, 7.4), _mat_dark_steel)
+	var dish := _add_mesh(root, Scenery.dish(1.3), Vector3(-18.6, 7.8, 7.4), _mat_module_white)
+	dish.rotation_degrees = Vector3(-32, 40, 0)
 
-	_add_cyl(root, 0.32, 24.0, Vector3(-24.0, 12.0, 14.0), _mat_station_orange)
-	_add_cyl(root, 1.5, 0.4, Vector3(-24.0, 21.0, 14.0), _mat_dark_steel, Vector3(60, 0, 0))
-	_add_cyl(root, 0.45, 0.45, Vector3(-24.0, 24.3, 14.0), _mat_beacon_orange)
+	# Fuel tanks in cradles, radio mast, fuel drums and a stack of cargo
+	for fz in [14.0, 17.4]:
+		var tank := CapsuleMesh.new()
+		tank.radius = 1.35
+		tank.height = 8.0
+		var t := _add_mesh(root, tank, Vector3(-17.0, 2.0, fz), _mat_module_white)
+		t.rotation_degrees = Vector3(0, 0, 90)
+		for cx in [-2.4, 2.4]:
+			_add_box(root, Vector3(0.35, 1.7, 2.3), Vector3(-17.0 + cx, 0.75, fz), _mat_dark_steel)
+			_add_cyl(root, 1.40, 0.16, Vector3(-17.0 + cx, 2.0, fz), _mat_module_orange, Vector3(0, 0, 90))
+	_add_mesh(root, Scenery.lattice_mast(26.0, 1.5, 0.35), Vector3(-27.0, -0.2, 14.0), _mat_module_orange)
+	_add_cyl(root, 0.30, 0.45, Vector3(-27.0, 26.0, 14.0), _mat_beacon_orange)
+	for b in [Vector3(-11.6, 0, 13.2), Vector3(-10.8, 0, 13.9), Vector3(-11.7, 0, 14.3), Vector3(-10.7, 0, 12.9)]:
+		_spawn_gltf(root, "res://assets/models/barrel_03/barrel_03.gltf", b, Vector3(0, b.z * 90.0, 0), Vector3(1.25, 1.25, 1.25))
+	for c in [[Vector3(-13.0, 0.7, -9.5), 8.0], [Vector3(-14.6, 0.7, -9.9), -6.0], [Vector3(-13.7, 2.1, -9.6), 22.0]]:
+		_add_box(root, Vector3(1.4, 1.4, 1.4), c[0], _mat_crate, Vector3(0, c[1], 0))
+	_add_roof_snow(root, Vector2(1.4, 1.4), Vector3(-13.7, 2.8, -9.6), 0.22)
+
+	# Wind-packed drifts and a flag line beside the pad
+	_add_drift(root, 13.0, 1.5, 4.0, Vector3(-17.0, 0.0, 19.2), 0.0)
+	_add_drift(root, 7.0, 1.3, 3.0, Vector3(-13.8, 0.0, -8.4), 0.0)
+	for i in range(5):
+		_add_cyl(root, 0.035, 2.4, Vector3(-7.6, 1.2, -16.0 - i * 5.0), _mat_dark_steel)
+		_add_box(root, Vector3(0.02, 0.34, 0.55), Vector3(-7.6, 2.2, -15.7 - i * 5.0), _mat_flag_red)
 
 	# === WALKABLE SUPPLY WAREHOUSE (โรงเก็บเสบียง — Right of Snow Cruiser!) ===
 	_build_supply_warehouse(root, base_y)
 
 	# Warm station courtyard floodlights
 	for lx in [-11.5, 9.5]:
-		_add_cyl(root, 0.14, 7.5, Vector3(lx, 3.7, -11.5), _mat_dark_steel)
+		_add_cyl(root, 0.09, 7.5, Vector3(lx, 3.7, -11.5), _mat_dark_steel)
+		_add_box(root, Vector3(0.9, 0.22, 0.5), Vector3(lx - signf(lx) * 0.3, 7.5, -11.5), _mat_dark_steel)
+		_add_box(root, Vector3(0.75, 0.06, 0.38), Vector3(lx - signf(lx) * 0.3, 7.37, -11.5), _mat_window_glow)
 		var l := OmniLight3D.new()
 		l.position = Vector3(lx, 7.6, -11.5)
-		l.light_color = Color(1.0, 0.80, 0.48)
-		l.light_energy = 4.6
+		l.light_color = Color(1.0, 0.86, 0.66)
+		l.light_energy = 2.0
 		l.omni_range = 34.0
 		root.add_child(l)
+		_night_lights.append([l, 2.0])
+
+	var wh := root.get_node("SupplyWarehouse")
+	Scenery.merge_below(root, [wh], "Station")
 
 func _spawn_gltf(parent: Node3D, path: String, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> Node3D:
 	var ps: PackedScene = load(path)
@@ -592,125 +688,74 @@ func _spawn_gltf(parent: Node3D, path: String, pos: Vector3, rot_deg: Vector3 = 
 	return inst
 
 func _scatter_alpine_rocks_async() -> void:
-	# Scatter real photoscanned rugged Poly Haven rock crags progressively across frames!
-	var is_web := OS.has_feature("web")
-	var ps1: PackedScene = load("res://assets/models/boulder_01/boulder_01.gltf")
-	if not ps1:
-		return
-
+	# Snow-capped boulders in loose groups along the foot of the slopes.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 193901
-	var rocks_root := Node3D.new()
-	rocks_root.name = "AlpineRockCrags"
-	add_child(rocks_root)
-
+	var xforms: Array[Transform3D] = []
 	var z := -45.0
-	var z_step := 74.0 if is_web else 52.0
-	var spawned := 0
 	while z > GameState.DESTINATION_Z + 45.0:
-		var cx := get_corridor_center_x(z)
 		for side: float in [-1.0, 1.0]:
-			var rx: float = cx + side * rng.randf_range(30.0, 95.0)
-			var rz := z + rng.randf_range(-16.0, 16.0)
-			if is_in_crevasse(rx, rz) or is_on_frozen_lake(rx, rz):
-				continue
-			var too_close_station := false
-			for st in abandoned_stations:
-				var sc: Vector3 = st["center"]
-				if Vector2(rx - sc.x, rz - sc.z).length() < 18.0:
-					too_close_station = true
-					break
-			if too_close_station:
-				continue
-			var ry := get_terrain_height(rx, rz) - 0.6
-			var s := rng.randf_range(2.2, 6.8)
-			var inst: Node3D = ps1.instantiate()
-			inst.position = Vector3(rx, ry, rz)
-			inst.rotation_degrees = Vector3(rng.randf_range(-12, 12), rng.randf_range(0, 360), rng.randf_range(-12, 12))
-			inst.scale = Vector3(s, s * rng.randf_range(0.7, 1.35), s)
-			rocks_root.add_child(inst)
-			spawned += 1
-			if is_web and spawned % 12 == 0:
-				await get_tree().process_frame
-		z -= z_step
+			var gx: float = get_corridor_center_x(z) + side * rng.randf_range(30.0, 105.0)
+			var gz := z + rng.randf_range(-18.0, 18.0)
+			var big := rng.randf_range(2.4, 6.4)
+			for k in range(rng.randi_range(2, 5)):
+				var s := big if k == 0 else big * rng.randf_range(0.18, 0.5)
+				var a := rng.randf() * TAU
+				var r := 0.0 if k == 0 else big * rng.randf_range(0.9, 1.7)
+				var p := Vector2(gx + cos(a) * r, gz + sin(a) * r)
+				if is_in_crevasse(p.x, p.y) or is_on_frozen_lake(p.x, p.y) or _is_near_station(p, 18.0):
+					continue
+				var b := Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), rng.randf() * TAU, rng.randf_range(-0.2, 0.2)))
+				b = b.scaled(Vector3(s, s * rng.randf_range(0.7, 1.35), s))
+				xforms.append(Transform3D(b, Vector3(p.x, get_terrain_height(p.x, p.y) - 0.12 * s, p.y)))
+		z -= 48.0
+	await get_tree().process_frame
+	_add_multimesh(load("res://assets/terrain/rock.res"), _mat_rock, xforms, "Rocks")
+
+func _is_near_station(p: Vector2, radius: float) -> bool:
+	for st in abandoned_stations:
+		var c: Vector3 = st["center"]
+		if p.distance_to(Vector2(c.x, c.z)) < radius:
+			return true
+	return false
 
 func _build_glacial_ice_formations() -> void:
-	# 1-Draw-Call MultiMeshInstance3D scattering 160 sculptural translucent blue-ice spires along valley walls & crevasse rims!
+	# Broken seracs where ice really builds up: crevasse rims, lake shores and a few icefalls.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 90913
-	var transforms: Array[Transform3D] = []
-
-	var z := -35.0
-	while z > GameState.DESTINATION_Z + 35.0:
-		var cx := get_corridor_center_x(z)
-		for side: float in [-1.0, 1.0]:
-			var ix: float = cx + side * rng.randf_range(22.0, 72.0)
-			var iz := z + rng.randf_range(-14.0, 14.0)
-			if is_in_crevasse(ix, iz) or is_on_frozen_lake(ix, iz):
-				continue
-			var iy := get_terrain_height(ix, iz) - 0.55
-			var b := Basis.from_euler(Vector3(rng.randf_range(-0.28, 0.28), rng.randf_range(0.0, TAU), rng.randf_range(-0.26, 0.26)))
-			var sc := Vector3(rng.randf_range(1.2, 3.4), rng.randf_range(2.2, 6.8), rng.randf_range(1.0, 2.8))
-			transforms.append(Transform3D(b.scaled(sc), Vector3(ix, iy, iz)))
-		z -= 38.0
-
+	var spots: Array[Vector3] = [] # x, z, size
 	for cr in crevasses:
-		var cz := float(cr["z"])
-		var bx := float(cr["bridge_x"])
-		var bhw := float(cr["bridge_hw"])
-		for k in range(10):
-			var ix := rng.randf_range(-85.0, 85.0)
-			if absf(ix - bx) < bhw + 3.0:
-				continue
-			var iz := cz + (float(cr["half_w"]) + 2.2) * (1.0 if k % 2 == 0 else -1.0)
-			var iy := get_terrain_height(ix, iz) - 0.4
-			var b := Basis.from_euler(Vector3(rng.randf_range(-0.35, 0.35), rng.randf_range(0.0, TAU), rng.randf_range(-0.35, 0.35)))
-			var sc := Vector3(rng.randf_range(0.9, 2.4), rng.randf_range(1.8, 5.2), rng.randf_range(0.9, 2.2))
-			transforms.append(Transform3D(b.scaled(sc), Vector3(ix, iy, iz)))
-
-	# Scenic Glacial Icebergs & Shore Spires framing our 2 Frozen Lakes!
+		var bridge := float(cr["bridge_x"])
+		for side in [-1.0, 1.0]:
+			var x := -110.0
+			while x < 110.0:
+				x += rng.randf_range(5.0, 15.0)
+				if absf(x - bridge) < float(cr["bridge_hw"]) + 6.0:
+					continue
+				var rim := float(cr["z"]) - sin(x * 0.075 + float(cr["z"]) * 0.1) * 5.2
+				spots.append(Vector3(x, rim + side * (float(cr["half_w"]) * 1.25 + rng.randf_range(0.0, 4.0)), rng.randf_range(1.2, 4.6)))
 	for lk in frozen_lakes:
-		var lx := float(lk["x"])
-		var lz := float(lk["z"])
-		var rx := float(lk["rx"])
-		var rz := float(lk["rz"])
-		for k in range(14):
-			var ang := float(k) / 14.0 * TAU + rng.randf_range(-0.15, 0.15)
-			var ix := lx + cos(ang) * (rx * rng.randf_range(0.92, 1.12))
-			var iz := lz + sin(ang) * (rz * rng.randf_range(0.92, 1.12))
-			# Keep main expedition corridor clear so vehicle never hits an iceberg on the path
-			if absf(ix - get_corridor_center_x(iz)) < 22.0:
-				continue
-			var iy := get_terrain_height(ix, iz) - 0.35
-			var b := Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf_range(0.0, TAU), rng.randf_range(-0.22, 0.22)))
-			var sc := Vector3(rng.randf_range(1.6, 4.2), rng.randf_range(2.6, 7.5), rng.randf_range(1.4, 3.6))
-			transforms.append(Transform3D(b.scaled(sc), Vector3(ix, iy, iz)))
+		for k in range(26):
+			var a := rng.randf() * TAU
+			var r := rng.randf_range(0.98, 1.16)
+			spots.append(Vector3(float(lk["x"]) + cos(a) * float(lk["rx"]) * r, float(lk["z"]) + sin(a) * float(lk["rz"]) * r, rng.randf_range(1.5, 6.5)))
+	for z: float in [-180.0, -330.0, -745.0, -1130.0, -1290.0, -1390.0, -1620.0, -1740.0, -2160.0, -2290.0]:
+		var side := -1.0 if rng.randf() < 0.5 else 1.0
+		for k in range(9):
+			spots.append(Vector3(get_corridor_center_x(z) + side * rng.randf_range(38.0, 80.0), z + rng.randf_range(-16.0, 16.0), rng.randf_range(1.6, 7.5)))
 
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.instance_count = transforms.size()
-	var pm := PrismMesh.new()
-	pm.size = Vector3(1.5, 2.4, 1.3)
-	mm.mesh = pm
-	for i in range(transforms.size()):
-		mm.set_instance_transform(i, transforms[i])
-
-	var mat_ice_spire := StandardMaterial3D.new()
-	mat_ice_spire.albedo_color = Color(0.62, 0.88, 1.0)
-	mat_ice_spire.albedo_texture = load("res://assets/textures/ice_albedo.png")
-	mat_ice_spire.normal_enabled = true
-	mat_ice_spire.normal_texture = load("res://assets/textures/ice_normal.png")
-	mat_ice_spire.roughness = 0.16
-	mat_ice_spire.metallic = 0.08
-	mat_ice_spire.emission_enabled = true
-	mat_ice_spire.emission = Color(0.08, 0.34, 0.56)
-	mat_ice_spire.emission_energy_multiplier = 0.42
-
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "GlacialIceSpires"
-	mmi.multimesh = mm
-	mmi.material_override = mat_ice_spire
-	add_child(mmi)
+	var by_variant: Array = [[], [], []]
+	for i in range(spots.size()):
+		var q := spots[i]
+		# Keep the driving line clear.
+		if absf(q.x - get_corridor_center_x(q.y)) < 20.0 or is_in_crevasse(q.x, q.y) or _is_near_station(Vector2(q.x, q.y), 16.0):
+			continue
+		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(q.z * rng.randf_range(0.9, 1.5), q.z, q.z * rng.randf_range(0.9, 1.5)))
+		by_variant[i % 3].append(Transform3D(b, Vector3(q.x, get_terrain_height(q.x, q.y) - 0.10 * q.z, q.y)))
+	for v in range(3):
+		var list: Array[Transform3D] = []
+		list.assign(by_variant[v])
+		_add_multimesh(Scenery.ice_cluster(31 + v * 7), _mat_ice, list, "Ice%d" % v)
 
 func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	warehouse_center = Vector3(17.5, base_y, 1.0)
@@ -740,7 +785,15 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 
 	# Roof + Corrugated Steel Walls
 	_add_box(wh, Vector3(14.6, 0.35, 16.6), Vector3(0.0, 5.15, 0.0), _mat_station)
-	_add_box(wh, Vector3(14.8, 0.55, 16.8), Vector3(0.0, 4.95, 0.0), _mat_station_orange)
+	_add_box(wh, Vector3(14.8, 0.40, 16.8), Vector3(0.0, 4.95, 0.0), _mat_module_orange)
+	_add_roof_snow(wh, Vector2(14.6, 16.6), Vector3(0.0, 5.32, 0.0), 0.6)
+	_add_drift(wh, 15.0, 2.2, 5.0, Vector3(0.0, 0.0, 8.05), 0.0)
+	_add_drift(wh, 14.0, 1.7, 4.0, Vector3(0.0, 0.0, -8.05), 180.0)
+	_add_drift(wh, 5.6, 0.9, 2.2, Vector3(-7.05, 0.0, 5.2), -90.0)
+	_add_drift(wh, 5.6, 0.8, 2.0, Vector3(-7.05, 0.0, -5.2), -90.0)
+	for cz in [-7.95, 7.95]:
+		for cx in [-6.95, 6.95]:
+			_add_box(wh, Vector3(0.40, 5.0, 0.40), Vector3(cx, 2.5, cz), _mat_module_orange)
 
 	_add_box(wh, Vector3(0.35, 5.0, 16.0), Vector3(6.9, 2.5, 0.0), _mat_station)
 	_add_box(wh, Vector3(14.0, 5.0, 0.35), Vector3(0.0, 2.5, -7.9), _mat_station)
@@ -755,14 +808,14 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	var porch_light := OmniLight3D.new()
 	porch_light.position = Vector3(-8.2, 4.0, 0.0)
 	porch_light.light_color = Color(1.0, 0.84, 0.52)
-	porch_light.light_energy = 2.8
+	porch_light.light_energy = 1.8
 	porch_light.omni_range = 16.0
 	wh.add_child(porch_light)
 
 	warehouse_door_pivot = Node3D.new()
 	warehouse_door_pivot.position = Vector3(-6.9, 0.25, -1.45)
 	wh.add_child(warehouse_door_pivot)
-	_add_box(warehouse_door_pivot, Vector3(0.18, 3.05, 2.9), Vector3(0.0, 1.52, 1.45), _mat_station_orange)
+	_add_box(warehouse_door_pivot, Vector3(0.18, 3.05, 2.9), Vector3(0.0, 1.52, 1.45), _mat_module_orange)
 	_add_box(warehouse_door_pivot, Vector3(0.24, 0.8, 0.9), Vector3(0.0, 2.0, 1.45), _mat_window_glow)
 	_add_box(warehouse_door_pivot, Vector3(0.32, 0.14, 0.32), Vector3(-0.04, 1.35, 2.65), _mat_dark_steel)
 
@@ -856,6 +909,13 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 		"sub": "เติมน้ำมัน 260L, อาหาร 14, อะไหล่ 10, ยางอะไหล่ 2 เส้นขึ้นรถทันที",
 		"type": "quickload", "label": "ชุดเสบียงมาตรฐาน", "amount": 1.0
 	})
+	_merge_warehouse(wh)
+
+func _merge_warehouse(wh: Node3D) -> void:
+	var props: Array[MeshInstance3D] = []
+	_collect_props(wh, props)
+	Scenery.merge(wh, props, "Props", 42.0, false)
+	Scenery.merge_below(wh, [warehouse_door_pivot, wh.get_node("Props")], "Shell")
 
 func get_warehouse_door_pos() -> Vector3:
 	return warehouse_center + Vector3(-6.9, 1.4, 0.0)
@@ -974,7 +1034,14 @@ func _build_abandoned_stations() -> void:
 		_add_box(root, Vector3(half_w * 2.0, 0.30, half_d * 2.0), Vector3(0.0, 0.15, 0.0), mat_floor)
 		_add_box(root, Vector3(2.2, 0.20, 3.2), Vector3(door_side * (half_w + 0.9), 0.10, 0.0), mat_floor)
 		_add_box(root, Vector3(half_w * 2.1, 0.35, half_d * 2.1), Vector3(0.0, 4.45, 0.0), _mat_station)
-		_add_box(root, Vector3(half_w * 2.14, 0.45, half_d * 2.14), Vector3(0.0, 4.25, 0.0), _mat_station_orange)
+		_add_box(root, Vector3(half_w * 2.14, 0.30, half_d * 2.14), Vector3(0.0, 4.25, 0.0), _mat_module_orange)
+		_add_roof_snow(root, Vector2(half_w * 2.1, half_d * 2.1), Vector3(0.0, 4.62, 0.0), 0.75)
+		_add_drift(root, 12.0, 2.9, 6.0, Vector3(-door_side * (half_w + 0.15), -0.1, 0.0), -90.0 * door_side)
+		_add_drift(root, 10.5, 2.0, 4.5, Vector3(0.0, -0.1, half_d + 0.15), 0.0)
+		_add_drift(root, 10.5, 1.5, 3.5, Vector3(0.0, -0.1, -half_d - 0.15), 180.0)
+		for cz in [-half_d, half_d]:
+			for cx in [-half_w, half_w]:
+				_add_box(root, Vector3(0.42, 4.3, 0.42), Vector3(cx, 2.15, cz), _mat_module_orange)
 
 		# Back wall, North wall, South wall
 		_add_box(root, Vector3(0.32, 4.3, half_d * 2.0), Vector3(-door_side * half_w, 2.15, 0.0), _mat_station)
@@ -994,11 +1061,11 @@ func _build_abandoned_stations() -> void:
 		var d_pivot := Node3D.new()
 		d_pivot.position = Vector3(door_side * half_w, 0.25, -1.25)
 		root.add_child(d_pivot)
-		_add_box(d_pivot, Vector3(0.16, 2.75, 2.5), Vector3(0.0, 1.38, 1.25), _mat_station_orange)
+		_add_box(d_pivot, Vector3(0.16, 2.75, 2.5), Vector3(0.0, 1.38, 1.25), _mat_module_orange)
 		_add_box(d_pivot, Vector3(0.22, 0.72, 0.78), Vector3(0.0, 1.85, 1.25), _mat_window_glow)
 
 		# Tall Blinking Distress Beacon Mast (visible through snowstorms!)
-		_add_cyl(root, 0.22, 14.0, Vector3(-door_side * 3.8, 7.0, -4.0), _mat_station_orange)
+		_add_mesh(root, Scenery.lattice_mast(14.0, 0.9, 0.25), Vector3(-door_side * 3.8, 0.2, -4.0), _mat_module_orange)
 		var b_bulb := _add_cyl(root, 0.45, 0.65, Vector3(-door_side * 3.8, 14.2, -4.0), _mat_beacon_orange)
 		var bl := OmniLight3D.new()
 		bl.position = Vector3(-door_side * 3.8, 14.5, -4.0)
@@ -1039,6 +1106,13 @@ func _build_abandoned_stations() -> void:
 		_spawn_gltf(gear_prop, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(0, 0, -0.4), Vector3(0, sign_yaw, 0), Vector3(1.25, 1.25, 1.25))
 		_spawn_gltf(gear_prop, "res://assets/models/medical_box/medical_box.gltf", Vector3(0, 0, 0.75), Vector3(0, sign_yaw, 0), Vector3(1.4, 1.4, 1.4))
 		_add_sign3d(gear_prop, "อะไหล่ (+%d) & ยา (+%d)" % [int(d["parts"]), int(d["med"])], Vector3(0, 1.8, 0), Vector3(0, sign_yaw, 0))
+
+		for prop in [fuel_prop, food_prop, gear_prop]:
+			Scenery.merge_below(prop, [], "Props", 40.0)
+		Scenery.merge_below(root, [d_pivot, fuel_prop, food_prop, gear_prop, b_bulb], "Shell")
+		in_light.distance_fade_enabled = true
+		in_light.distance_fade_begin = 60.0
+		in_light.distance_fade_length = 20.0
 
 		abandoned_stations.append({
 			"id": str(d["id"]),
@@ -1193,32 +1267,49 @@ func _build_station_omega() -> void:
 	root.position = Vector3(0.0, base_y, oz)
 	add_child(root)
 
-	# Iconic Geodesic Antarctic Research Dome!
-	var dome := MeshInstance3D.new()
+	# Geodesic dome in a steel frame, half buried in drifts
 	var sm := SphereMesh.new()
 	sm.radius = 12.5
-	sm.height = 16.0
-	sm.radial_segments = 16
-	sm.rings = 8
-	dome.mesh = sm
-	dome.material_override = _mat_station
-	dome.position = Vector3(0.0, 1.5, -18.0)
-	root.add_child(dome)
+	sm.height = 21.0
+	sm.radial_segments = 20
+	sm.rings = 10
+	_add_mesh(root, sm, Vector3(0.0, 0.5, -20.0), _mat_module_white)
+	for band in range(5):
+		var lat := deg_to_rad(6.0 + band * 17.0)
+		var ring := TorusMesh.new()
+		ring.outer_radius = cos(lat) * 12.62
+		ring.inner_radius = ring.outer_radius - 0.24
+		ring.rings = 40
+		ring.ring_segments = 6
+		_add_mesh(root, ring, Vector3(0.0, 0.5 + sin(lat) * 10.55, -20.0), _mat_dark_steel)
+	for k in range(18):
+		var a := TAU * k / 18.0
+		if absf(angle_difference(a, PI * 0.5)) < 0.4:
+			continue
+		var r := 12.35
+		var w := _add_box(root, Vector3(1.7, 1.0, 0.3), Vector3(cos(a) * r, 3.0, sin(a) * r - 20.0), _mat_window_glow)
+		w.rotation.y = PI * 0.5 - a
+	for a_deg in [35.0, 145.0, 200.0, 270.0, 340.0]:
+		var a := deg_to_rad(a_deg)
+		_add_drift(root, 13.0, 2.4, 5.0, Vector3(cos(a) * 11.8, -0.1, sin(a) * 11.8 - 20.0), 90.0 - a_deg)
 
-	# Glowing dome entry ring & windows
-	_add_box(root, Vector3(8.5, 4.2, 5.5), Vector3(0.0, 2.2, -5.5), _mat_station_orange)
-	_add_box(root, Vector3(5.4, 2.4, 0.3), Vector3(0.0, 2.4, -2.7), _mat_window_glow)
-
-	# Flanking Science Labs
+	# Entrance hall with a lit doorway, and a laboratory wing on each side
+	_add_box(root, Vector3(8.5, 4.4, 7.0), Vector3(0.0, 2.2, -6.4), _mat_module_orange)
+	_add_roof_snow(root, Vector2(8.5, 7.0), Vector3(0.0, 4.4, -6.4), 0.5)
+	_add_box(root, Vector3(4.6, 2.9, 0.3), Vector3(0.0, 1.6, -2.85), _mat_dark_steel)
+	_add_box(root, Vector3(3.9, 2.4, 0.36), Vector3(0.0, 1.5, -2.85), _mat_window_glow)
 	for side in [-1.0, 1.0]:
-		_add_box(root, Vector3(14.0, 4.8, 9.0), Vector3(side * 22.0, 3.2, -10.0), _mat_station)
-		_add_box(root, Vector3(14.4, 0.6, 9.4), Vector3(side * 22.0, 5.8, -10.0), _mat_station_orange)
-		_add_box(root, Vector3(11.0, 1.6, 0.25), Vector3(side * 22.0, 3.6, -5.4), _mat_window_glow)
+		_build_habitat_module(root, Vector3(side * 23.0, 4.2, -10.0), Vector3(15.0, 3.6, 7.0), _mat_module_orange if side < 0.0 else _mat_module_white)
+		_add_box(root, Vector3(4.0, 2.4, 2.4), Vector3(side * 13.8, 4.0, -13.0), _mat_dark_steel)
+	var dish := _add_mesh(root, Scenery.dish(2.6), Vector3(-24.0, 9.0, -10.0), _mat_module_white)
+	dish.rotation_degrees = Vector3(-38, 25, 0)
+	_add_cyl(root, 0.16, 2.4, Vector3(-24.0, 7.4, -10.0), _mat_dark_steel)
+	_add_sign3d(root, "STATION OMEGA", Vector3(0.0, 3.85, -2.78), Vector3.ZERO, Color(1.0, 0.95, 0.75), 0.018)
 
-	# Tall Omega Beacon Tower (visible from far away through snow!)
-	_add_cyl(root, 0.45, 36.0, Vector3(16.0, 18.0, -22.0), _mat_station_orange)
+	# Beacon tower, visible from far away through snow
+	_add_mesh(root, Scenery.lattice_mast(36.0, 2.2, 0.4), Vector3(16.0, -0.3, -24.0), _mat_module_orange)
 	var beacon := OmniLight3D.new()
-	beacon.position = Vector3(16.0, 36.5, -22.0)
+	beacon.position = Vector3(16.0, 36.5, -24.0)
 	beacon.light_color = Color(0.25, 1.0, 0.68) # Emerald green arrival beacon!
 	beacon.light_energy = 18.0
 	beacon.omni_range = 120.0
@@ -1228,23 +1319,30 @@ func _build_station_omega() -> void:
 	mat_green_b.emission_enabled = true
 	mat_green_b.emission = Color(0.2, 1.0, 0.6)
 	mat_green_b.emission_energy_multiplier = 4.5
-	_add_cyl(root, 0.8, 1.2, Vector3(16.0, 36.4, -22.0), mat_green_b)
+	_add_cyl(root, 0.8, 1.2, Vector3(16.0, 36.4, -24.0), mat_green_b)
 
 	# Illuminated Arrival Pad Ring (Goal Zone)
 	for i in range(8):
 		var a := i * TAU / 8.0
 		var px := cos(a) * 14.0
 		var pz := sin(a) * 14.0 + 10.0
-		_add_cyl(root, 0.45, 0.8, Vector3(px, 0.4, pz), mat_green_b)
+		_add_cyl(root, 0.16, 1.1, Vector3(px, 0.5, pz), _mat_dark_steel)
+		_add_cyl(root, 0.20, 0.25, Vector3(px, 1.15, pz), mat_green_b)
 	var pad_light := OmniLight3D.new()
 	pad_light.position = Vector3(0.0, 11.0, 8.0)
 	pad_light.light_color = Color(0.55, 1.0, 0.82)
-	pad_light.light_energy = 11.0
+	pad_light.light_energy = 5.0
 	pad_light.omni_range = 52.0
 	root.add_child(pad_light)
+	_night_lights.append([pad_light, 5.0])
+	_night_lights.append([beacon, 9.0])
+	Scenery.merge_below(root, [], "Station")
 
 func _build_trail_flags_and_bridges() -> void:
 	# Expedition route marker flags along the corridor (lifesavers during whiteouts!)
+	_flags_root = Node3D.new()
+	_flags_root.name = "TrailFlags"
+	add_child(_flags_root)
 	var z := -65.0
 	while z > GameState.DESTINATION_Z + 80.0:
 		var cx := get_corridor_center_x(z)
@@ -1264,13 +1362,15 @@ func _build_trail_flags_and_bridges() -> void:
 		_place_trail_flag(bx + bhw, cz + hw, true)
 		_place_trail_flag(bx - bhw, cz - hw, true)
 		_place_trail_flag(bx + bhw, cz - hw, true)
+	Scenery.merge_below(_flags_root)
 
 func _place_trail_flag(x: float, z: float, bright: bool = false) -> void:
 	var y := get_terrain_height(x, z)
 	var pole := Node3D.new()
 	pole.position = Vector3(x, y, z)
-	add_child(pole)
-	_add_cyl(pole, 0.06, 4.2, Vector3(0, 2.0, 0), _mat_dark_steel)
+	pole.rotation.z = sin(x * 3.1 + z) * 0.06
+	_flags_root.add_child(pole)
+	_add_cyl(pole, 0.045, 4.2, Vector3(0, 2.0, 0), _mat_dark_steel)
 	_add_box(pole, Vector3(1.15, 0.65, 0.06), Vector3(0.58, 3.65, 0), _mat_beacon_orange if bright else _mat_flag_red)
 
 func _build_supply_caches() -> void:
@@ -1299,7 +1399,10 @@ func _build_supply_caches() -> void:
 		_spawn_gltf(node, "res://assets/models/barrel_03/barrel_03.gltf", Vector3(-1.6, 0.0, 0.9), Vector3(0, 120, 0), Vector3(1.3, 1.3, 1.3))
 		_spawn_gltf(node, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(1.5, 0.0, 0.5), Vector3(0, -25, 0), Vector3(1.6, 1.6, 1.6))
 		# Tall glowing emergency beacon mast
-		_add_cyl(node, 0.08, 6.0, Vector3(0, 3.0, -1.6), _mat_dark_steel)
+		_add_cyl(node, 0.06, 6.0, Vector3(0, 3.0, -1.6), _mat_dark_steel)
+		_add_box(node, Vector3(1.3, 1.0, 1.0), Vector3(0.2, 0.45, -2.5), _mat_crate, Vector3(0, 12, 0))
+		_add_roof_snow(node, Vector2(1.3, 1.0), Vector3(0.2, 0.95, -2.5), 0.2)
+		_add_drift(node, 5.5, 0.9, 2.4, Vector3(-0.3, -0.05, -2.9), 180.0)
 		var b_bulb := _add_cyl(node, 0.32, 0.55, Vector3(0, 6.2, -1.6), _mat_beacon_orange)
 
 		var bl := OmniLight3D.new()
@@ -1308,6 +1411,12 @@ func _build_supply_caches() -> void:
 		bl.light_energy = 5.5
 		bl.omni_range = 28.0
 		node.add_child(bl)
+		_night_lights.append([bl, 5.5])
+
+		var props: Array[MeshInstance3D] = []
+		_collect_props(node, props)
+		Scenery.merge(node, props, "Props", 110.0, false)
+		Scenery.merge_below(node, [b_bulb, node.get_node("Props")], "Shell")
 
 		var entry: Dictionary = d.duplicate()
 		entry["pos"] = Vector3(x, y, z)
@@ -1320,8 +1429,8 @@ func _build_supply_caches() -> void:
 func _build_snowfall_particles() -> void:
 	snow_particles = GPUParticles3D.new()
 	snow_particles.name = "BlizzardSnow"
-	var is_mob := OS.has_feature("web_android") or OS.has_feature("web_ios") or OS.has_feature("mobile")
-	snow_particles.amount = 340 if is_mob else (620 if OS.has_feature("web") else 1400)
+	var is_mob := GameState.is_mobile
+	snow_particles.amount = 340 if is_mob else (620 if GameState.is_web else 1400)
 	snow_particles.lifetime = 3.2
 	snow_particles.visibility_aabb = AABB(Vector3(-70, -40, -70), Vector3(140, 80, 140))
 
@@ -1353,7 +1462,7 @@ func _build_snowfall_particles() -> void:
 	# Low-lying wind-blown snow drift mist skimming over the Antarctic terrain (cinematic polar wind!)
 	ground_drift_particles = GPUParticles3D.new()
 	ground_drift_particles.name = "GroundSnowDrift"
-	ground_drift_particles.amount = 65 if is_mob else (110 if OS.has_feature("web") else 220)
+	ground_drift_particles.amount = 65 if is_mob else (110 if GameState.is_web else 220)
 	ground_drift_particles.lifetime = 2.6
 	ground_drift_particles.visibility_aabb = AABB(Vector3(-55, -10, -55), Vector3(110, 22, 110))
 	var gpm := ParticleProcessMaterial.new()
@@ -1573,7 +1682,7 @@ func _process(delta: float) -> void:
 		st["door_pivot"].rotation.y = float(st["door_angle"])
 		# Eerie slow distress beacon pulse & subtle derelict flickering interior lamp!
 		var b_pulse := 0.35 + 0.65 * pow(0.5 + 0.5 * sin(t_now * 2.4 + float(i) * 1.7), 2.0)
-		st["beacon_light"].light_energy = 14.0 * b_pulse
+		st["beacon_light"].light_energy = 14.0 * b_pulse * _lamp_strength
 		var flk := 1.0 if sin(t_now * 19.0 + float(i) * 3.1) > -0.78 else 0.35
 		st["in_light"].light_energy = 2.4 * flk
 
@@ -1601,7 +1710,7 @@ func _update_weather(delta: float) -> void:
 		return
 
 	var is_night := GameState.is_night_time()
-	var controls_weather := (not NetworkManager.is_multiplayer) or NetworkManager.is_local_driver() or (NetworkManager.driver_id == "" and NetworkManager.is_host)
+	var controls_weather := NetworkManager.is_vehicle_owner()
 
 	# Calm, peaceful skies while preparing at Station Alpha (Daytime sun or Nighttime Aurora!)
 	if cruiser and cruiser.global_position.z > -45.0:
@@ -1701,7 +1810,6 @@ func _update_weather(delta: float) -> void:
 func _apply_atmosphere_visuals(_delta: float) -> void:
 	var s := GameState.storm_intensity
 	var a := GameState.aurora_intensity
-	var is_web := OS.has_feature("web")
 
 	# Continuous 24-hour Polar Day / Dawn / Dusk / Night solar arc!
 	var sun_angle := (GameState.time_of_day - 6.0) / 24.0 * TAU
@@ -1710,77 +1818,56 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	var twilight_f := exp(-pow(sun_elev / 0.22, 2.0))
 	var night_f := 1.0 - smoothstep(-0.20, 0.14, sun_elev)
 
-	# Sky palette smoothly blending Rich Polar Day <-> Golden Alpenglow Twilight <-> Aurora Polar Night!
-	var top_day := Color(0.08, 0.24, 0.52)
-	var hor_day := Color(0.38, 0.58, 0.78)
-	var gnd_day := Color(0.24, 0.36, 0.50)
+	var top_col := Color(0.008, 0.016, 0.050).lerp(Color(0.055, 0.20, 0.50), day_f)
+	var hor_col := Color(0.050, 0.105, 0.190).lerp(Color(0.58, 0.75, 0.92), day_f)
+	hor_col = hor_col.lerp(Color(0.80, 0.50, 0.42), twilight_f * 0.55 * (1.0 - s))
+	var gnd_col := Color(0.03, 0.05, 0.09).lerp(Color(0.62, 0.72, 0.84), day_f)
 
-	var top_moon := Color(0.010, 0.018, 0.045)
-	var top_aur := Color(0.006, 0.018, 0.036)
-	var hor_moon := Color(0.055, 0.105, 0.175)
-	var hor_aur := Color(0.038, 0.125, 0.155)
-	var gnd_night := Color(0.015, 0.028, 0.052)
+	# The sky shader animates by itself; its colours only need an update when the light has moved.
+	var sky_state := Vector4(day_f, twilight_f, s, a)
+	if (sky_state - _last_sky_state).length() > 0.004:
+		_last_sky_state = sky_state
+		sky_mat.set_shader_parameter("sky_top_color", top_col)
+		sky_mat.set_shader_parameter("sky_horizon_color", hor_col)
+		sky_mat.set_shader_parameter("ground_color", gnd_col)
+		sky_mat.set_shader_parameter("day_factor", day_f)
+		sky_mat.set_shader_parameter("twilight_factor", twilight_f)
+		sky_mat.set_shader_parameter("storm_intensity", s)
+		sky_mat.set_shader_parameter("aurora_intensity", a)
+		_mat_terrain.set_shader_parameter("day_factor", day_f)
+		_mat_terrain.set_shader_parameter("sky_tint", hor_col.lerp(top_col, 0.35))
+		_mat_terrain.set_shader_parameter("aurora_bounce", a * night_f * (1.0 - s))
+		_mat_ice.set_shader_parameter("day_factor", day_f)
+		_lamp_strength = lerpf(1.0, 0.10, day_f)
+		for nl in _night_lights:
+			nl[0].light_energy = nl[1] * _lamp_strength
+		if cruiser:
+			cruiser.set_exterior_light(day_f, hor_col.lerp(top_col, 0.35))
 
-	var top_night := top_moon.lerp(top_aur, a * 0.8)
-	var hor_night := hor_moon.lerp(hor_aur, a * 0.75)
-
-	var top_col := top_night.lerp(top_day, day_f)
-	var hor_col := hor_night.lerp(hor_day, day_f).lerp(Color(0.86, 0.46, 0.28), twilight_f * 0.48 * (1.0 - s * 0.7))
-	var gnd_col := gnd_night.lerp(gnd_day, day_f)
-
-	sky_mat.set_shader_parameter("sky_top_color", top_col)
-	sky_mat.set_shader_parameter("sky_horizon_color", hor_col)
-	sky_mat.set_shader_parameter("ground_color", gnd_col)
-	sky_mat.set_shader_parameter("day_factor", day_f)
-	sky_mat.set_shader_parameter("twilight_factor", twilight_f)
-	sky_mat.set_shader_parameter("storm_intensity", s)
-	sky_mat.set_shader_parameter("aurora_intensity", a)
-	sky_mat.set_shader_parameter("star_intensity", 0.95)
-
-	# Directional Celestial Light: Low Grazing Polar Sun (11°..24°) casts LONG dramatic shadows across snowdrifts!
+	# The polar sun stays low, so drifts and ridges always throw long shadows.
 	if day_f >= 0.30:
-		var pitch_deg := lerpf(-11.0, -24.0, clampf(sun_elev, 0.0, 1.0))
-		var yaw_deg := lerpf(-72.0, 72.0, clampf((GameState.time_of_day - 6.0) / 12.0, 0.0, 1.0))
+		var pitch_deg := lerpf(-8.0, -21.0, clampf(sun_elev, 0.0, 1.0))
+		var yaw_deg := lerpf(-78.0, 78.0, clampf((GameState.time_of_day - 6.0) / 12.0, 0.0, 1.0))
 		sun_light.rotation_degrees = Vector3(pitch_deg, yaw_deg, 0.0)
 	else:
-		sun_light.rotation_degrees = Vector3(-19.0, -38.0, 0.0)
+		sun_light.rotation_degrees = Vector3(-24.0, -38.0, 0.0)
 
-	var day_sun_col := Color(1.0, 0.93, 0.84).lerp(Color(1.0, 0.58, 0.32), twilight_f * 0.82)
-	var night_moon_col := Color(0.62, 0.82, 1.0)
-	var calm_col := night_moon_col.lerp(day_sun_col, day_f)
-	var storm_col := Color(0.32, 0.48, 0.72).lerp(Color(0.68, 0.76, 0.86), day_f)
-	sun_light.light_color = calm_col.lerp(storm_col, s)
+	var sun_col := Color(0.55, 0.72, 1.0).lerp(Color(1.0, 0.90, 0.76).lerp(Color(1.0, 0.55, 0.30), twilight_f * 0.8), day_f)
+	sun_light.light_color = sun_col.lerp(Color(0.80, 0.86, 0.94), s)
+	sun_light.light_energy = lerpf(lerpf(0.42, 1.38, day_f), lerpf(0.10, 0.34, day_f), s)
 
-	var calm_energy := lerpf(0.60 if is_web else 0.54, 1.08, day_f)
-	var storm_energy := lerpf(0.14, 0.46, day_f)
-	sun_light.light_energy = lerpf(calm_energy, storm_energy, s)
+	env_res.tonemap_exposure = lerpf(1.25, 1.0, day_f)
+	env_res.ambient_light_color = Color(0.16, 0.26, 0.46).lerp(Color(0.40, 0.60, 0.92), day_f)
+	env_res.ambient_light_energy = lerpf(0.50, 0.40, day_f) * lerpf(1.0, 1.4, s * day_f)
+	aurora_fill_light.light_color = Color(0.25, 1.0, 0.62)
+	aurora_fill_light.light_energy = 0.20 * a * night_f * (1.0 - s)
+	aurora_fill_light.visible = aurora_fill_light.light_energy > 0.01
 
-	# Crisp Shadow Contrast: LOW cool-blue ambient by day so shadows stay rich glacial blue instead of washed-out white!
-	env_res.tonemap_exposure = lerpf(1.02, 0.86, day_f)
-	env_res.ambient_light_color = Color(0.10, 0.18, 0.30).lerp(Color(0.22, 0.38, 0.60), day_f)
-	env_res.ambient_light_sky_contribution = lerpf(0.68, 0.28, day_f)
-	env_res.ambient_light_energy = lerpf(0.36 if is_web else 0.30, 0.28, day_f) * lerpf(1.0, 0.82, s)
-	if aurora_fill_light:
-		var day_fill_col := Color(0.32, 0.52, 0.82)
-		var night_aur_col := Color(0.20, 0.88, 0.78)
-		aurora_fill_light.light_color = night_aur_col.lerp(day_fill_col, day_f)
-		var night_fill_e := lerpf(0.14, 0.36, a) * (1.0 - s * 0.75)
-		var day_fill_e := lerpf(0.08, 0.05, s)
-		aurora_fill_light.light_energy = lerpf(night_fill_e, day_fill_e, day_f)
-
-	if _mat_terrain:
-		_mat_terrain.set_shader_parameter("day_factor", day_f)
-		_mat_terrain.set_shader_parameter("aurora_bounce", a * night_f * (1.0 - s * 0.7))
-
-	# Dynamic Fog & Volumetric Mist (Deep atmospheric clarity by day -> Eerie night mist -> Blizzard haze!)
-	var calm_fog := lerpf(0.0042, 0.0014, day_f)
-	var storm_fog := lerpf(0.0195, 0.0160, day_f)
-	env_res.fog_density = lerpf(calm_fog, storm_fog, s * s)
-	var storm_fog_col := Color(0.045, 0.072, 0.115).lerp(Color(0.46, 0.56, 0.68), day_f)
-	env_res.fog_light_color = hor_col.lerp(storm_fog_col, s)
-
-	env_res.volumetric_fog_density = lerpf(lerpf(0.0092, 0.0026, day_f), lerpf(0.029, 0.022, day_f), s)
-	env_res.volumetric_fog_albedo = Color(0.16, 0.25, 0.38).lerp(Color(0.56, 0.68, 0.82), day_f)
+	env_res.fog_density = lerpf(lerpf(0.0016, 0.00085, day_f), lerpf(0.020, 0.017, day_f), s * s)
+	env_res.fog_light_color = hor_col.lerp(Color(0.045, 0.065, 0.10).lerp(Color(0.66, 0.73, 0.82), day_f), s)
+	env_res.fog_sun_scatter = 0.18 * day_f * (1.0 - s)
+	env_res.volumetric_fog_density = lerpf(lerpf(0.004, 0.0006, day_f), lerpf(0.020, 0.014, day_f), s)
+	env_res.volumetric_fog_albedo = Color(0.20, 0.30, 0.45).lerp(Color(0.80, 0.86, 0.94), day_f)
 
 	# Snowfall & Ground Drift intensify smoothly from Calm -> Snowing -> Raging Blizzard!
 	snow_pm.direction = Vector3(lerpf(-0.18, -2.5, s), -1.0, lerpf(0.08, 0.65, s)).normalized()
