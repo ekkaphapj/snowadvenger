@@ -1712,7 +1712,7 @@ func _update_driving(delta: float) -> void:
 				global_position.x = safe_pt.x
 				global_position.z = safe_pt.z
 
-	_snap_to_terrain(delta * 8.0)
+	_snap_to_terrain(minf(1.0, delta * 8.0))
 
 	wheel_spin -= (velocity_fwd / 1.48) * delta
 	for w in wheels:

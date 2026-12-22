@@ -93,12 +93,12 @@ func _ready() -> void:
 	NetworkManager.state_synced.connect(func(_r, _p): _refresh_coop_hud())
 	NetworkManager.room_error.connect(func(msg):
 		if _coop_status_lbl:
-			_coop_status_lbl.text = "⚠️ " + msg
+			_coop_status_lbl.text = "" + msg
 			_coop_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
 	)
 	NetworkManager.health_checked.connect(func(ok, msg):
 		if _coop_status_lbl:
-			_coop_status_lbl.text = ("✅ " if ok else "⚠️ ") + msg
+			_coop_status_lbl.text = ("" if ok else "") + msg
 			_coop_status_lbl.add_theme_color_override("font_color", Color(0.38, 0.98, 0.65) if ok else Color(1.0, 0.50, 0.35))
 	)
 	NetworkManager.auth_succeeded.connect(_on_auth_succeeded)
@@ -278,7 +278,7 @@ func _build_title_screen() -> void:
 	var user_row := HBoxContainer.new()
 	user_row.add_theme_constant_override("separation", 10)
 	_play_menu_box.add_child(user_row)
-	_lbl_user_welcome = _make_label("👤 ยินดีต้อนรับ", 15, Color(0.45, 0.96, 0.72), true)
+	_lbl_user_welcome = _make_label("ยินดีต้อนรับ", 15, Color(0.45, 0.96, 0.72), true)
 	_lbl_user_welcome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var btn_logout := _make_button("ออกจากระบบ", Color(0.32, 0.22, 0.24), 13)
 	btn_logout.pressed.connect(func():
@@ -351,11 +351,11 @@ func _on_auth_succeeded(user: Dictionary) -> void:
 	var ph := str(user.get("phone", NetworkManager.user_phone))
 	var wins := int(user.get("expeditions_won", 0))
 	var best := float(user.get("best_distance", 0.0))
-	_lbl_user_welcome.text = "👤 %s (%s) | ชนะ %d ครั้ง • สถิติ %.0f ม." % [dname, ph, wins, best]
+	_lbl_user_welcome.text = "%s (%s) | ชนะ %d ครั้ง • สถิติ %.0f ม." % [dname, ph, wins, best]
 
 func _on_auth_failed(msg: String) -> void:
 	_login_btn_submit.disabled = false
-	_login_status_lbl.text = "⚠️ " + msg
+	_login_status_lbl.text = "" + msg
 	_login_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.36))
 
 func _on_auth_logged_out() -> void:
@@ -402,7 +402,7 @@ func _build_coop_lobby_modal() -> void:
 	vb.add_theme_constant_override("separation", 10)
 	panel.add_child(vb)
 
-	vb.add_child(_make_label("👥 โหมดเล่นหลายคน — CO-OP SNOW CRUISER (Cloudflare D1)", 22, Color(0.45, 0.94, 1.0), true))
+	vb.add_child(_make_label("โหมดเล่นหลายคน — CO-OP SNOW CRUISER (Cloudflare D1)", 22, Color(0.45, 0.94, 1.0), true))
 	vb.add_child(_make_label("1 คนขับรถบนชั้น 2 • เพื่อนเดินซ่อมเครื่องยนต์ ทำอาหาร หรือนอนพักรอผลัดกันขับได้พร้อมกัน!", 14, Color(0.84, 0.92, 0.98)))
 
 	vb.add_child(_make_label("ชื่อลูกเรือ (Crew Name):", 14, Color(0.95, 0.86, 0.45), true))
@@ -531,7 +531,7 @@ func _build_hud() -> void:
 	_avalanche_banner.position = Vector2(-240, 112)
 	_avalanche_banner.custom_minimum_size = Vector2(480, 48)
 	_avalanche_banner.visible = false
-	var av_lbl := _make_label("⚠️  ระวังหิมะถล่มจากภูเขา!! เร่งเครื่องหรือหักหลบเดี๋ยวนี้!  ⚠️", 18, Color(1.0, 0.96, 0.82), true)
+	var av_lbl := _make_label("ระวังหิมะถล่มจากภูเขา!! เร่งเครื่องหรือหักหลบเดี๋ยวนี้!", 18, Color(1.0, 0.96, 0.82), true)
 	av_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_avalanche_banner.add_child(av_lbl)
 	_hud_root.add_child(_avalanche_banner)
@@ -720,8 +720,8 @@ func _refresh_coop_hud() -> void:
 		return
 	var drv := NetworkManager.driver_name if NetworkManager.driver_name != "" else "ว่าง (ขึ้นขับได้!)"
 	var lines: Array[String] = [
-		"👥 ห้อง Co-op: [%s] (%d คน)" % [NetworkManager.room_code, max(1, NetworkManager.all_players.size())],
-		"🚗 คนขับตอนนี้: %s" % drv
+		"ห้อง Co-op: [%s] (%d คน)" % [NetworkManager.room_code, max(1, NetworkManager.all_players.size())],
+		"คนขับตอนนี้: %s" % drv
 	]
 	for p in NetworkManager.all_players:
 		if typeof(p) == TYPE_DICTIONARY:
@@ -870,6 +870,15 @@ func _on_interact_prompt(vis: bool, prompt_text: String, sub_text: String) -> vo
 		_lbl_interact_main.text = prompt_text
 		_lbl_interact_sub.text = sub_text
 
+func _without_emoji(text: String) -> String:
+	# Notices from the co-op server start with emoji, which the game fonts cannot draw.
+	var out := ""
+	for i in range(text.length()):
+		var c := text.unicode_at(i)
+		if c < 0x2600 or (c > 0x27BF and c < 0x1F000 and c != 0xFE0F):
+			out += text[i]
+	return out.strip_edges()
+
 func _on_notification(text: String, kind: String) -> void:
 	var border_col := Color(0.35, 0.72, 0.95)
 	if kind == "good": border_col = Color(0.32, 0.92, 0.58)
@@ -878,15 +887,19 @@ func _on_notification(text: String, kind: String) -> void:
 
 	var toast := PanelContainer.new()
 	toast.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.88), border_col, 8, 10))
-	var lbl := _make_label(text, 14, Color(0.96, 0.98, 1.0))
+	var lbl := _make_label(_without_emoji(text), 14, Color(0.96, 0.98, 1.0))
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	toast.add_child(lbl)
 	_notif_box.add_child(toast)
 
+	# Take the oldest out of the box right away: queue_free() alone only acts at the end of the
+	# frame, so the count would never drop and this loop would hang the game.
 	while _notif_box.get_child_count() > 4:
-		_notif_box.get_child(0).queue_free()
+		var oldest := _notif_box.get_child(0)
+		_notif_box.remove_child(oldest)
+		oldest.queue_free()
 
-	var tw := create_tween()
+	var tw := toast.create_tween() # ends together with the toast
 	tw.tween_interval(5.5)
 	tw.tween_property(toast, "modulate:a", 0.0, 0.6)
 	tw.tween_callback(toast.queue_free)

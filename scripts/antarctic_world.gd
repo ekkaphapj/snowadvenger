@@ -64,6 +64,9 @@ var _avalanche_cooldown: float = 22.0
 var _active_boulders: Array[Dictionary] = []
 var _avalanche_active_timer: float = 0.0
 var _avalanche_hit_this_wave: bool = false
+var _boulder_mesh: SphereMesh
+var _boulder_cloud_process: ParticleProcessMaterial
+var _boulder_cloud_quad: QuadMesh
 
 # Active Parachute Flares
 var _active_flares: Array[Dictionary] = []
@@ -236,6 +239,7 @@ func _create_materials() -> void:
 	if wood_diff: _mat_crate.albedo_texture = wood_diff
 	_mat_crate.roughness = 0.78
 
+	_prepare_avalanche_assets()
 	_mat_ice_boulder = StandardMaterial3D.new()
 	_mat_ice_boulder.albedo_texture = load("res://assets/pbr/snow_02/diff.jpg")
 	_mat_ice_boulder.normal_enabled = true
@@ -1779,7 +1783,7 @@ func _update_weather(delta: float) -> void:
 					_target_storm = 0.96
 					_target_aurora = 0.0
 					_weather_timer = randf_range(34.0, 42.0)
-					GameState.notify("⚠️ พายุหิมะรุนแรงกำลังพัดถล่ม! เปิดไฟ [L] ยิงพลุ [F] และเร่งฮีตเตอร์ [H]", "danger")
+					GameState.notify("พายุหิมะรุนแรงกำลังพัดถล่ม! เปิดไฟ [L] ยิงพลุ [F] และเร่งฮีตเตอร์ [H]", "danger")
 			else:
 				# From SNOWING -> either escalate to BLIZZARD or clear into a Calm period
 				if roll < 0.55:
@@ -1787,7 +1791,7 @@ func _update_weather(delta: float) -> void:
 					_target_storm = 0.96
 					_target_aurora = 0.0
 					_weather_timer = randf_range(34.0, 42.0)
-					GameState.notify("⚠️ หิมะทวีความรุนแรงเป็นพายุหิมะ! ทัศนวิสัยต่ำมาก!", "danger")
+					GameState.notify("หิมะทวีความรุนแรงเป็นพายุหิมะ! ทัศนวิสัยต่ำมาก!", "danger")
 				elif is_night:
 					GameState.weather = GameState.Weather.AURORA
 					_target_storm = 0.0
@@ -1929,13 +1933,36 @@ func _update_avalanches(delta: float) -> void:
 			_trigger_avalanche()
 			_avalanche_cooldown = randf_range(34.0, 52.0)
 
+func _prepare_avalanche_assets() -> void:
+	# Shared by every boulder and made during loading, so an avalanche does not stall the game.
+	_boulder_mesh = SphereMesh.new()
+	_boulder_mesh.radius = 1.0
+	_boulder_mesh.height = 1.75
+	_boulder_mesh.radial_segments = 14
+	_boulder_mesh.rings = 8
+	_boulder_cloud_process = ParticleProcessMaterial.new()
+	_boulder_cloud_process.spread = 45.0
+	_boulder_cloud_process.initial_velocity_min = 1.5
+	_boulder_cloud_process.initial_velocity_max = 4.0
+	_boulder_cloud_process.scale_min = 2.0
+	_boulder_cloud_process.scale_max = 4.2
+	_boulder_cloud_process.color = Color(0.95, 0.98, 1.0, 0.72)
+	var qmat := StandardMaterial3D.new()
+	qmat.albedo_texture = load("res://assets/textures/smoke_puff.png")
+	qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_boulder_cloud_quad = QuadMesh.new()
+	_boulder_cloud_quad.size = Vector2(2.2, 2.2)
+	_boulder_cloud_quad.material = qmat
+
 func _trigger_avalanche() -> void:
 	_avalanche_active_timer = 7.5
 	_avalanche_hit_this_wave = false
 	GameState.active_avalanche = true
 	GameState.avalanche_warning.emit(true)
 	AudioManager.play_sfx("avalanche", -1.5)
-	GameState.notify("⚠️ ระวังหิมะถล่มจากไหล่เขา!! เร่งเครื่องหรือหักหลบก้อนน้ำแข็ง!", "danger")
+	GameState.notify("ระวังหิมะถล่มจากไหล่เขา!! เร่งเครื่องหรือหักหลบก้อนน้ำแข็ง!", "danger")
 
 	var side := -1.0 if randf() < 0.5 else 1.0
 	var base_z := cruiser.global_position.z - randf_range(22.0, 48.0)
@@ -1945,12 +1972,8 @@ func _trigger_avalanche() -> void:
 		var b_node := Node3D.new()
 		var rad := randf_range(1.6, 3.1)
 		var mi := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = rad
-		sm.height = rad * 1.75
-		sm.radial_segments = 10
-		sm.rings = 6
-		mi.mesh = sm
+		mi.mesh = _boulder_mesh
+		mi.scale = Vector3.ONE * rad
 		mi.material_override = _mat_ice_boulder
 		b_node.add_child(mi)
 
@@ -1958,23 +1981,8 @@ func _trigger_avalanche() -> void:
 		var cloud := GPUParticles3D.new()
 		cloud.amount = 24
 		cloud.lifetime = 0.9
-		var cpm := ParticleProcessMaterial.new()
-		cpm.spread = 45.0
-		cpm.initial_velocity_min = 1.5
-		cpm.initial_velocity_max = 4.0
-		cpm.scale_min = 2.0
-		cpm.scale_max = 4.2
-		cpm.color = Color(0.95, 0.98, 1.0, 0.72)
-		cloud.process_material = cpm
-		var qm := QuadMesh.new()
-		qm.size = Vector2(2.2, 2.2)
-		var qmat := StandardMaterial3D.new()
-		qmat.albedo_texture = load("res://assets/textures/smoke_puff.png")
-		qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		qmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-		qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		qm.material = qmat
-		cloud.draw_pass_1 = qm
+		cloud.process_material = _boulder_cloud_process
+		cloud.draw_pass_1 = _boulder_cloud_quad
 		b_node.add_child(cloud)
 
 		var sx := cruiser.global_position.x + side * randf_range(68.0, 96.0)
