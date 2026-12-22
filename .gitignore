@@ -24,3 +24,4 @@ mono_crash.*.json
 Thumbs.db
 desktop.ini
 *.log
+.wrangler/
