@@ -78,20 +78,24 @@ func _build_realistic_human() -> void:
 	body_root.add_child(carried_root)
 
 	var prop_defs := {
-		"fuel":   {"path": "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", "scale": Vector3(0.95, 0.95, 0.95)},
-		"food":   {"path": "res://assets/models/ammo_box/ammo_box.gltf", "scale": Vector3(0.85, 0.85, 0.85)},
-		"parts":  {"path": "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", "scale": Vector3(0.75, 0.75, 0.75)},
-		"medkit": {"path": "res://assets/models/medical_box/medical_box.gltf", "scale": Vector3(0.95, 0.95, 0.95)},
+		"fuel":   {"path": "res://assets/props/metal_jerrycan.res", "scale": Vector3(0.95, 0.95, 0.95)},
+		"food":   {"path": "res://assets/props/ammo_box.res", "scale": Vector3(0.85, 0.85, 0.85)},
+		"parts":  {"path": "res://assets/props/metal_tool_chest.res", "scale": Vector3(0.75, 0.75, 0.75)},
+		"medkit": {"path": "res://assets/props/medical_box.res", "scale": Vector3(0.95, 0.95, 0.95)},
 		"tire":   {"path": "res://assets/models/cruiser/cruiser_wheel.glb", "scale": Vector3(0.32, 0.32, 0.32)},
 	}
 	for k in prop_defs:
-		var ps: PackedScene = load(prop_defs[k]["path"])
-		if ps:
-			var inst: Node3D = ps.instantiate()
-			inst.scale = prop_defs[k]["scale"]
-			inst.visible = false
-			carried_root.add_child(inst)
-			carried_props[k] = inst
+		var res: Resource = load(prop_defs[k]["path"])
+		var inst: Node3D
+		if res is PackedScene:
+			inst = res.instantiate()
+		else:
+			inst = MeshInstance3D.new()
+			inst.mesh = res
+		inst.scale = prop_defs[k]["scale"]
+		inst.visible = false
+		carried_root.add_child(inst)
+		carried_props[k] = inst
 
 func _build_camera() -> void:
 	camera = Camera3D.new()

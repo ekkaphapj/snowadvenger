@@ -122,13 +122,10 @@ func _ready() -> void:
 
 func _create_materials() -> void:
 	var metal_nor = load("res://assets/pbr/metal_plate/nor.jpg")
-	var metal_rough = load("res://assets/pbr/metal_plate/rough.jpg")
 	var wood_diff = load("res://assets/pbr/brown_planks_05/diff.jpg")
 	var wood_nor = load("res://assets/pbr/brown_planks_05/nor.jpg")
-	var wood_rough = load("res://assets/pbr/brown_planks_05/rough.jpg")
 	var leather_diff = load("res://assets/pbr/brown_leather/diff.jpg")
 	var leather_nor = load("res://assets/pbr/brown_leather/nor.jpg")
-	var leather_rough = load("res://assets/pbr/brown_leather/rough.jpg")
 
 	_mat_hull_red = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.62, 0.055, 0.045), "frost_amount": 0.60})
 	_mat_glass_ext = Scenery.shader_material("res://assets/shaders/glass_exterior.gdshader")
@@ -202,8 +199,6 @@ func _create_materials() -> void:
 		_mat_int_wall.normal_enabled = true
 		_mat_int_wall.normal_texture = metal_nor
 		_mat_int_wall.normal_scale = 0.65
-	if metal_rough:
-		_mat_int_wall.roughness_texture = metal_rough
 	_mat_int_wall.metallic = 0.68
 	_mat_int_wall.roughness = 0.46
 	_mat_int_wall.uv1_triplanar = true
@@ -215,8 +210,6 @@ func _create_materials() -> void:
 		_mat_int_floor.normal_enabled = true
 		_mat_int_floor.normal_texture = metal_nor
 		_mat_int_floor.normal_scale = 0.90
-	if metal_rough:
-		_mat_int_floor.roughness_texture = metal_rough
 	_mat_int_floor.metallic = 0.74
 	_mat_int_floor.roughness = 0.44
 	_mat_int_floor.uv1_triplanar = true
@@ -316,7 +309,6 @@ func _create_materials() -> void:
 	if leather_nor:
 		_mat_int_sofa.normal_enabled = true
 		_mat_int_sofa.normal_texture = leather_nor
-	if leather_rough: _mat_int_sofa.roughness_texture = leather_rough
 	_mat_int_sofa.uv1_triplanar = true
 
 	_mat_int_white = StandardMaterial3D.new()
@@ -351,6 +343,16 @@ func _add_cyl(parent: Node3D, radius: float, height: float, pos: Vector3, mat: M
 	mi.rotation_degrees = rot_deg
 	parent.add_child(mi)
 	return mi
+
+func _spawn_prop(parent: Node3D, prop: String, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> void:
+	# Light meshes made from assets/models by tools/bake_props.gd
+	var mi := MeshInstance3D.new()
+	mi.mesh = load("res://assets/props/%s.res" % prop)
+	mi.set_meta("prop", true)
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.scale = scl
+	parent.add_child(mi)
 
 func _spawn_gltf(parent: Node3D, path: String, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> Node3D:
 	var ps: PackedScene = load(path)
@@ -713,8 +715,8 @@ func _build_double_decker_hull_and_rooms() -> void:
 	_add_cyl(visual_root, 0.36, 0.26, Vector3(-1.55, DECK1_Y + 0.65, -2.75), _mat_rib_steel, Vector3(90, 0, 0)) # Flywheel housing
 	_add_mech_panel(Vector3(0.0, DECK1_Y + 1.42, -5.92), 0.0, _mat_led_amber, true) # Main Engine Telemetry & Breaker Wall
 	_add_solid_box(1, -2.25, -0.85, -5.55, -2.75)
-	_spawn_gltf(visual_root, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(1.65, DECK1_Y + 0.02, -3.95), Vector3(0, -90, 0), Vector3(1.18, 1.18, 1.18))
-	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(1.55, DECK1_Y + 0.02, -5.05), Vector3(0, -35, 0), Vector3(1.30, 1.30, 1.30))
+	_spawn_prop(visual_root, "metal_tool_chest", Vector3(1.65, DECK1_Y + 0.02, -3.95), Vector3(0, -90, 0), Vector3(1.18, 1.18, 1.18))
+	_spawn_prop(visual_root, "metal_jerrycan", Vector3(1.55, DECK1_Y + 0.02, -5.05), Vector3(0, -35, 0), Vector3(1.30, 1.30, 1.30))
 	_add_solid_box(1, 1.05, 2.30, -5.45, -3.10)
 
 	# 1B. Expedition Steel Galley & Mess Hall (Deck 1, z = +1.25 .. +4.10)
@@ -724,8 +726,8 @@ func _build_double_decker_hull_and_rooms() -> void:
 	_add_cyl(visual_root, 0.20, 0.22, Vector3(-1.62, DECK1_Y + 1.06, 2.55), _mat_dash_glow)
 	_add_mech_panel(Vector3(1.58, DECK1_Y + 1.42, 1.36), 0.0, _mat_led_green, true) # Water-recycler & galley steam panel
 	_add_solid_box(1, -2.35, -1.25, 1.45, 3.90)
-	_spawn_gltf(visual_root, "res://assets/models/dining_table/dining_table.gltf", Vector3(1.55, DECK1_Y + 0.02, 2.68), Vector3(0, 90, 0), Vector3(0.62, 0.95, 0.68))
-	_spawn_gltf(visual_root, "res://assets/models/dining_chair_02/dining_chair_02.gltf", Vector3(0.96, DECK1_Y + 0.02, 2.68), Vector3(0, 90, 0), Vector3(0.95, 0.95, 0.95))
+	_spawn_prop(visual_root, "dining_table", Vector3(1.55, DECK1_Y + 0.02, 2.68), Vector3(0, 90, 0), Vector3(0.62, 0.95, 0.68))
+	_spawn_prop(visual_root, "dining_chair_02", Vector3(0.96, DECK1_Y + 0.02, 2.68), Vector3(0, 90, 0), Vector3(0.95, 0.95, 0.95))
 	_add_solid_box(1, 0.85, 2.30, 2.00, 3.35)
 
 	# 1C. Medbay & Cryo-Ice Core Science Lab (Deck 1, z = +4.10 .. +6.85)
@@ -743,18 +745,18 @@ func _build_double_decker_hull_and_rooms() -> void:
 	_add_pressure_tank(Vector3(1.88, DECK1_Y, 4.48), _mat_led_cyan) # Pressurized Medical O2 Tank!
 	_add_solid_box(1, -2.35, -1.28, 4.35, 6.60)
 	_add_box(visual_root, Vector3(0.82, 0.90, 1.65), Vector3(1.82, DECK1_Y + 0.45, 5.65), _mat_door_steel)
-	_spawn_gltf(visual_root, "res://assets/models/medical_box/medical_box.gltf", Vector3(1.72, DECK1_Y + 0.92, 5.65), Vector3(0, -90, 0), Vector3(1.35, 1.35, 1.35))
+	_spawn_prop(visual_root, "medical_box", Vector3(1.72, DECK1_Y + 0.92, 5.65), Vector3(0, -90, 0), Vector3(1.35, 1.35, 1.35))
 	_add_solid_box(1, 1.30, 2.35, 4.35, 6.55)
 
 	# 1D. Cargo Bay, Fuel Manifold & Hydraulic Spare Tire Hoist Bay (Deck 1, z = +6.85 .. +9.55)
 	_add_box(visual_root, Vector3(3.8, 0.14, 0.18), Vector3(0.0, 3.55, 8.68), _mat_yellow) # Overhead yellow tire-hoist gantry I-beam!
 	_add_cyl(visual_root, 0.035, 1.15, Vector3(0.0, 2.95, 8.68), _mat_rim) # Hoist winch cable
 	_add_mech_panel(Vector3(-1.55, DECK1_Y + 1.42, 6.96), 0.0, _mat_led_amber, true) # Fuel Transfer Pump & Hydraulic Hoist Control!
-	_spawn_gltf(visual_root, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(-1.60, DECK1_Y + 0.02, 7.85), Vector3(0, 15, 0), Vector3(1.65, 1.65, 1.65))
-	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(-1.35, DECK1_Y + 0.02, 7.25), Vector3(0, 35, 0), Vector3(1.30, 1.30, 1.30))
+	_spawn_prop(visual_root, "ammo_box", Vector3(-1.60, DECK1_Y + 0.02, 7.85), Vector3(0, 15, 0), Vector3(1.65, 1.65, 1.65))
+	_spawn_prop(visual_root, "metal_jerrycan", Vector3(-1.35, DECK1_Y + 0.02, 7.25), Vector3(0, 35, 0), Vector3(1.30, 1.30, 1.30))
 	_add_solid_box(1, -2.35, -0.95, 7.05, 8.45)
-	_spawn_gltf(visual_root, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(1.55, DECK1_Y + 0.02, 7.55), Vector3(0, -20, 0), Vector3(1.30, 1.30, 1.30))
-	_spawn_gltf(visual_root, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(1.60, DECK1_Y + 0.02, 8.20), Vector3(0, -10, 0), Vector3(1.55, 1.55, 1.55))
+	_spawn_prop(visual_root, "metal_jerrycan", Vector3(1.55, DECK1_Y + 0.02, 7.55), Vector3(0, -20, 0), Vector3(1.30, 1.30, 1.30))
+	_spawn_prop(visual_root, "ammo_box", Vector3(1.60, DECK1_Y + 0.02, 8.20), Vector3(0, -10, 0), Vector3(1.55, 1.55, 1.55))
 	_add_solid_box(1, 1.00, 2.35, 7.20, 8.65)
 	# 2 Giant Sculpted Spare Tires SEATED 100% INSIDE REAR BAY (z=8.68, scale=0.47 -> radius=0.70m, back edge=9.38 < 9.60 wall!)
 	for ti in range(2):
@@ -776,18 +778,18 @@ func _build_double_decker_hull_and_rooms() -> void:
 	# 2B. Upper Navigation Chart Desk & Polar Telemetry Rack (Deck 2, z = -3.85 .. +1.25)
 	_add_box(visual_root, Vector3(0.92, 0.85, 2.05), Vector3(1.76, DECK2_Y + 0.43, -1.65), _mat_rib_steel)
 	_add_box(visual_root, Vector3(0.62, 0.03, 0.96), Vector3(1.68, DECK2_Y + 0.87, -1.65), _mat_led_cyan) # Backlit Tactical Radar Map!
-	_spawn_gltf(visual_root, "res://assets/models/desk_lamp_arm_01/desk_lamp_arm_01.gltf", Vector3(1.88, DECK2_Y + 0.87, -1.05), Vector3(0, -120, 0), Vector3(1.0, 1.0, 1.0))
-	_spawn_gltf(visual_root, "res://assets/models/boombox/boombox.gltf", Vector3(1.78, DECK2_Y + 0.87, -2.30), Vector3(0, -85, 0), Vector3(1.05, 1.05, 1.05))
+	_spawn_prop(visual_root, "desk_lamp_arm_01", Vector3(1.88, DECK2_Y + 0.87, -1.05), Vector3(0, -120, 0), Vector3(1.0, 1.0, 1.0))
+	_spawn_prop(visual_root, "boombox", Vector3(1.78, DECK2_Y + 0.87, -2.30), Vector3(0, -85, 0), Vector3(1.05, 1.05, 1.05))
 	_add_mech_panel(Vector3(1.58, DECK2_Y + 1.42, -3.72), 0.0, _mat_led_cyan, false) # Satellite & Long-Range Radio Telemetry Rack
 	_add_mech_panel(Vector3(1.58, DECK2_Y + 1.42, 1.12), 180.0, _mat_led_green, true) # Cabin Environmental Master Panel
 	_add_solid_box(2, 1.22, 2.35, -2.75, -0.55)
 
 	# 2C. Upper Panoramic Observation Lounge & Expedition Hearth Stove (Deck 2, z = +1.25 .. +4.85)
-	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, DECK2_Y + 0.02, 2.30), Vector3(0, 68, 0), Vector3(1.05, 1.05, 1.05))
-	_spawn_gltf(visual_root, "res://assets/models/mid_century_lounge_chair/mid_century_lounge_chair.gltf", Vector3(-1.52, DECK2_Y + 0.02, 3.65), Vector3(0, 112, 0), Vector3(1.05, 1.05, 1.05))
-	_spawn_gltf(visual_root, "res://assets/models/coffee_table_round_01/coffee_table_round_01.gltf", Vector3(-0.72, DECK2_Y + 0.02, 2.98), Vector3.ZERO, Vector3(0.85, 0.85, 0.85))
+	_spawn_prop(visual_root, "mid_century_lounge_chair", Vector3(-1.52, DECK2_Y + 0.02, 2.30), Vector3(0, 68, 0), Vector3(1.05, 1.05, 1.05))
+	_spawn_prop(visual_root, "mid_century_lounge_chair", Vector3(-1.52, DECK2_Y + 0.02, 3.65), Vector3(0, 112, 0), Vector3(1.05, 1.05, 1.05))
+	_spawn_prop(visual_root, "coffee_table_round_01", Vector3(-0.72, DECK2_Y + 0.02, 2.98), Vector3.ZERO, Vector3(0.85, 0.85, 0.85))
 	_add_solid_box(2, -2.35, -0.35, 1.85, 4.25)
-	_spawn_gltf(visual_root, "res://assets/models/barrel_stove/barrel_stove.gltf", Vector3(1.62, DECK2_Y + 0.02, 2.60), Vector3(0, -100, 0), Vector3(1.05, 1.05, 1.05))
+	_spawn_prop(visual_root, "barrel_stove", Vector3(1.62, DECK2_Y + 0.02, 2.60), Vector3(0, -100, 0), Vector3(1.05, 1.05, 1.05))
 	# Vertical armored steel chimney flue pipe rising from stove straight through the steel ceiling!
 	_add_cyl(visual_root, 0.11, 1.65, Vector3(1.62, DECK2_Y + 1.60, 2.60), _mat_rib_steel)
 	_add_cyl(visual_root, 0.16, 0.08, Vector3(1.62, 6.20, 2.60), _mat_copper_pipe)
@@ -816,7 +818,7 @@ func _build_double_decker_hull_and_rooms() -> void:
 	_add_cyl(visual_root, 0.09, 0.18, Vector3(-2.15, DECK2_Y + 1.96, 5.75), _mat_dash_glow)
 	_add_mech_panel(Vector3(1.55, DECK2_Y + 1.42, 4.98), 0.0, _mat_led_cyan, true) # Crew Cabin Life-Support & O2 Monitor!
 	_add_solid_box(2, -2.35, -1.02, 5.38, 7.75)
-	_spawn_gltf(visual_root, "res://assets/models/modern_wooden_cabinet/modern_wooden_cabinet.gltf", Vector3(1.74, DECK2_Y + 0.02, 6.55), Vector3(0, -90, 0), Vector3(0.85, 0.85, 0.85))
+	_spawn_prop(visual_root, "modern_wooden_cabinet", Vector3(1.74, DECK2_Y + 0.02, 6.55), Vector3(0, -90, 0), Vector3(0.85, 0.85, 0.85))
 	_add_solid_box(2, 1.25, 2.35, 5.75, 7.45)
 
 	# ==============================================================
@@ -844,7 +846,7 @@ func _build_double_decker_hull_and_rooms() -> void:
 			_add_box(visual_root, Vector3(1.3, 0.03, 0.10), Vector3(0.0, ly - 0.05, lz), _mat_int_white)
 			_add_box(visual_root, Vector3(1.2, 0.03, 0.05), Vector3(0.0, ly - 0.06, lz), _mat_dash_glow)
 		else:
-			_spawn_gltf(visual_root, "res://assets/models/hanging_industrial_lamp/hanging_industrial_lamp.gltf", Vector3(0.15, ly, lz), Vector3.ZERO, Vector3(0.55, 0.55, 0.55))
+			_spawn_prop(visual_root, "hanging_industrial_lamp", Vector3(0.15, ly, lz), Vector3.ZERO, Vector3(0.55, 0.55, 0.55))
 		var cl := OmniLight3D.new()
 		cl.position = Vector3(0.15, ly - 0.35, lz)
 		cl.light_color = ld["col"]

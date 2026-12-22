@@ -187,7 +187,6 @@ func _create_materials() -> void:
 
 	var corr_diff = load("res://assets/pbr/corrugated_iron_02/diff.jpg")
 	var corr_nor = load("res://assets/pbr/corrugated_iron_02/nor.jpg")
-	var corr_rough = load("res://assets/pbr/corrugated_iron_02/rough.jpg")
 	var metal_nor = load("res://assets/pbr/metal_plate/nor.jpg")
 
 	_mat_station = StandardMaterial3D.new()
@@ -196,7 +195,6 @@ func _create_materials() -> void:
 		_mat_station.normal_enabled = true
 		_mat_station.normal_texture = corr_nor
 		_mat_station.normal_scale = 1.15
-	if corr_rough: _mat_station.roughness_texture = corr_rough
 	_mat_station.albedo_color = Color(0.92, 0.96, 1.0)
 	_mat_station.metallic = 0.25
 	_mat_station.uv1_triplanar = true
@@ -564,8 +562,8 @@ func _add_multimesh(mesh: Mesh, mat: Material, transforms: Array[Transform3D], m
 func _collect_props(node: Node, out: Array[MeshInstance3D]) -> void:
 	# Meshes that belong to imported models (crates, lamps, tools...).
 	for c in node.get_children():
-		if c.scene_file_path != "":
-			Scenery.collect_meshes(c, [], out)
+		if c.has_meta("prop"):
+			out.append(c)
 		else:
 			_collect_props(c, out)
 
@@ -645,7 +643,7 @@ func _build_station_alpha() -> void:
 	_add_mesh(root, Scenery.lattice_mast(26.0, 1.5, 0.35), Vector3(-27.0, -0.2, 14.0), _mat_module_orange)
 	_add_cyl(root, 0.30, 0.45, Vector3(-27.0, 26.0, 14.0), _mat_beacon_orange)
 	for b in [Vector3(-11.6, 0, 13.2), Vector3(-10.8, 0, 13.9), Vector3(-11.7, 0, 14.3), Vector3(-10.7, 0, 12.9)]:
-		_spawn_gltf(root, "res://assets/models/barrel_03/barrel_03.gltf", b, Vector3(0, b.z * 90.0, 0), Vector3(1.25, 1.25, 1.25))
+		_spawn_prop(root, "barrel_03", b, Vector3(0, b.z * 90.0, 0), Vector3(1.25, 1.25, 1.25))
 	for c in [[Vector3(-13.0, 0.7, -9.5), 8.0], [Vector3(-14.6, 0.7, -9.9), -6.0], [Vector3(-13.7, 2.1, -9.6), 22.0]]:
 		_add_box(root, Vector3(1.4, 1.4, 1.4), c[0], _mat_crate, Vector3(0, c[1], 0))
 	_add_roof_snow(root, Vector2(1.4, 1.4), Vector3(-13.7, 2.8, -9.6), 0.22)
@@ -675,6 +673,16 @@ func _build_station_alpha() -> void:
 
 	var wh := root.get_node("SupplyWarehouse")
 	Scenery.merge_below(root, [wh], "Station")
+
+func _spawn_prop(parent: Node3D, prop: String, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> void:
+	# Light meshes made from assets/models by tools/bake_props.gd
+	var mi := MeshInstance3D.new()
+	mi.mesh = load("res://assets/props/%s.res" % prop)
+	mi.set_meta("prop", true)
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.scale = scl
+	parent.add_child(mi)
 
 func _spawn_gltf(parent: Node3D, path: String, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> Node3D:
 	var ps: PackedScene = load(path)
@@ -768,7 +776,6 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	mat_floor.albedo_texture = load("res://assets/pbr/concrete_floor_02/diff.jpg")
 	mat_floor.normal_enabled = true
 	mat_floor.normal_texture = load("res://assets/pbr/concrete_floor_02/nor.jpg")
-	mat_floor.roughness_texture = load("res://assets/pbr/concrete_floor_02/rough.jpg")
 	mat_floor.uv1_triplanar = true
 	mat_floor.uv1_scale = Vector3(0.35, 0.35, 0.35)
 
@@ -821,7 +828,7 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 
 	# Real Poly Haven Hanging Industrial Lamps + Warm Interior Lights!
 	for lz in [-4.0, 0.0, 4.0]:
-		_spawn_gltf(wh, "res://assets/models/hanging_industrial_lamp/hanging_industrial_lamp.gltf", Vector3(0.5, 4.95, lz), Vector3.ZERO, Vector3(1.1, 1.1, 1.1))
+		_spawn_prop(wh, "hanging_industrial_lamp", Vector3(0.5, 4.95, lz), Vector3.ZERO, Vector3(1.1, 1.1, 1.1))
 		var il := OmniLight3D.new()
 		il.position = Vector3(0.5, 4.1, lz)
 		il.light_color = Color(1.0, 0.88, 0.68)
@@ -834,8 +841,8 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 
 	# 1. Real Steel Fuel Drums & Jerrycans
 	for fx in [2.3, 3.6, 4.9]:
-		_spawn_gltf(wh, "res://assets/models/barrel_03/barrel_03.gltf", Vector3(fx, 0.26, -5.6), Vector3(0, fx * 40.0, 0), Vector3(1.25, 1.25, 1.25))
-	_spawn_gltf(wh, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(3.0, 0.26, -4.5), Vector3(0, 25, 0), Vector3(1.35, 1.35, 1.35))
+		_spawn_prop(wh, "barrel_03", Vector3(fx, 0.26, -5.6), Vector3(0, fx * 40.0, 0), Vector3(1.25, 1.25, 1.25))
+	_spawn_prop(wh, "metal_jerrycan", Vector3(3.0, 0.26, -4.5), Vector3(0, 25, 0), Vector3(1.35, 1.35, 1.35))
 	_add_sign3d(wh, "ถังน้ำมันดีเซล (+40L)", Vector3(3.6, 2.15, -5.6), Vector3(0, 0, 0))
 	warehouse_interactables.append({
 		"id": "wh_fuel",
@@ -852,7 +859,7 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	for sy in [0.55, 1.42, 2.28]:
 		_add_box(wh, Vector3(1.6, 0.08, 4.4), Vector3(5.4, sy, -0.5), _mat_dark_steel)
 		for fz in [-1.8, -0.5, 0.8]:
-			_spawn_gltf(wh, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(5.35, sy + 0.04, fz), Vector3(0, -90, 0), Vector3(2.8, 2.8, 2.8))
+			_spawn_prop(wh, "ammo_box", Vector3(5.35, sy + 0.04, fz), Vector3(0, -90, 0), Vector3(2.8, 2.8, 2.8))
 	_add_sign3d(wh, "ชั้นเสบียงอาหาร (+4 ชุด)", Vector3(4.6, 3.15, -0.5), Vector3(0, -90, 0))
 	warehouse_interactables.append({
 		"id": "wh_food",
@@ -864,8 +871,8 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 
 	# 3. Real Mechanic Workbench & Metal Tool Chest
 	_add_box(wh, Vector3(1.8, 0.95, 4.0), Vector3(5.2, 0.74, 4.6), mat_wood)
-	_spawn_gltf(wh, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(5.1, 1.22, 4.1), Vector3(0, -90, 0), Vector3(1.3, 1.3, 1.3))
-	_spawn_gltf(wh, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(5.1, 1.22, 5.4), Vector3(0, -75, 0), Vector3(1.2, 1.2, 1.2))
+	_spawn_prop(wh, "metal_tool_chest", Vector3(5.1, 1.22, 4.1), Vector3(0, -90, 0), Vector3(1.3, 1.3, 1.3))
+	_spawn_prop(wh, "metal_tool_chest", Vector3(5.1, 1.22, 5.4), Vector3(0, -75, 0), Vector3(1.2, 1.2, 1.2))
 	_add_sign3d(wh, "กล่องอะไหล่ซ่อมรถ (+3)", Vector3(4.8, 2.45, 4.6), Vector3(0, -90, 0))
 	warehouse_interactables.append({
 		"id": "wh_parts",
@@ -888,7 +895,7 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 
 	# 5. Real Poly Haven Medical Box Station
 	_add_box(wh, Vector3(2.2, 0.95, 1.0), Vector3(-1.8, 0.74, -6.8), mat_wood)
-	_spawn_gltf(wh, "res://assets/models/medical_box/medical_box.gltf", Vector3(-1.8, 1.22, -6.7), Vector3(0, 0, 0), Vector3(1.6, 1.6, 1.6))
+	_spawn_prop(wh, "medical_box", Vector3(-1.8, 1.22, -6.7), Vector3(0, 0, 0), Vector3(1.6, 1.6, 1.6))
 	_add_sign3d(wh, "ตู้ปฐมพยาบาล (+1)", Vector3(-1.8, 2.35, -6.2), Vector3(0, 0, 0))
 	warehouse_interactables.append({
 		"id": "wh_med",
@@ -899,7 +906,7 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	})
 
 	# 6. Quick-Load Expedition Manifest Table (Real Poly Haven Dining Table!)
-	_spawn_gltf(wh, "res://assets/models/dining_table/dining_table.gltf", Vector3(-2.4, 0.26, 2.8), Vector3(0, 90, 0), Vector3(0.85, 1.0, 0.85))
+	_spawn_prop(wh, "dining_table", Vector3(-2.4, 0.26, 2.8), Vector3(0, 90, 0), Vector3(0.85, 1.0, 0.85))
 	_add_box(wh, Vector3(0.65, 0.06, 0.85), Vector3(-2.4, 1.08, 2.8), _mat_window_glow)
 	_add_sign3d(wh, "โต๊ะจัดเสบียงด่วน (ครบชุด)", Vector3(-2.4, 1.85, 2.8), Vector3(0, -90, 0), Color(0.45, 1.0, 0.72))
 	warehouse_interactables.append({
@@ -1075,7 +1082,7 @@ func _build_abandoned_stations() -> void:
 		root.add_child(bl)
 
 		# Sheltered Dim Emergency Lamp Inside
-		_spawn_gltf(root, "res://assets/models/hanging_industrial_lamp/hanging_industrial_lamp.gltf", Vector3(0.0, 4.25, 0.0), Vector3.ZERO, Vector3(0.95, 0.95, 0.95))
+		_spawn_prop(root, "hanging_industrial_lamp", Vector3(0.0, 4.25, 0.0), Vector3.ZERO, Vector3(0.95, 0.95, 0.95))
 		var in_light := OmniLight3D.new()
 		in_light.position = Vector3(0.0, 3.4, 0.0)
 		in_light.light_color = Color(1.0, 0.76, 0.42)
@@ -1088,23 +1095,23 @@ func _build_abandoned_stations() -> void:
 		var fuel_prop := Node3D.new()
 		fuel_prop.position = Vector3(back_x, 0.30, -3.2)
 		root.add_child(fuel_prop)
-		_spawn_gltf(fuel_prop, "res://assets/models/barrel_03/barrel_03.gltf", Vector3(0, 0, 0), Vector3(0, 20, 0), Vector3(1.2, 1.2, 1.2))
-		_spawn_gltf(fuel_prop, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(door_side * 1.1, 0, 0.4), Vector3(0, 45, 0), Vector3(1.3, 1.3, 1.3))
+		_spawn_prop(fuel_prop, "barrel_03", Vector3(0, 0, 0), Vector3(0, 20, 0), Vector3(1.2, 1.2, 1.2))
+		_spawn_prop(fuel_prop, "metal_jerrycan", Vector3(door_side * 1.1, 0, 0.4), Vector3(0, 45, 0), Vector3(1.3, 1.3, 1.3))
 		_add_sign3d(fuel_prop, "ถังน้ำมัน (+%.0fL)" % float(d["fuel"]), Vector3(0, 1.9, 0), Vector3(0, sign_yaw, 0))
 
 		var food_prop := Node3D.new()
 		food_prop.position = Vector3(back_x, 0.30, 0.0)
 		root.add_child(food_prop)
-		_spawn_gltf(food_prop, "res://assets/models/dining_table/dining_table.gltf", Vector3(0, 0, 0), Vector3(0, 90, 0), Vector3(0.75, 0.95, 0.75))
-		_spawn_gltf(food_prop, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(0, 0.80, -0.35), Vector3(0, 15, 0), Vector3(2.4, 2.4, 2.4))
-		_spawn_gltf(food_prop, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(0, 0.80, 0.45), Vector3(0, -10, 0), Vector3(2.4, 2.4, 2.4))
+		_spawn_prop(food_prop, "dining_table", Vector3(0, 0, 0), Vector3(0, 90, 0), Vector3(0.75, 0.95, 0.75))
+		_spawn_prop(food_prop, "ammo_box", Vector3(0, 0.80, -0.35), Vector3(0, 15, 0), Vector3(2.4, 2.4, 2.4))
+		_spawn_prop(food_prop, "ammo_box", Vector3(0, 0.80, 0.45), Vector3(0, -10, 0), Vector3(2.4, 2.4, 2.4))
 		_add_sign3d(food_prop, "เสบียงอาหาร (+%d)" % int(d["food"]), Vector3(0, 1.9, 0), Vector3(0, sign_yaw, 0))
 
 		var gear_prop := Node3D.new()
 		gear_prop.position = Vector3(back_x, 0.30, 3.2)
 		root.add_child(gear_prop)
-		_spawn_gltf(gear_prop, "res://assets/models/metal_tool_chest/metal_tool_chest.gltf", Vector3(0, 0, -0.4), Vector3(0, sign_yaw, 0), Vector3(1.25, 1.25, 1.25))
-		_spawn_gltf(gear_prop, "res://assets/models/medical_box/medical_box.gltf", Vector3(0, 0, 0.75), Vector3(0, sign_yaw, 0), Vector3(1.4, 1.4, 1.4))
+		_spawn_prop(gear_prop, "metal_tool_chest", Vector3(0, 0, -0.4), Vector3(0, sign_yaw, 0), Vector3(1.25, 1.25, 1.25))
+		_spawn_prop(gear_prop, "medical_box", Vector3(0, 0, 0.75), Vector3(0, sign_yaw, 0), Vector3(1.4, 1.4, 1.4))
 		_add_sign3d(gear_prop, "อะไหล่ (+%d) & ยา (+%d)" % [int(d["parts"]), int(d["med"])], Vector3(0, 1.8, 0), Vector3(0, sign_yaw, 0))
 
 		for prop in [fuel_prop, food_prop, gear_prop]:
@@ -1394,10 +1401,10 @@ func _build_supply_caches() -> void:
 		add_child(node)
 
 		# Real Poly Haven Supply Crates, Steel Fuel Barrels, Jerrycans & Beacon Mast!
-		_spawn_gltf(node, "res://assets/models/ammo_box/ammo_box.gltf", Vector3(0.0, 0.0, 0.0), Vector3(0, 15, 0), Vector3(2.0, 2.0, 2.0))
-		_spawn_gltf(node, "res://assets/models/barrel_03/barrel_03.gltf", Vector3(-1.6, 0.0, -0.4), Vector3(0, 40, 0), Vector3(1.3, 1.3, 1.3))
-		_spawn_gltf(node, "res://assets/models/barrel_03/barrel_03.gltf", Vector3(-1.6, 0.0, 0.9), Vector3(0, 120, 0), Vector3(1.3, 1.3, 1.3))
-		_spawn_gltf(node, "res://assets/models/metal_jerrycan/metal_jerrycan.gltf", Vector3(1.5, 0.0, 0.5), Vector3(0, -25, 0), Vector3(1.6, 1.6, 1.6))
+		_spawn_prop(node, "ammo_box", Vector3(0.0, 0.0, 0.0), Vector3(0, 15, 0), Vector3(2.0, 2.0, 2.0))
+		_spawn_prop(node, "barrel_03", Vector3(-1.6, 0.0, -0.4), Vector3(0, 40, 0), Vector3(1.3, 1.3, 1.3))
+		_spawn_prop(node, "barrel_03", Vector3(-1.6, 0.0, 0.9), Vector3(0, 120, 0), Vector3(1.3, 1.3, 1.3))
+		_spawn_prop(node, "metal_jerrycan", Vector3(1.5, 0.0, 0.5), Vector3(0, -25, 0), Vector3(1.6, 1.6, 1.6))
 		# Tall glowing emergency beacon mast
 		_add_cyl(node, 0.06, 6.0, Vector3(0, 3.0, -1.6), _mat_dark_steel)
 		_add_box(node, Vector3(1.3, 1.0, 1.0), Vector3(0.2, 0.45, -2.5), _mat_crate, Vector3(0, 12, 0))

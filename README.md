@@ -31,4 +31,6 @@
   godot --headless --path . -s res://tools/bake_terrain.gd
   godot --headless --path . --import
   ```
+- เฟอร์นิเจอร์และอุปกรณ์ใช้โมเดลแบบเบาใน `assets/props/` ถ้าเพิ่มหรือแก้โมเดลใน `assets/models/` ให้รัน `godot --headless --path . -s res://tools/bake_props.gd`
+- หน้าโหลดของเวอร์ชันเว็บอยู่ที่ `web/shell.html`
 - ดูภาพแบบเดียวกับเวอร์ชันเว็บบนเดสก์ท็อป: `godot --path . --rendering-method gl_compatibility -- --web-profile`

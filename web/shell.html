@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#06101f">
+<title>$GODOT_PROJECT_NAME</title>
+<style>
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+body { background: #06101f; color: #e8f4fb; overflow: hidden; touch-action: none; }
+#canvas { display: block; }
+#canvas:focus { outline: none; }
+#boot {
+	position: fixed; inset: 0; z-index: 2;
+	display: flex; flex-direction: column; justify-content: flex-end;
+	padding: 0 max(8vw, env(safe-area-inset-left)) max(11vh, 40px);
+	font-family: "Leelawadee UI", "Noto Sans Thai", "Thonburi", system-ui, sans-serif;
+	background:
+		linear-gradient(to top, #0c1d33 0 16%, transparent 46%),
+		radial-gradient(60% 26% at 66% 22%, rgba(60, 235, 160, .38), transparent 72%),
+		radial-gradient(46% 20% at 30% 30%, rgba(70, 160, 240, .26), transparent 72%),
+		#06101f;
+	transition: opacity .5s;
+}
+#boot.done { opacity: 0; pointer-events: none; }
+#boot h1 { margin: 0 0 22px; font-size: clamp(26px, 5.4vw, 52px); line-height: 1.1; font-weight: 700; letter-spacing: .01em; }
+#track { height: 4px; max-width: 560px; background: rgba(190, 225, 245, .18); border-radius: 2px; overflow: hidden; }
+#bar { height: 100%; width: 100%; background: #6fe3ff; transform: scaleX(0); transform-origin: left; transition: transform .3s ease-out; }
+#row { display: flex; justify-content: space-between; gap: 16px; max-width: 560px; margin-top: 12px; font-size: 15px; line-height: 1.5; color: #a9c6d8; }
+#amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#boot.failed #track { display: none; }
+#boot.failed #row { color: #ffb9a8; }
+@media (prefers-reduced-motion: reduce) { #bar, #boot { transition: none; } }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas">เบราว์เซอร์นี้ไม่รองรับการแสดงเกม</canvas>
+<div id="boot" role="status">
+	<h1>Antarctic Snow Cruiser</h1>
+	<div id="track"><div id="bar"></div></div>
+	<div id="row"><span id="stage">กำลังดาวน์โหลดเกม</span><span id="amount"></span></div>
+</div>
+<noscript>เกมนี้ต้องเปิดใช้ JavaScript</noscript>
+<script>
+// The engine and game data are kept on the device under the build number, so returning players
+// skip the download. A new build uses a new cache and removes the old one.
+(function () {
+	const BUILD = '__BUILD__';
+	if (BUILD.startsWith('__') || !('caches' in window)) return;
+	const NAME = 'snow-cruiser-' + BUILD;
+	const plainFetch = window.fetch.bind(window);
+	caches.keys().then((keys) => keys.forEach((k) => {
+		if (k.startsWith('snow-cruiser-') && k !== NAME) caches.delete(k);
+	})).catch(() => {});
+	window.fetch = async function (input, init) {
+		const url = typeof input === 'string' ? input : (input.url || String(input));
+		if (!/\.(wasm|pck)(\?|$)/.test(url)) return plainFetch(input, init);
+		let cache = null;
+		try {
+			cache = await caches.open(NAME);
+			const hit = await cache.match(url);
+			if (hit) return hit;
+		} catch (e) { /* private mode or storage full: just download */ }
+		const res = await plainFetch(input, init);
+		if (cache && res.ok) cache.put(url, res.clone()).catch(() => {});
+		return res;
+	};
+})();
+</script>
+<script src="$GODOT_URL"></script>
+<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+(function () {
+	const boot = document.getElementById('boot');
+	const bar = document.getElementById('bar');
+	const stage = document.getElementById('stage');
+	const amount = document.getElementById('amount');
+	const DOWNLOAD_SHARE = 0.7;
+	const STAGES = ['กำลังเปิดเครื่องยนต์', 'กำลังสร้างทวีปแอนตาร์กติกา', 'กำลังประกอบรถ Snow Cruiser', 'กำลังเตรียมนักสำรวจ', 'เกือบพร้อมแล้ว'];
+	const show = (part) => { bar.style.transform = 'scaleX(' + part + ')'; };
+
+	function fail(text) {
+		boot.classList.add('failed');
+		stage.textContent = text;
+		amount.textContent = '';
+	}
+	window.bootStage = function (n) {
+		if (n >= 5) {
+			show(1);
+			boot.classList.add('done');
+			setTimeout(() => boot.remove(), 600);
+			return;
+		}
+		stage.textContent = STAGES[n];
+		amount.textContent = '';
+		show(DOWNLOAD_SHARE + (1 - DOWNLOAD_SHARE) * (n + 1) / 6);
+	};
+
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length) {
+		fail('เบราว์เซอร์นี้เปิดเกมไม่ได้ ลองใช้ Chrome หรือ Safari รุ่นล่าสุด (' + missing.join(', ') + ')');
+		return;
+	}
+	new Engine(GODOT_CONFIG).startGame({
+		onProgress: function (current, total) {
+			if (!(current > 0 && total > 0)) return;
+			const part = Math.min(1, current / total);
+			show(part * DOWNLOAD_SHARE);
+			if (part < 1) {
+				amount.textContent = Math.round(part * 100) + '%';
+			} else {
+				stage.textContent = STAGES[0];
+				amount.textContent = '';
+			}
+		},
+	}).catch(function (err) {
+		console.error(err);
+		fail('โหลดเกมไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วรีเฟรชหน้านี้');
+	});
+})();
+</script>
+</body>
+</html>

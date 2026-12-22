@@ -10,19 +10,31 @@ var _remote_avatars: Dictionary = {} # player_id -> { root, anim_player, label, 
 var _human_scene: PackedScene
 var _ui_bold_font: Font
 
+func _boot_stage(stage: int) -> void:
+	# Tells the web loading page (web/shell.html) how far we are, then lets the browser draw it.
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.bootStage && window.bootStage(%d)" % stage)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
 func _ready() -> void:
+	# Built in steps so phones show progress instead of freezing on a finished progress bar.
+	get_viewport().disable_3d = true # nothing worth drawing until the scene is complete
+	await _boot_stage(1)
 	_human_scene = load("res://assets/models/explorer_human.glb")
 	_ui_bold_font = load("res://assets/fonts/ui_bold.ttf")
 
 	world = AntarcticWorld.new()
 	world.name = "AntarcticWorld"
 	add_child(world)
+	await _boot_stage(2)
 
 	cruiser = SnowCruiser.new()
 	cruiser.name = "SnowCruiser"
 	cruiser.world_ref = world
 	add_child(cruiser)
 	world.cruiser = cruiser
+	await _boot_stage(3)
 
 	player = PlayerController.new()
 	player.name = "ExplorerPlayer"
@@ -44,6 +56,9 @@ func _ready() -> void:
 	NetworkManager.room_joined.connect(_on_coop_room_joined)
 	NetworkManager.room_left.connect(_clear_remote_avatars)
 	NetworkManager.state_synced.connect(_on_coop_state_synced)
+	await _boot_stage(4)
+	get_viewport().disable_3d = false
+	await _boot_stage(5)
 
 func _reset_entities_to_alpha() -> void:
 	var start_y := world.get_terrain_height(0.0, 0.0)

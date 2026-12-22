@@ -63,7 +63,7 @@ jobs:
           custom_features=""
           export_filter="all_resources"
           include_filter=""
-          exclude_filter="server/*, tools/*, *.bat, README.md, .github/*, assets/models/boulder_01/boulder_01.gltf, assets/fonts/tahoma*.ttf, assets/fonts/ui_semilight.ttf, assets/pbr/metal_plate/diff.jpg, assets/pbr/rock_face_03/rough.jpg, assets/pbr/snow_02/rough.jpg, assets/textures/cruiser_hull.png, assets/textures/frost_overlay.png, assets/textures/ice_*.png, assets/textures/rock_*.png, assets/textures/snow_*.png, assets/textures/station_metal.png, assets/textures/tire_tread.png"
+          exclude_filter="server/*, tools/*, *.bat, README.md, .github/*, assets/models/*/*.gltf, assets/models/*/textures/*_arm_1k.jpg, assets/pbr/*/rough.jpg, assets/fonts/tahoma*.ttf, assets/fonts/ui_semilight.ttf, assets/pbr/metal_plate/diff.jpg, assets/textures/cruiser_hull.png, assets/textures/frost_overlay.png, assets/textures/ice_*.png, assets/textures/rock_*.png, assets/textures/snow_*.png, assets/textures/station_metal.png, assets/textures/tire_tread.png"
           export_path="web_build/index.html"
           patches=PackedStringArray()
           encryption_include_filters=""
@@ -82,7 +82,7 @@ jobs:
           vram_texture_compression/for_desktop=true
           vram_texture_compression/for_mobile=true
           html/export_icon=true
-          html/custom_html_shell=""
+          html/custom_html_shell="res://web/shell.html"
           html/head_include="<style>html,body,canvas{touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none;}</style>"
           html/canvas_resize_policy=2
           html/focus_canvas_on_start=true
@@ -102,6 +102,7 @@ jobs:
           mkdir -p web_build
           "$GODOT" --headless --path . --import
           "$GODOT" --headless --path . --export-release "Web" web_build/index.html
+          sed -i "s/__BUILD__/${GITHUB_SHA}/" web_build/index.html
           touch web_build/.nojekyll
           ls -lh web_build/
           test -s web_build/index.html

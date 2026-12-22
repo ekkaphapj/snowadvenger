@@ -7,7 +7,7 @@ extends SceneTree
 # Run it after changing get_terrain_height(), lakes, crevasses or the corridor in antarctic_world.gd.
 # Fine spacing where people drive and walk, coarser out on the mountains.
 
-const MAP_SIZE := Vector2i(512, 2304)
+const MAP_SIZE := Vector2i(336, 1472)
 
 var world # untyped: autoloads are not ready when this script is compiled
 
@@ -34,7 +34,7 @@ func _columns() -> PackedFloat32Array:
 	var x := 0.0
 	while x < world.TERRAIN_X_HALF:
 		xs.append(x)
-		x += 3.4 if x < 85.0 else (6.0 if x < 170.0 else 11.0)
+		x += 3.8 if x < 80.0 else (7.0 if x < 170.0 else 12.0)
 	xs.append(world.TERRAIN_X_HALF)
 	var out := PackedFloat32Array()
 	for i in range(xs.size() - 1, 0, -1):
@@ -46,7 +46,7 @@ func _bake_chunk(c: int) -> int:
 	var xs := _columns()
 	var length: float = (world.TERRAIN_Z_NORTH - world.TERRAIN_Z_SOUTH) / world.TERRAIN_CHUNKS
 	var z0: float = world.TERRAIN_Z_NORTH - c * length
-	var rows := int(ceil(length / 3.6))
+	var rows := int(ceil(length / 4.0))
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(0)
@@ -105,8 +105,8 @@ func _bake_map() -> void:
 		for ix in range(sx):
 			h[iz * sx + ix] = world.get_terrain_height(-world.TERRAIN_X_HALF + (ix + 0.5) * step.x, z)
 	# Openness: how high a point sits compared with its surroundings, at two scales.
-	var near := _blur(h, sx, sz, 4)
-	var far := _blur(h, sx, sz, 16)
+	var near := _blur(h, sx, sz, 3)
+	var far := _blur(h, sx, sz, 10)
 	var img := Image.create(sx, sz, false, Image.FORMAT_RGB8)
 	for iz in range(sz):
 		for ix in range(sx):
