@@ -937,7 +937,16 @@ func _update_hud() -> void:
 	_bar_hull.value = GameState.hull_integrity
 	_bar_engine.value = GameState.engine_integrity
 	_bar_tires.value = GameState.tire_integrity
-	_hud_radar_panel.visible = (GameState.player_mode == GameState.PlayerMode.DRIVING)
+	# In first person the dashboard already shows speed and navigation, so keep the windshield clear.
+	var driving := GameState.player_mode == GameState.PlayerMode.DRIVING
+	var at_wheel := driving and GameState.camera_view == GameState.CameraView.FIRST_PERSON and not GameState.mobile_controls_enabled
+	_hud_radar_panel.visible = driving and not at_wheel
+	_mode_panel.visible = not at_wheel and not GameState.mobile_controls_enabled
+	if not GameState.mobile_controls_enabled:
+		_vit_panel.pivot_offset = Vector2(0.0, _vit_panel.size.y)
+		_vit_panel.scale = Vector2.ONE * (0.72 if at_wheel else 1.0)
+	else:
+		_vit_panel.pivot_offset = Vector2.ZERO
 
 	_lbl_cargo_summary.text = "อาหาร: %d | อะไหล่: %d | ยาง: %d | ยา: %d | พลุ: %d | หนัก: %.0f กก." % [
 		GameState.food, GameState.spare_parts, GameState.spare_tires,

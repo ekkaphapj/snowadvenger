@@ -25,7 +25,9 @@ var _radar_vp: SubViewport
 var steering_wheel_node: Node3D
 var heater_glow_mat: StandardMaterial3D
 var stove_fire_light: OmniLight3D
-var cockpit_led_mats: Array[StandardMaterial3D] = []
+var _cockpit_display: CockpitDisplay
+var _display_timer: float = 0.0
+var _mat_seat: StandardMaterial3D
 var wheels: Array[Node3D] = []
 var front_wheel_pivots: Array[Node3D] = []
 var spare_tire_meshes: Array[Node3D] = []
@@ -88,6 +90,7 @@ var _mat_led_amber: StandardMaterial3D
 var _mat_led_green: StandardMaterial3D
 var _mat_led_red: StandardMaterial3D
 
+const FP_PITCH_DEG: float = -7.0 # resting view: road in the middle, instruments along the bottom edge
 const DECK1_Y: float = 1.28
 const DECK2_Y: float = 3.85
 
@@ -110,7 +113,7 @@ func _ready() -> void:
 	GameState.camera_view_changed.connect(func(v):
 		if GameState.player_mode == GameState.PlayerMode.DRIVING:
 			cam_yaw_offset = 0.0
-			cam_pitch_deg = -7.0 if v == GameState.CameraView.FIRST_PERSON else 15.0
+			cam_pitch_deg = FP_PITCH_DEG if v == GameState.CameraView.FIRST_PERSON else 15.0
 	)
 	NetworkManager.driver_claim_result.connect(_on_driver_claim_result)
 	GameState.touch_interact_pressed.connect(_on_touch_exit_seat)
@@ -139,6 +142,14 @@ func _create_materials() -> void:
 	_mat_rubber.albedo_color = Color(0.05, 0.05, 0.055)
 	_mat_rubber.roughness = 0.9
 
+	_mat_seat = StandardMaterial3D.new()
+	_mat_seat.albedo_color = Color(0.15, 0.16, 0.18)
+	_mat_seat.roughness = 0.75
+	if leather_nor:
+		_mat_seat.normal_enabled = true
+		_mat_seat.normal_texture = leather_nor
+		_mat_seat.normal_scale = 0.6
+
 	_mat_canvas = StandardMaterial3D.new()
 	_mat_canvas.albedo_color = Color(0.36, 0.34, 0.24)
 	_mat_canvas.roughness = 0.95
@@ -150,10 +161,10 @@ func _create_materials() -> void:
 	_mat_tail_light.emission_energy_multiplier = 1.6
 
 	_mat_glass = StandardMaterial3D.new()
-	_mat_glass.albedo_color = Color(0.76, 0.88, 0.96, 0.12)
+	_mat_glass.albedo_color = Color(0.05, 0.09, 0.12, 0.07) # dark tint: stays clear when lamps or the sun hit it
+	_mat_glass.metallic_specular = 0.25
 	_mat_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_glass.roughness = 0.04
-	_mat_glass.metallic = 0.18
 	_mat_glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	_mat_dash_glow = StandardMaterial3D.new()
@@ -648,12 +659,14 @@ func _build_double_decker_hull_and_rooms() -> void:
 		_add_cyl(visual_root, 0.032, 15.2, Vector3(side * 2.14, 5.94, 0.4), _mat_rib_steel, Vector3(90, 0, 0))
 
 	# 3 Iconic Front Panoramic Clear Windshields on Upper Deck Cockpit (z = -7.65)!
-	for px in [-2.35, -0.82, 0.82, 2.35]:
-		_add_box(visual_root, Vector3(0.22, 2.05, 0.25), Vector3(px, DECK2_Y + 1.45, -7.62), _mat_hull_red, Vector3(-12, 0, 0))
+	for px: float in [-2.38, 2.38]:
+		_add_box(visual_root, Vector3(0.14, 2.05, 0.22), Vector3(px, DECK2_Y + 1.45, -7.62), _mat_hull_red, Vector3(-12, 0, 0))
+	for px: float in [-1.42, 1.42]:
+		_add_box(visual_root, Vector3(0.05, 2.0, 0.09), Vector3(px, DECK2_Y + 1.45, -7.62), _mat_dark_metal, Vector3(-12, 0, 0))
 	_add_box(visual_root, Vector3(4.70, 1.85, 0.08), Vector3(0.0, DECK2_Y + 1.45, -7.62), _mat_glass, Vector3(-12, 0, 0))
 	# White double speed stripes across cockpit brow
-	_add_box(visual_root, Vector3(5.02, 0.09, 0.35), Vector3(0.0, DECK2_Y + 0.45, -7.82), _mat_int_white)
-	_add_box(visual_root, Vector3(5.02, 0.07, 0.35), Vector3(0.0, DECK2_Y + 0.26, -7.82), _mat_int_white)
+	_add_box(visual_root, Vector3(5.02, 0.09, 0.35), Vector3(0.0, DECK2_Y + 0.19, -7.82), _mat_int_white)
+	_add_box(visual_root, Vector3(5.02, 0.07, 0.35), Vector3(0.0, DECK2_Y + 0.02, -7.82), _mat_int_white)
 
 	# Roof Rails, Antenna, Twin Exhausts, Headlight Housings & Crimson Roof Beacon
 	_add_box(visual_root, Vector3(0.08, 0.24, 14.5), Vector3(-2.15, 6.60, 0.6), _mat_dark_metal)
@@ -757,12 +770,7 @@ func _build_double_decker_hull_and_rooms() -> void:
 	# DECK 2 MECHANICAL CONSOLES, FURNITURE & SOLID COLLIDERS
 	# ==============================================================
 	# 2A. Upper Futuristic Sci-Fi Command Cockpit (Deck 2, z = -7.5 .. -3.85)
-	_build_scifi_cockpit_console(DECK2_Y)
-	for cx: float in [0.0, 1.38]:
-		_add_box(visual_root, Vector3(0.68, 0.14, 0.62), Vector3(cx, DECK2_Y + 0.48, -5.58), _mat_int_sofa)
-		_add_box(visual_root, Vector3(0.68, 0.78, 0.14), Vector3(cx, DECK2_Y + 0.88, -5.28), _mat_int_sofa)
-		_add_box(visual_root, Vector3(0.42, 0.20, 0.14), Vector3(cx, DECK2_Y + 1.34, -5.28), _mat_dark_metal)
-		_add_cyl(visual_root, 0.09, 0.45, Vector3(cx, DECK2_Y + 0.24, -5.58), _mat_dark_metal)
+	_build_cockpit(DECK2_Y)
 	_add_solid_box(2, -2.35, 2.35, -7.60, -6.25)
 
 	# 2B. Upper Navigation Chart Desk & Polar Telemetry Rack (Deck 2, z = -3.85 .. +1.25)
@@ -823,7 +831,7 @@ func _build_double_decker_hull_and_rooms() -> void:
 		{"y": 3.62, "z": 5.45, "col": Color(0.76, 0.94, 1.0), "e": 2.15, "sh": false},
 		{"y": 3.62, "z": 8.20, "col": Color(1.0, 0.78, 0.46), "e": 2.25, "sh": false},
 		# Deck 2 Lamps
-		{"y": 6.26, "z": -4.6, "col": Color(0.84, 0.94, 1.0), "e": 1.65, "sh": false},
+		{"y": 6.26, "z": -5.0, "col": Color(0.84, 0.94, 1.0), "e": 1.3, "sh": false, "strip": true},
 		{"y": 6.20, "z": -1.6, "col": Color(1.0, 0.80, 0.48), "e": 2.20, "sh": false},
 		{"y": 6.20, "z": 3.00, "col": Color(1.0, 0.74, 0.42), "e": 2.15, "sh": not is_web},
 		{"y": 6.20, "z": 6.55, "col": Color(1.0, 0.74, 0.40), "e": 2.10, "sh": false},
@@ -831,7 +839,12 @@ func _build_double_decker_hull_and_rooms() -> void:
 	for ld in lamp_defs:
 		var ly: float = ld["y"]
 		var lz: float = ld["z"]
-		_spawn_gltf(visual_root, "res://assets/models/hanging_industrial_lamp/hanging_industrial_lamp.gltf", Vector3(0.15, ly, lz), Vector3.ZERO, Vector3(0.55, 0.55, 0.55))
+		if ld.has("strip"):
+			# Flush ceiling light: a hanging lamp would swing in front of the cockpit view.
+			_add_box(visual_root, Vector3(1.3, 0.03, 0.10), Vector3(0.0, ly - 0.05, lz), _mat_int_white)
+			_add_box(visual_root, Vector3(1.2, 0.03, 0.05), Vector3(0.0, ly - 0.06, lz), _mat_dash_glow)
+		else:
+			_spawn_gltf(visual_root, "res://assets/models/hanging_industrial_lamp/hanging_industrial_lamp.gltf", Vector3(0.15, ly, lz), Vector3.ZERO, Vector3(0.55, 0.55, 0.55))
 		var cl := OmniLight3D.new()
 		cl.position = Vector3(0.15, ly - 0.35, lz)
 		cl.light_color = ld["col"]
@@ -857,128 +870,120 @@ func _build_double_decker_hull_and_rooms() -> void:
 		{"id": "bunk",            "deck": 2, "pos": Vector3(-0.8, DECK2_Y + 0.8, 6.55),  "radius": 2.2},
 	]
 
-func _build_scifi_cockpit_console(base_y: float) -> void:
-	var mat_console := StandardMaterial3D.new()
-	mat_console.albedo_color = Color(0.09, 0.11, 0.14)
-	mat_console.metallic = 0.72
-	mat_console.roughness = 0.34
+func _sweep_dash(profile: PackedVector2Array, half_width: float, with_uv: bool) -> ArrayMesh:
+	# Sweeps a (z, y) profile sideways along a gentle arc that wraps around the driver.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 28
+	for p in range(profile.size() - 1):
+		st.set_smooth_group(p)
+		for i in range(segs):
+			var q: Array[Vector3] = []
+			var uv: Array[Vector2] = []
+			for c in [[i, p], [i + 1, p], [i, p + 1], [i + 1, p + 1]]:
+				var u := float(c[0]) / segs
+				var x := lerpf(-half_width, half_width, u)
+				q.append(Vector3(x, profile[c[1]].y, profile[c[1]].x + 0.10 * x * x))
+				uv.append(Vector2(u, float(c[1]) / (profile.size() - 1)))
+			for v in [0, 1, 2, 1, 3, 2]:
+				if with_uv:
+					st.set_uv(uv[v])
+				st.add_vertex(q[v])
+	st.generate_normals()
+	return st.commit()
 
-	var mat_cyan := StandardMaterial3D.new()
-	mat_cyan.albedo_color = Color(0.16, 0.92, 1.0)
-	mat_cyan.emission_enabled = true
-	mat_cyan.emission = Color(0.12, 0.88, 1.0)
-	mat_cyan.emission_energy_multiplier = 2.0
+func _add_pad(size: Vector3, pos: Vector3, rot_deg: Vector3) -> void:
+	# Rounded upholstery: a capsule squeezed to the given size.
+	var cap := CapsuleMesh.new()
+	cap.radius = size.x * 0.5
+	cap.height = maxf(size.y, size.x)
+	cap.radial_segments = 20
+	cap.rings = 5
+	var mi := MeshInstance3D.new()
+	mi.mesh = cap
+	mi.material_override = _mat_seat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.scale = Vector3(1.0, 1.0, size.z / size.x)
+	visual_root.add_child(mi)
 
-	var mat_emerald := StandardMaterial3D.new()
-	mat_emerald.albedo_color = Color(0.20, 1.0, 0.62)
-	mat_emerald.emission_enabled = true
-	mat_emerald.emission = Color(0.16, 0.95, 0.56)
-	mat_emerald.emission_energy_multiplier = 1.9
+func _build_cockpit(base_y: float) -> void:
+	var shell := StandardMaterial3D.new()
+	shell.albedo_color = Color(0.075, 0.085, 0.10)
+	shell.roughness = 0.62
+	shell.metallic = 0.1
+	var trim := StandardMaterial3D.new()
+	trim.albedo_color = Color(0.34, 0.37, 0.41)
+	trim.roughness = 0.32
+	trim.metallic = 0.7
+	var accent := StandardMaterial3D.new()
+	accent.albedo_color = Color(0.10, 0.45, 0.55)
+	accent.emission_enabled = true
+	accent.emission = Color(0.20, 0.80, 1.0)
+	accent.emission_energy_multiplier = 0.9
 
-	var mat_amber := StandardMaterial3D.new()
-	mat_amber.albedo_color = Color(1.0, 0.72, 0.16)
-	mat_amber.emission_enabled = true
-	mat_amber.emission = Color(1.0, 0.65, 0.12)
-	mat_amber.emission_energy_multiplier = 1.9
+	# Low wraparound dashboard. Its top stays well under the driver's line of sight.
+	var dash := MeshInstance3D.new()
+	dash.mesh = _sweep_dash(PackedVector2Array([
+		Vector2(-7.62, 0.58), Vector2(-7.08, 0.74), Vector2(-7.00, 0.73), # cowl and brow over the glass
+		Vector2(-6.80, 0.43), Vector2(-6.80, 0.38), Vector2(-6.98, 0.30), Vector2(-7.10, 0.0),
+	]), 2.24, false)
+	dash.material_override = shell
+	dash.position.y = base_y
+	visual_root.add_child(dash)
+	var strip := MeshInstance3D.new()
+	strip.mesh = _sweep_dash(PackedVector2Array([Vector2(-6.796, 0.412), Vector2(-6.796, 0.400)]), 2.20, false)
+	strip.material_override = accent
+	strip.position.y = base_y
+	visual_root.add_child(strip)
 
-	var mat_red_led := StandardMaterial3D.new()
-	mat_red_led.albedo_color = Color(1.0, 0.22, 0.18)
-	mat_red_led.emission_enabled = true
-	mat_red_led.emission = Color(1.0, 0.18, 0.14)
-	mat_red_led.emission_energy_multiplier = 2.2
+	# One continuous instrument display set into the slope facing the driver
+	_radar_vp = SubViewport.new()
+	_radar_vp.size = Vector2i(1200, 200) if not GameState.is_mobile else Vector2i(900, 150)
+	_radar_vp.disable_3d = true
+	_radar_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_radar_vp)
+	_cockpit_display = CockpitDisplay.new()
+	_cockpit_display.size = Vector2(_radar_vp.size)
+	_radar_vp.add_child(_cockpit_display)
+	var screen := StandardMaterial3D.new()
+	screen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	screen.albedo_texture = _radar_vp.get_texture()
+	screen.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	var glass := MeshInstance3D.new()
+	glass.mesh = _sweep_dash(PackedVector2Array([Vector2(-6.972, 0.705), Vector2(-6.796, 0.441)]), 0.95, true)
+	glass.material_override = screen
+	glass.position.y = base_y
+	visual_root.add_child(glass)
 
-	cockpit_led_mats = [mat_cyan, mat_emerald, mat_amber, mat_red_led]
+	# Slim armrest with two levers between the seats
+	_add_box(visual_root, Vector3(0.22, 0.07, 0.62), Vector3(0.69, base_y + 0.56, -5.95), shell)
+	_add_box(visual_root, Vector3(0.10, 0.50, 0.40), Vector3(0.69, base_y + 0.28, -5.95), shell)
+	for lz: float in [-6.08, -5.88]:
+		_add_cyl(visual_root, 0.012, 0.13, Vector3(0.69, base_y + 0.65, lz), trim, Vector3(-14, 0, 0))
+		_add_cyl(visual_root, 0.026, 0.05, Vector3(0.69, base_y + 0.72, lz - 0.017), shell, Vector3(-14, 0, 0))
 
-	_add_box(visual_root, Vector3(4.35, 0.72, 0.92), Vector3(0.0, base_y + 0.38, -7.02), mat_console)
-	_add_box(visual_root, Vector3(4.32, 0.14, 0.65), Vector3(0.0, base_y + 0.82, -7.08), mat_console, Vector3(24, 0, 0))
-	_add_box(visual_root, Vector3(0.75, 0.72, 1.45), Vector3(-1.82, base_y + 0.44, -6.20), mat_console, Vector3(0, 18, 0))
-	_add_box(visual_root, Vector3(0.75, 0.72, 1.45), Vector3(1.82, base_y + 0.44, -6.20), mat_console, Vector3(0, -18, 0))
-	_add_box(visual_root, Vector3(4.28, 0.028, 0.04), Vector3(0.0, base_y + 0.75, -6.56), mat_cyan)
+	# Two bucket seats
+	for cx: float in [0.0, 1.38]:
+		_add_cyl(visual_root, 0.07, 0.40, Vector3(cx, base_y + 0.20, -5.52), trim)
+		_add_pad(Vector3(0.48, 0.62, 0.17), Vector3(cx, base_y + 0.46, -5.50), Vector3(94, 0, 0))
+		_add_pad(Vector3(0.46, 0.84, 0.17), Vector3(cx, base_y + 0.90, -5.20), Vector3(9, 0, 0))
+		_add_pad(Vector3(0.26, 0.30, 0.13), Vector3(cx, base_y + 1.38, -5.12), Vector3(9, 0, 0))
+		for side: float in [-1.0, 1.0]:
+			_add_pad(Vector3(0.12, 0.56, 0.17), Vector3(cx + side * 0.24, base_y + 0.52, -5.50), Vector3(94, 0, 0))
+			_add_pad(Vector3(0.12, 0.66, 0.20), Vector3(cx + side * 0.23, base_y + 0.86, -5.24), Vector3(9, 0, 0))
 
-	var radar_vp := SubViewport.new()
-	_radar_vp = radar_vp
-	radar_vp.size = Vector2i(256 if GameState.is_web else 384, 256 if GameState.is_web else 384)
-	radar_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	radar_vp.transparent_bg = false
-	add_child(radar_vp)
-
-	var radar_ctrl := RadarDisplay.new()
-	radar_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	radar_ctrl.position = Vector2.ZERO
-	radar_ctrl.size = Vector2(radar_vp.size.x, radar_vp.size.y)
-	radar_vp.add_child(radar_ctrl)
-
-	var mat_radar_screen := StandardMaterial3D.new()
-	mat_radar_screen.albedo_texture = radar_vp.get_texture()
-	mat_radar_screen.emission_enabled = true
-	mat_radar_screen.emission_texture = radar_vp.get_texture()
-	mat_radar_screen.emission_energy_multiplier = 1.45
-	mat_radar_screen.roughness = 0.08
-	mat_radar_screen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-
-	_add_box(visual_root, Vector3(0.72, 0.56, 0.10), Vector3(0.0, base_y + 1.00, -6.92), mat_console, Vector3(-24, 0, 0))
-	var radar_quad := MeshInstance3D.new()
-	var rqm := QuadMesh.new()
-	rqm.size = Vector2(0.64, 0.48)
-	radar_quad.mesh = rqm
-	radar_quad.material_override = mat_radar_screen
-	radar_quad.position = Vector3(0.0, base_y + 1.01, -6.86)
-	radar_quad.rotation_degrees = Vector3(-24, 0, 0)
-	visual_root.add_child(radar_quad)
-
-	var mat_left_scr := StandardMaterial3D.new()
-	mat_left_scr.albedo_color = Color(0.04, 0.16, 0.22)
-	mat_left_scr.emission_enabled = true
-	mat_left_scr.emission = Color(0.10, 0.72, 0.92)
-	mat_left_scr.emission_energy_multiplier = 1.15
-	_add_box(visual_root, Vector3(0.92, 0.44, 0.09), Vector3(-1.02, base_y + 0.96, -6.86), mat_console, Vector3(-22, 16, 0))
-	_add_box(visual_root, Vector3(0.84, 0.36, 0.04), Vector3(-1.00, base_y + 0.97, -6.82), mat_left_scr, Vector3(-22, 16, 0))
-	for bi in range(4):
-		_add_box(visual_root, Vector3(0.62 - bi * 0.08, 0.032, 0.02), Vector3(-1.02, base_y + 1.06 - bi * 0.065, -6.79), cockpit_led_mats[bi % 3], Vector3(-22, 16, 0))
-
-	var mat_right_scr := StandardMaterial3D.new()
-	mat_right_scr.albedo_color = Color(0.14, 0.10, 0.04)
-	mat_right_scr.emission_enabled = true
-	mat_right_scr.emission = Color(0.92, 0.58, 0.14)
-	mat_right_scr.emission_energy_multiplier = 1.05
-	_add_box(visual_root, Vector3(0.92, 0.44, 0.09), Vector3(1.02, base_y + 0.96, -6.86), mat_console, Vector3(-22, -16, 0))
-	_add_box(visual_root, Vector3(0.84, 0.36, 0.04), Vector3(1.00, base_y + 0.97, -6.82), mat_right_scr, Vector3(-22, -16, 0))
-	for bi in range(5):
-		var bar_h := 0.08 + float((bi * 37) % 10) * 0.018
-		_add_box(visual_root, Vector3(0.08, bar_h, 0.02), Vector3(0.76 + bi * 0.12, base_y + 0.91, -6.78), mat_emerald if bi < 3 else mat_amber, Vector3(-22, -16, 0))
-
-	for row in range(2):
-		for col in range(14):
-			var bx := -1.55 + col * 0.24
-			if absf(bx) < 0.24:
-				continue
-			var by := base_y + 0.78 + row * 0.06
-			var bz := -6.66 - row * 0.10
-			var m_led: StandardMaterial3D = cockpit_led_mats[(col + row * 2) % cockpit_led_mats.size()]
-			_add_box(visual_root, Vector3(0.09, 0.032, 0.06), Vector3(bx, by, bz), m_led, Vector3(24, 0, 0))
-
-	for s_i in range(6):
-		_add_box(visual_root, Vector3(0.08, 0.03, 0.08), Vector3(-1.58, base_y + 0.82, -6.45 + s_i * 0.16), cockpit_led_mats[s_i % 4])
-		_add_box(visual_root, Vector3(0.08, 0.03, 0.08), Vector3(1.58, base_y + 0.82, -6.45 + s_i * 0.16), cockpit_led_mats[(s_i + 1) % 4])
-	for tx in [0.56, 0.68]:
-		_add_cyl(visual_root, 0.022, 0.28, Vector3(tx, base_y + 0.88, -6.62), _mat_rim, Vector3(-18, 0, 0))
-		_add_box(visual_root, Vector3(0.09, 0.055, 0.06), Vector3(tx, base_y + 1.01, -6.58), mat_amber)
-
-	_add_box(visual_root, Vector3(3.4, 0.24, 0.55), Vector3(0.0, base_y + 2.30, -6.92), mat_console, Vector3(28, 0, 0))
-	for oc in range(10):
-		var ox := -1.25 + oc * 0.28
-		_add_box(visual_root, Vector3(0.09, 0.03, 0.05), Vector3(ox, base_y + 2.20, -6.78), cockpit_led_mats[oc % 4], Vector3(28, 0, 0))
-
+	# Steering yoke: open at the top so it never covers the display
 	steering_wheel_node = Node3D.new()
-	steering_wheel_node.position = Vector3(0.0, base_y + 0.80, -6.38)
-	steering_wheel_node.rotation_degrees = Vector3(22, 0, 0)
+	steering_wheel_node.position = Vector3(0.0, base_y + 0.55, -6.50)
+	steering_wheel_node.rotation_degrees = Vector3(-24, 0, 0)
 	visual_root.add_child(steering_wheel_node)
-	_add_box(steering_wheel_node, Vector3(0.56, 0.065, 0.055), Vector3(0.0, -0.06, 0.0), mat_console)
-	_add_box(steering_wheel_node, Vector3(0.075, 0.30, 0.06), Vector3(-0.27, 0.06, 0.0), mat_console, Vector3(0, 0, -8))
-	_add_box(steering_wheel_node, Vector3(0.075, 0.30, 0.06), Vector3(0.27, 0.06, 0.0), mat_console, Vector3(0, 0, 8))
-	_add_cyl(steering_wheel_node, 0.085, 0.06, Vector3(0.0, -0.04, 0.02), mat_cyan, Vector3(90, 0, 0))
-	_add_box(steering_wheel_node, Vector3(0.05, 0.04, 0.07), Vector3(-0.26, 0.12, 0.02), mat_amber)
-	_add_box(steering_wheel_node, Vector3(0.05, 0.04, 0.07), Vector3(0.26, 0.12, 0.02), mat_emerald)
+	_add_cyl(steering_wheel_node, 0.030, 0.30, Vector3(0.0, 0.0, -0.15), trim, Vector3(90, 0, 0))
+	_add_box(steering_wheel_node, Vector3(0.30, 0.045, 0.035), Vector3(0.0, -0.01, 0.0), shell)
+	_add_box(steering_wheel_node, Vector3(0.10, 0.075, 0.045), Vector3.ZERO, trim)
+	for side: float in [-1.0, 1.0]:
+		_add_cyl(steering_wheel_node, 0.021, 0.18, Vector3(side * 0.165, 0.03, 0.0), shell, Vector3(0, 0, side * 10))
+		_add_box(steering_wheel_node, Vector3(0.014, 0.05, 0.046), Vector3(side * 0.163, 0.02, 0.0), accent)
 
 func _build_exterior_details() -> void:
 	# --- Rear face: the side players look at for most of the drive ---
@@ -1035,10 +1040,12 @@ func _build_exterior_details() -> void:
 	_add_mesh(Scenery.snow_blanket(Vector2(1.3, 1.6), 0.20, 9), Vector3(-0.95, 7.88, 1.0))
 
 	# --- Front: bumper, grille and winch ---
-	_add_box(visual_root, Vector3(4.6, 0.30, 0.30), Vector3(0.0, 1.18, -8.62), _mat_dark_metal)
+	_add_box(visual_root, Vector3(4.4, 0.26, 0.26), Vector3(0.0, 1.36, -8.50), _mat_dark_metal)
+	for side: float in [-1.0, 1.0]:
+		_add_box(visual_root, Vector3(0.20, 0.20, 1.6), Vector3(side * 1.5, 1.34, -7.75), _mat_dark_metal)
 	for i in range(7):
 		_add_box(visual_root, Vector3(0.07, 0.62, 0.10), Vector3(-0.66 + i * 0.22, 2.12, -8.70), _mat_dark_metal)
-	_add_cyl(visual_root, 0.17, 0.9, Vector3(0.0, 1.45, -8.72), _mat_rim, Vector3(0, 0, 90))
+	_add_cyl(visual_root, 0.17, 0.9, Vector3(0.0, 1.60, -8.62), _mat_rim, Vector3(0, 0, 90))
 
 func _add_mesh(mesh: Mesh, pos: Vector3) -> void:
 	var mi := MeshInstance3D.new()
@@ -1112,7 +1119,7 @@ func _update_interior_visibility() -> void:
 	_interior_root.visible = show
 	for g in _glass_root.get_children():
 		g.material_override = _mat_glass if show else _mat_glass_ext
-	_radar_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if show else SubViewport.UPDATE_DISABLED
+	_display_timer = 0.0
 
 func set_exterior_light(day_factor: float, sky_tint: Color) -> void:
 	_mat_glass_ext.set_shader_parameter("lamp_glow", lerpf(1.05, 0.22, day_factor))
@@ -1270,7 +1277,7 @@ func _on_player_mode_changed(new_mode: int) -> void:
 		GameState.cruiser_door_open = false
 		GameState.current_room_name = "ชั้น 2: ห้องขับรถ (กำลังขับ Snow Cruiser)"
 		cam_yaw_offset = 0.0
-		cam_pitch_deg = -7.0 if GameState.camera_view == GameState.CameraView.FIRST_PERSON else 15.0
+		cam_pitch_deg = FP_PITCH_DEG if GameState.camera_view == GameState.CameraView.FIRST_PERSON else 15.0
 
 func _on_driver_claim_result(accepted: bool, _notice: String) -> void:
 	# Someone else took the seat first: stand up again instead of steering a vehicle we do not control.
@@ -1511,6 +1518,11 @@ func _on_touch_lights() -> void:
 
 func _process(delta: float) -> void:
 	_update_interior_visibility()
+	_display_timer -= delta
+	if _interior_root.visible and _display_timer <= 0.0:
+		_display_timer = 0.05 # 20 updates a second is plenty for instruments
+		_cockpit_display.queue_redraw()
+		_radar_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	# Animate exterior boarding door!
 	if door_pivot:
 		var target_d := deg_to_rad(-108.0) if GameState.cruiser_door_open else 0.0
@@ -1538,6 +1550,8 @@ func _process(delta: float) -> void:
 
 	var pulse := 0.40 + 0.60 * pow(0.5 + 0.5 * sin(t_f * 4.5), 2.0)
 	beacon_light.light_energy = ((1.6 + 4.4 * pulse) if GameState.headlights_on else 0.5) * _lamp_strength
+	if _interior_root.visible and GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		beacon_light.light_energy *= 0.12 # the roof shields the people inside
 	var high_beam := GameState.is_night_time() or GameState.storm_intensity > 0.25 or GameState.time_of_day < 6.8 or GameState.time_of_day > 17.2
 	for hl in headlights:
 		hl.visible = GameState.headlights_on and (GameState.fuel > 0.05 or GameState.phase == GameState.Phase.TITLE)
@@ -1787,7 +1801,8 @@ func _update_camera(delta: float) -> void:
 
 	if GameState.camera_view == GameState.CameraView.FIRST_PERSON:
 		# Elevated 2nd-Deck Command Cockpit View!
-		var eye_pos := visual_root.to_global(Vector3(0.0, DECK2_Y + 1.38, -5.68))
+		camera.fov = 74.0
+		var eye_pos := visual_root.to_global(Vector3(0.0, DECK2_Y + 1.42, -5.70))
 		var fwd_dir := (-visual_root.global_transform.basis.z).rotated(visual_root.global_transform.basis.y, cam_yaw_offset)
 		var pitch_clamped := clampf(cam_pitch_deg, -24.0, 14.0)
 		var look_pt := eye_pos + fwd_dir * 24.0 + visual_root.global_transform.basis.y * (tan(deg_to_rad(pitch_clamped)) * 24.0)
@@ -1796,8 +1811,9 @@ func _update_camera(delta: float) -> void:
 			camera.look_at(look_pt, visual_root.global_transform.basis.y)
 		if not _mouse_dragging and absf(velocity_fwd) > 2.0:
 			cam_yaw_offset = lerpf(cam_yaw_offset, 0.0, delta * 2.0)
-			cam_pitch_deg = lerpf(cam_pitch_deg, -7.0, delta * 2.0)
+			cam_pitch_deg = lerpf(cam_pitch_deg, FP_PITCH_DEG, delta * 2.0)
 	else:
+		camera.fov = 64.0
 		if not _mouse_dragging and absf(velocity_fwd) > 2.0:
 			cam_yaw_offset = lerpf(cam_yaw_offset, 0.0, delta * 1.4)
 		var total_yaw := heading_rad + cam_yaw_offset

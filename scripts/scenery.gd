@@ -43,7 +43,16 @@ static func merge(parent: Node3D, meshes: Array[MeshInstance3D], merged_name: St
 				mat = mi.mesh.surface_get_material(s)
 			if not by_material.has(mat):
 				by_material[mat] = []
-			by_material[mat].append([mi.mesh, s, xf])
+			var part: Mesh = mi.mesh
+			var part_surface := s
+			if part is ArrayMesh and part.surface_get_array_index_len(s) == 0:
+				# SurfaceTool drops unindexed parts once an indexed one joins the same mesh.
+				var ix := SurfaceTool.new()
+				ix.create_from(part, s)
+				ix.index()
+				part = ix.commit()
+				part_surface = 0
+			by_material[mat].append([part, part_surface, xf])
 	var root := Node3D.new()
 	root.name = merged_name
 	parent.add_child(root)
