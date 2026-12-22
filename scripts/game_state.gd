@@ -229,6 +229,7 @@ func trigger_game_over(reason: String) -> void:
 	if phase == Phase.GAME_OVER or phase == Phase.VICTORY:
 		return
 	game_over_reason = reason
+	NetworkManager.save_user_progress(distance_traveled, false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	set_phase(Phase.GAME_OVER)
 
@@ -236,6 +237,7 @@ func trigger_victory() -> void:
 	if phase == Phase.VICTORY:
 		return
 	AudioManager.play_sfx("victory")
+	NetworkManager.save_user_progress(distance_traveled, true)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	set_phase(Phase.VICTORY)
 

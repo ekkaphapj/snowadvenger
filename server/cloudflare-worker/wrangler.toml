@@ -1,8 +1,14 @@
 name = "snow-cruiser-coop-d1"
 main = "src/index.js"
-compatibility_date = "2025-01-01"
+compatibility_date = "2026-01-01"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
 
 [[d1_databases]]
 binding = "DB"
-database_name = "snow_cruiser_coop"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_name = "snow-cruiser-coop"
+database_id = "7b9c13da-37e6-4559-b891-d0fa3105b509"

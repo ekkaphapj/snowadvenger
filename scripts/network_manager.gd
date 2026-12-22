@@ -1,5 +1,8 @@
 extends Node
 
+signal auth_succeeded(user: Dictionary)
+signal auth_failed(msg: String)
+signal auth_logged_out
 signal room_joined(code: String, is_host: bool)
 signal room_left
 signal room_error(msg: String)
@@ -8,11 +11,19 @@ signal driver_claim_result(accepted: bool, notice: String)
 signal health_checked(ok: bool, msg: String)
 
 const CONFIG_PATH := "user://mp_config.cfg"
+const DEFAULT_SERVER_URL := "https://snow-cruiser-coop-d1.ekapap-j.workers.dev"
 const SYNC_INTERVAL := 0.28
 
-var server_url: String = ""
+var server_url: String = DEFAULT_SERVER_URL
 var player_id: String = ""
 var player_name: String = "Explorer"
+
+# Phone + 4-digit PIN Authentication State (Cloudflare D1)
+var is_logged_in: bool = false
+var user_phone: String = ""
+var saved_phone: String = ""
+var user_best_distance: float = 0.0
+var user_wins: int = 0
 
 var is_multiplayer: bool = false
 var is_host: bool = false
@@ -28,13 +39,11 @@ var remote_players: Array = []
 
 var _sync_http: HTTPRequest
 var _action_http: HTTPRequest
-var _lobby_http: HTTPRequest
 var _sync_busy: bool = false
 var _action_busy: bool = false
 var _sync_timer: float = 0.0
 var _action_queue: Array[Dictionary] = []
 
-# Latest local pose pushed by PlayerController / SnowCruiser each frame
 var local_pose: Dictionary = {
 	"mode": 0, "lx": 0.65, "ly": 1.28, "lz": 0.10,
 	"wx": 7.4, "wy": 0.0, "wz": 1.0, "yaw": 0.0,
@@ -54,16 +63,17 @@ func _ready() -> void:
 	add_child(_action_http)
 	_action_http.request_completed.connect(_on_action_completed)
 
-	_lobby_http = HTTPRequest.new()
-	_lobby_http.timeout = 10.0
-	add_child(_lobby_http)
-
 func _load_config() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(CONFIG_PATH) == OK:
-		server_url = str(cfg.get_value("mp", "server_url", "")).strip_edges()
+		var saved_u := str(cfg.get_value("mp", "server_url", "")).strip_edges()
+		if saved_u != "":
+			server_url = saved_u
 		player_name = str(cfg.get_value("mp", "player_name", "Explorer")).strip_edges()
 		player_id = str(cfg.get_value("mp", "player_id", "")).strip_edges()
+		saved_phone = str(cfg.get_value("auth", "saved_phone", "")).strip_edges()
+	if server_url == "":
+		server_url = DEFAULT_SERVER_URL
 	if player_id == "":
 		var rng := RandomNumberGenerator.new()
 		rng.randomize()
@@ -75,14 +85,119 @@ func save_config() -> void:
 	cfg.set_value("mp", "server_url", server_url)
 	cfg.set_value("mp", "player_name", player_name)
 	cfg.set_value("mp", "player_id", player_id)
+	cfg.set_value("auth", "saved_phone", saved_phone)
 	cfg.save(CONFIG_PATH)
 
 func _clean_url(raw: String) -> String:
 	var u := raw.strip_edges()
+	if u == "":
+		u = DEFAULT_SERVER_URL
 	while u.ends_with("/"):
 		u = u.left(u.length() - 1)
 	return u
 
+func _digits_only(raw: String) -> String:
+	var out := ""
+	for i in range(raw.length()):
+		var ch := raw.substr(i, 1)
+		if ch >= "0" and ch <= "9":
+			out += ch
+	return out
+
+# ==============================================================
+# AUTHENTICATION: PHONE NUMBER + 4-DIGIT PIN (Cloudflare D1)
+# ==============================================================
+func auth_login(phone_raw: String, pin_raw: String) -> void:
+	var phone := _digits_only(phone_raw)
+	var pin := pin_raw.strip_edges()
+	if phone.length() < 9 or phone.length() > 15:
+		auth_failed.emit("กรุณากรอกเบอร์โทรศัพท์ 9-15 หลัก (เช่น 0812345678)")
+		return
+	if pin.length() != 4 or _digits_only(pin).length() != 4:
+		auth_failed.emit("กรุณากรอกรหัส PIN ตัวเลข 4 หลักเท่านั้น")
+		return
+
+	var u := _clean_url(server_url)
+	var req := HTTPRequest.new()
+	req.timeout = 10.0
+	add_child(req)
+	req.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
+		req.queue_free()
+		var parsed = JSON.parse_string(body.get_string_from_utf8())
+		if code == 200 and typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
+			_apply_auth_user(parsed.get("user", {}))
+		else:
+			var msg := str(parsed.get("error", "เข้าสู่ระบบไม่สำเร็จ (HTTP %d)" % code)) if typeof(parsed) == TYPE_DICTIONARY else ("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (HTTP %d)" % code)
+			auth_failed.emit(msg)
+	)
+	var payload := JSON.stringify({"phone": phone, "pin": pin})
+	var err := req.request(u + "/api/auth/login", ["Content-Type: application/json"], HTTPClient.METHOD_POST, payload)
+	if err != OK:
+		req.queue_free()
+		auth_failed.emit("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ Cloudflare D1 ได้")
+
+func auth_register(phone_raw: String, pin_raw: String, display_name_raw: String) -> void:
+	var phone := _digits_only(phone_raw)
+	var pin := pin_raw.strip_edges()
+	var dname := display_name_raw.strip_edges()
+	if phone.length() < 9 or phone.length() > 15:
+		auth_failed.emit("กรุณากรอกเบอร์โทรศัพท์ 9-15 หลัก (เช่น 0812345678)")
+		return
+	if pin.length() != 4 or _digits_only(pin).length() != 4:
+		auth_failed.emit("กรุณากรอกรหัส PIN ตัวเลข 4 หลักเท่านั้น")
+		return
+
+	var u := _clean_url(server_url)
+	var req := HTTPRequest.new()
+	req.timeout = 10.0
+	add_child(req)
+	req.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
+		req.queue_free()
+		var parsed = JSON.parse_string(body.get_string_from_utf8())
+		if code == 200 and typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
+			_apply_auth_user(parsed.get("user", {}))
+		else:
+			var msg := str(parsed.get("error", "สมัครสมาชิกไม่สำเร็จ (HTTP %d)" % code)) if typeof(parsed) == TYPE_DICTIONARY else ("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (HTTP %d)" % code)
+			auth_failed.emit(msg)
+	)
+	var payload := JSON.stringify({"phone": phone, "pin": pin, "display_name": dname})
+	var err := req.request(u + "/api/auth/register", ["Content-Type: application/json"], HTTPClient.METHOD_POST, payload)
+	if err != OK:
+		req.queue_free()
+		auth_failed.emit("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ Cloudflare D1 ได้")
+
+func _apply_auth_user(u_dict: Dictionary) -> void:
+	is_logged_in = true
+	user_phone = str(u_dict.get("phone", ""))
+	saved_phone = user_phone
+	player_name = str(u_dict.get("display_name", "Explorer"))
+	player_id = "u_" + user_phone
+	user_wins = int(u_dict.get("expeditions_won", 0))
+	user_best_distance = float(u_dict.get("best_distance", 0.0))
+	save_config()
+	auth_succeeded.emit(u_dict)
+
+func auth_logout() -> void:
+	leave_room()
+	is_logged_in = false
+	user_phone = ""
+	auth_logged_out.emit()
+
+func save_user_progress(dist: float, won: bool) -> void:
+	if not is_logged_in or user_phone == "":
+		return
+	var u := _clean_url(server_url)
+	var req := HTTPRequest.new()
+	req.timeout = 8.0
+	add_child(req)
+	req.request_completed.connect(func(_r, _c, _h, _b): req.queue_free())
+	var payload := JSON.stringify({"phone": user_phone, "distance": dist, "won": won})
+	if req.request(u + "/api/auth/save_progress", ["Content-Type: application/json"], HTTPClient.METHOD_POST, payload) != OK:
+		req.queue_free()
+
+# ==============================================================
+# CO-OP MULTIPLAYER (Cloudflare D1)
+# ==============================================================
 func is_local_driver() -> bool:
 	if not is_multiplayer:
 		return true
@@ -96,7 +211,7 @@ func can_local_claim_driver() -> bool:
 func test_server(url_raw: String) -> void:
 	var u := _clean_url(url_raw)
 	if not u.begins_with("http://") and not u.begins_with("https://"):
-		health_checked.emit(false, "กรุณาใส่ URL ที่ขึ้นต้นด้วย https:// (เช่น https://snow-cruiser-coop-d1.xxx.workers.dev)")
+		health_checked.emit(false, "กรุณาใส่ URL ที่ขึ้นต้นด้วย https://")
 		return
 	server_url = u
 	save_config()
@@ -119,9 +234,6 @@ func test_server(url_raw: String) -> void:
 
 func create_room(url_raw: String, p_name: String) -> void:
 	var u := _clean_url(url_raw)
-	if u == "":
-		room_error.emit("กรุณาใส่ URL ของ Cloudflare Worker Server ก่อน")
-		return
 	server_url = u
 	player_name = p_name.strip_edges()
 	if player_name == "":
@@ -154,8 +266,8 @@ func create_room(url_raw: String, p_name: String) -> void:
 func join_room(url_raw: String, p_name: String, code_raw: String) -> void:
 	var u := _clean_url(url_raw)
 	var rc := code_raw.strip_edges().to_upper()
-	if u == "" or rc == "":
-		room_error.emit("กรุณากรอก URL ของ Server และรหัสห้อง 4 ตัวให้ครบ")
+	if rc == "":
+		room_error.emit("กรุณากรอกรหัสห้อง 4 ตัวก่อนกดเข้าร่วม")
 		return
 	server_url = u
 	player_name = p_name.strip_edges()
@@ -285,7 +397,6 @@ func _apply_snapshot(snap: Dictionary) -> void:
 		driver_id = str(r.get("driver_id", ""))
 		driver_name = str(r.get("driver_name", ""))
 
-		# Sync shared ship supplies, integrity, doors, heater & lights from D1 authoritative state!
 		if not is_local_driver():
 			GameState.fuel = float(r.get("fuel", GameState.fuel))
 			GameState.hull_integrity = float(r.get("hull", GameState.hull_integrity))
@@ -295,7 +406,6 @@ func _apply_snapshot(snap: Dictionary) -> void:
 			GameState.storm_intensity = float(r.get("storm_intensity", GameState.storm_intensity))
 			GameState.aurora_intensity = float(r.get("aurora_intensity", GameState.aurora_intensity))
 		else:
-			# Even while driving, crewmate repairs & refueling in Engine/Cargo Bay immediately heal the vehicle!
 			GameState.fuel = maxf(GameState.fuel, float(r.get("fuel", GameState.fuel)))
 			GameState.hull_integrity = maxf(GameState.hull_integrity, float(r.get("hull", GameState.hull_integrity)))
 			GameState.engine_integrity = maxf(GameState.engine_integrity, float(r.get("engine", GameState.engine_integrity)))

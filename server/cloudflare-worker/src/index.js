@@ -1,7 +1,6 @@
 /**
- * Antarctic Snow Cruiser Co-op Multiplayer Server (Cloudflare Workers + D1)
- * Supports 1 active driver + multiple crewmates walking inside the moving 2-story Snow Cruiser
- * to repair the engine, cook meals, rest in bunks, toggle bulkhead doors, and swap driving shifts!
+ * Antarctic Snow Cruiser Auth (Phone + 4-digit PIN) & Co-op Multiplayer Server
+ * Powered by Cloudflare Workers + Cloudflare D1 (SQLite)
  */
 
 const CORS_HEADERS = {
@@ -15,6 +14,26 @@ function json(data, status = 200) {
     status,
     headers: { "Content-Type": "application/json", ...CORS_HEADERS },
   });
+}
+
+function normalizePhone(raw) {
+  return String(raw || "").replace(/[^0-9]/g, "");
+}
+
+function isValidPhone(phone) {
+  return phone.length >= 9 && phone.length <= 15;
+}
+
+function isValidPin(pin) {
+  return /^\d{4}$/.test(String(pin || "").trim());
+}
+
+async function hashPin(salt, pin) {
+  const bytes = new TextEncoder().encode(`${salt}:${pin}:snow-cruiser-v1`);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 function makeRoomCode() {
@@ -39,7 +58,6 @@ async function fetchSnapshot(db, code, lastEventId = 0) {
   const now = Date.now();
   const staleCutoff = now - 25000;
 
-  // Clean up disconnected players
   await db
     .prepare("DELETE FROM players WHERE room_code = ? AND last_seen < ?")
     .bind(code, staleCutoff)
@@ -57,7 +75,6 @@ async function fetchSnapshot(db, code, lastEventId = 0) {
     .all();
   const players = playersRes.results || [];
 
-  // Auto-release driver seat if the driver disconnected
   if (room.driver_id && !players.some((p) => p.player_id === room.driver_id)) {
     await db
       .prepare("UPDATE rooms SET driver_id = '', driver_name = '', speed = 0.0, updated_at = ? WHERE code = ?")
@@ -95,10 +112,113 @@ export default {
 
     try {
       if (path === "/api/health" && request.method === "GET") {
-        return json({ ok: true, service: "snow-cruiser-coop-d1", time: Date.now() });
+        return json({ ok: true, service: "snow-cruiser-coop-d1", auth: "phone-pin4", time: Date.now() });
       }
 
-      // List active rooms updated within the last 30 minutes
+      // ==============================================================
+      // AUTH: PHONE NUMBER + 4-DIGIT PIN (Cloudflare D1)
+      // ==============================================================
+      if (path === "/api/auth/register" && request.method === "POST") {
+        const body = await request.json();
+        const phone = normalizePhone(body.phone);
+        const pin = String(body.pin || "").trim();
+        let displayName = String(body.display_name || "").trim().slice(0, 24);
+
+        if (!isValidPhone(phone)) {
+          return json({ ok: false, error: "กรุณากรอกเบอร์โทรศัพท์ 9-15 หลัก (เช่น 0812345678)" }, 400);
+        }
+        if (!isValidPin(pin)) {
+          return json({ ok: false, error: "กรุณากรอกรหัส PIN ตัวเลข 4 หลักเท่านั้น" }, 400);
+        }
+        if (!displayName) {
+          displayName = `Explorer-${phone.slice(-4)}`;
+        }
+
+        const existing = await db.prepare("SELECT phone FROM users WHERE phone = ?").bind(phone).first();
+        if (existing) {
+          return json({ ok: false, error: "เบอร์โทรนี้ลงทะเบียนไว้แล้ว กรุณากด 'เข้าสู่ระบบ'" }, 409);
+        }
+
+        const salt = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+        const pinHash = await hashPin(salt, pin);
+        const now = Date.now();
+
+        await db
+          .prepare(
+            "INSERT INTO users (phone, pin_hash, pin_salt, display_name, created_at, last_login) VALUES (?, ?, ?, ?, ?, ?)"
+          )
+          .bind(phone, pinHash, salt, displayName, now, now)
+          .run();
+
+        return json({
+          ok: true,
+          user: {
+            phone,
+            display_name: displayName,
+            expeditions_won: 0,
+            best_distance: 0,
+          },
+        });
+      }
+
+      if (path === "/api/auth/login" && request.method === "POST") {
+        const body = await request.json();
+        const phone = normalizePhone(body.phone);
+        const pin = String(body.pin || "").trim();
+
+        if (!isValidPhone(phone)) {
+          return json({ ok: false, error: "กรุณากรอกเบอร์โทรศัพท์ให้ถูกต้อง (9-15 หลัก)" }, 400);
+        }
+        if (!isValidPin(pin)) {
+          return json({ ok: false, error: "กรุณากรอกรหัส PIN ตัวเลข 4 หลัก" }, 400);
+        }
+
+        const user = await db
+          .prepare("SELECT phone, pin_hash, pin_salt, display_name, expeditions_won, best_distance FROM users WHERE phone = ?")
+          .bind(phone)
+          .first();
+
+        if (!user) {
+          return json({ ok: false, error: "ไม่พบเบอร์โทรนี้ในระบบ กรุณากด 'สมัครสมาชิกใหม่'" }, 404);
+        }
+
+        const checkHash = await hashPin(user.pin_salt, pin);
+        if (checkHash !== user.pin_hash) {
+          return json({ ok: false, error: "รหัส PIN 4 หลักไม่ถูกต้อง กรุณาลองอีกครั้ง" }, 401);
+        }
+
+        await db.prepare("UPDATE users SET last_login = ? WHERE phone = ?").bind(Date.now(), phone).run();
+
+        return json({
+          ok: true,
+          user: {
+            phone: user.phone,
+            display_name: user.display_name,
+            expeditions_won: user.expeditions_won,
+            best_distance: user.best_distance,
+          },
+        });
+      }
+
+      if (path === "/api/auth/save_progress" && request.method === "POST") {
+        const body = await request.json();
+        const phone = normalizePhone(body.phone);
+        const dist = Math.max(0, Number(body.distance || 0));
+        const won = body.won ? 1 : 0;
+        if (isValidPhone(phone)) {
+          await db
+            .prepare(
+              "UPDATE users SET best_distance = MAX(best_distance, ?), expeditions_won = expeditions_won + ?, last_login = ? WHERE phone = ?"
+            )
+            .bind(dist, won, Date.now(), phone)
+            .run();
+        }
+        return json({ ok: true });
+      }
+
+      // ==============================================================
+      // CO-OP MULTIPLAYER ROOMS (Cloudflare D1)
+      // ==============================================================
       if (path === "/api/rooms" && request.method === "GET") {
         const cutoff = Date.now() - 30 * 60 * 1000;
         const res = await db
@@ -114,7 +234,6 @@ export default {
         return json({ ok: true, rooms: res.results || [] });
       }
 
-      // Create new Co-op Expedition Room
       if (path === "/api/rooms/create" && request.method === "POST") {
         const body = await request.json();
         const playerId = String(body.player_id || crypto.randomUUID()).slice(0, 48);
@@ -127,17 +246,9 @@ export default {
           code = makeRoomCode();
         }
 
+        await db.prepare("INSERT INTO rooms (code, host_id, updated_at) VALUES (?, ?, ?)").bind(code, playerId, now).run();
         await db
-          .prepare(
-            `INSERT INTO rooms (code, host_id, updated_at) VALUES (?, ?, ?)`
-          )
-          .bind(code, playerId, now)
-          .run();
-
-        await db
-          .prepare(
-            `INSERT INTO players (room_code, player_id, name, mode, last_seen) VALUES (?, ?, ?, 0, ?)`
-          )
+          .prepare("INSERT INTO players (room_code, player_id, name, mode, last_seen) VALUES (?, ?, ?, 0, ?)")
           .bind(code, playerId, playerName, now)
           .run();
 
@@ -146,7 +257,6 @@ export default {
         return json({ ok: true, code, player_id: playerId, ...snap });
       }
 
-      // Join existing Co-op Room by code
       if (path === "/api/rooms/join" && request.method === "POST") {
         const body = await request.json();
         const code = String(body.code || "").trim().toUpperCase().slice(0, 8);
@@ -173,7 +283,6 @@ export default {
         return json({ ok: true, code, player_id: playerId, ...snap });
       }
 
-      // Sync player pose + (if driver) Snow Cruiser vehicle state
       const syncMatch = path.match(/^\/api\/rooms\/([A-Z0-9]+)\/sync$/i);
       if (syncMatch && request.method === "POST") {
         const code = syncMatch[1].toUpperCase();
@@ -202,16 +311,10 @@ export default {
                is_sleeping=excluded.is_sleeping, last_seen=excluded.last_seen`
           )
           .bind(
-            code,
-            playerId,
-            playerName,
+            code, playerId, playerName,
             Number(p.mode || 0),
-            Number(p.lx || 0),
-            Number(p.ly || 1.28),
-            Number(p.lz || 0),
-            Number(p.wx || 0),
-            Number(p.wy || 0),
-            Number(p.wz || 0),
+            Number(p.lx || 0), Number(p.ly || 1.28), Number(p.lz || 0),
+            Number(p.wx || 0), Number(p.wy || 0), Number(p.wz || 0),
             Number(p.yaw || 0),
             String(p.anim || "idle").slice(0, 16),
             String(p.room_name || "").slice(0, 64),
@@ -221,12 +324,10 @@ export default {
           )
           .run();
 
-        // Only the active driver (or host when no driver is seated) updates vehicle kinematics & weather
         const isDriver = room.driver_id === playerId;
         const isHostIdle = !room.driver_id && room.host_id === playerId;
         if ((isDriver || isHostIdle) && body.vehicle) {
           const v = body.vehicle;
-          // Driver can burn fuel and take terrain/avalanche damage, but never overwrite crewmate repairs upward unless damage occurred
           const nextFuel = Math.min(room.fuel, Math.max(0, Number(v.fuel ?? room.fuel)));
           const nextHull = Math.min(room.hull, Math.max(0, Number(v.hull ?? room.hull)));
           const nextEngine = Math.min(room.engine, Math.max(0, Number(v.engine ?? room.engine)));
@@ -241,22 +342,14 @@ export default {
                WHERE code=?`
             )
             .bind(
-              Number(v.vx ?? room.vx),
-              Number(v.vy ?? room.vy),
-              Number(v.vz ?? room.vz),
-              Number(v.heading ?? room.heading),
-              Number(v.speed ?? 0),
-              Number(v.pitch ?? 0),
-              Number(v.roll ?? 0),
-              nextFuel,
-              nextHull,
-              nextEngine,
-              nextTires,
+              Number(v.vx ?? room.vx), Number(v.vy ?? room.vy), Number(v.vz ?? room.vz),
+              Number(v.heading ?? room.heading), Number(v.speed ?? 0),
+              Number(v.pitch ?? 0), Number(v.roll ?? 0),
+              nextFuel, nextHull, nextEngine, nextTires,
               Number(v.weather ?? room.weather),
               Number(v.storm_intensity ?? room.storm_intensity),
               Number(v.aurora_intensity ?? room.aurora_intensity),
-              now,
-              code
+              now, code
             )
             .run();
         } else {
@@ -267,7 +360,6 @@ export default {
         return json({ ok: true, ...snap });
       }
 
-      // Authoritative Co-op Crew Actions (Driver Swap, Repair in Engine Bay, Cook, Sleep, Refuel, Doors!)
       const actMatch = path.match(/^\/api\/rooms\/([A-Z0-9]+)\/action$/i);
       if (actMatch && request.method === "POST") {
         const code = actMatch[1].toUpperCase();
@@ -336,10 +428,7 @@ export default {
             accepted = false;
             notice = "เสบียงอาหารในครัวหมดแล้ว!";
           } else {
-            await db
-              .prepare("UPDATE rooms SET food=food-1, updated_at=? WHERE code=?")
-              .bind(now, code)
-              .run();
+            await db.prepare("UPDATE rooms SET food=food-1, updated_at=? WHERE code=?").bind(now, code).run();
             notice = `🍲 ${playerName} ทำอาหารร้อนกินในห้องครัว (เสบียงเหลือ ${room.food - 1} ชุด)`;
             await addEvent(db, code, playerName, action, notice);
           }
@@ -373,10 +462,7 @@ export default {
             accepted = false;
             notice = "ชุดปฐมพยาบาลหมดแล้ว!";
           } else {
-            await db
-              .prepare("UPDATE rooms SET medkits=medkits-1, updated_at=? WHERE code=?")
-              .bind(now, code)
-              .run();
+            await db.prepare("UPDATE rooms SET medkits=medkits-1, updated_at=? WHERE code=?").bind(now, code).run();
             notice = `🩹 ${playerName} ใช้ชุดปฐมพยาบาลในห้องพยาบาล`;
             await addEvent(db, code, playerName, action, notice);
           }

@@ -8,6 +8,17 @@ var _font_bold: Font
 var _frost_rect: TextureRect
 var _crosshair: ColorRect
 var _title_panel: Control
+var _login_box: VBoxContainer
+var _play_menu_box: VBoxContainer
+var _login_phone_input: LineEdit
+var _login_pin_input: LineEdit
+var _login_name_row: VBoxContainer
+var _login_name_input: LineEdit
+var _login_btn_submit: Button
+var _login_btn_switch: Button
+var _login_status_lbl: Label
+var _login_is_register: bool = false
+var _lbl_user_welcome: Label
 var _btn_start: Button
 var _btn_coop: Button
 var _coop_modal: Control
@@ -90,6 +101,9 @@ func _ready() -> void:
 			_coop_status_lbl.text = ("✅ " if ok else "⚠️ ") + msg
 			_coop_status_lbl.add_theme_color_override("font_color", Color(0.38, 0.98, 0.65) if ok else Color(1.0, 0.50, 0.35))
 	)
+	NetworkManager.auth_succeeded.connect(_on_auth_succeeded)
+	NetworkManager.auth_failed.connect(_on_auth_failed)
+	NetworkManager.auth_logged_out.connect(_on_auth_logged_out)
 
 	_on_phase_changed(GameState.phase)
 
@@ -159,26 +173,102 @@ func _build_title_screen() -> void:
 	add_child(_title_panel)
 
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.82), Color(0.88, 0.68, 0.22, 0.78), 14, 28))
+	card.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.86), Color(0.88, 0.68, 0.22, 0.80), 14, 26))
 	card.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	card.position = Vector2(48, -395)
-	card.custom_minimum_size = Vector2(640, 345)
+	card.position = Vector2(48, -460)
+	card.custom_minimum_size = Vector2(610, 412)
 	_title_panel.add_child(card)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 12)
+	vb.add_theme_constant_override("separation", 10)
 	card.add_child(vb)
 
 	vb.add_child(_make_label("EXPEDITION 1939 • ANTARCTICA", 14, Color(0.95, 0.78, 0.32), true))
-	vb.add_child(_make_label("ANTARCTIC SNOW CRUISER", 38, Color(0.98, 0.99, 1.0), true))
-	vb.add_child(_make_label(
-		"สวมบทนักสำรวจขั้วโลก ณ ศูนย์วิจัย Alpha — เดินเข้าโรงเก็บเสบียงเพื่อขนน้ำมันและอาหาร\nเปิดประตูเดินเข้าไปใช้ชีวิตและขับรถ Snow Cruiser ข้ามทวีปแอนตาร์กติกา (สลับมุมมอง 1st / 3rd ได้ตลอดเวลา)",
-		15, Color(0.82, 0.90, 0.97)
-	))
+	vb.add_child(_make_label("ANTARCTIC SNOW CRUISER", 36, Color(0.98, 0.99, 1.0), true))
 
-	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 6)
-	vb.add_child(spacer)
+	# === PHONE + 4-DIGIT PIN LOGIN / REGISTER GATE (Cloudflare D1) ===
+	_login_box = VBoxContainer.new()
+	_login_box.add_theme_constant_override("separation", 8)
+	vb.add_child(_login_box)
+
+	_login_box.add_child(_make_label("🔐 เข้าสู่ระบบนักสำรวจด้วยเบอร์โทร + รหัส PIN 4 หลัก (Cloudflare D1)", 15, Color(0.55, 0.92, 1.0), true))
+
+	var phone_pin_row := HBoxContainer.new()
+	phone_pin_row.add_theme_constant_override("separation", 10)
+	_login_box.add_child(phone_pin_row)
+
+	var ph_col := VBoxContainer.new()
+	ph_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ph_col.add_theme_constant_override("separation", 4)
+	ph_col.add_child(_make_label("เบอร์โทรศัพท์:", 13, Color(0.92, 0.88, 0.62), true))
+	_login_phone_input = _make_line_edit("เช่น 0812345678", NetworkManager.saved_phone)
+	_login_phone_input.max_length = 15
+	_login_phone_input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_PHONE
+	ph_col.add_child(_login_phone_input)
+	phone_pin_row.add_child(ph_col)
+
+	var pin_col := VBoxContainer.new()
+	pin_col.custom_minimum_size = Vector2(180, 0)
+	pin_col.add_theme_constant_override("separation", 4)
+	pin_col.add_child(_make_label("รหัส PIN 4 หลัก:", 13, Color(0.92, 0.88, 0.62), true))
+	_login_pin_input = _make_line_edit("••••", "")
+	_login_pin_input.secret = true
+	_login_pin_input.max_length = 4
+	_login_pin_input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
+	_login_pin_input.text_submitted.connect(func(_t): _submit_auth())
+	pin_col.add_child(_login_pin_input)
+	phone_pin_row.add_child(pin_col)
+
+	_login_name_row = VBoxContainer.new()
+	_login_name_row.add_theme_constant_override("separation", 4)
+	_login_name_row.visible = false
+	_login_name_row.add_child(_make_label("ชื่อนักสำรวจที่แสดงในเกม (ไม่กรอกได้):", 13, Color(0.92, 0.88, 0.62), true))
+	_login_name_input = _make_line_edit("เช่น กัปตันต้น / Somchai", "")
+	_login_name_input.max_length = 24
+	_login_name_input.text_submitted.connect(func(_t): _submit_auth())
+	_login_name_row.add_child(_login_name_input)
+	_login_box.add_child(_login_name_row)
+
+	var auth_btn_row := HBoxContainer.new()
+	auth_btn_row.add_theme_constant_override("separation", 10)
+	_login_box.add_child(auth_btn_row)
+
+	_login_btn_submit = _make_button("  เข้าสู่ระบบ (Login)  >>  ", Color(0.14, 0.56, 0.38), 17)
+	_login_btn_submit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_login_btn_submit.pressed.connect(_submit_auth)
+	auth_btn_row.add_child(_login_btn_submit)
+
+	_login_btn_switch = _make_button("สมัครสมาชิกใหม่", Color(0.16, 0.36, 0.54), 15)
+	_login_btn_switch.pressed.connect(_toggle_auth_mode)
+	auth_btn_row.add_child(_login_btn_switch)
+
+	_login_status_lbl = _make_label("กรอกเบอร์โทรและ PIN 4 หลักเพื่อเข้าสู่เกม (สมาชิกใหม่กดปุ่ม 'สมัครสมาชิกใหม่')", 13, Color(0.76, 0.88, 0.96))
+	_login_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_login_box.add_child(_login_status_lbl)
+
+	# === PLAY MENU (UNLOCKED AFTER LOGIN!) ===
+	_play_menu_box = VBoxContainer.new()
+	_play_menu_box.add_theme_constant_override("separation", 10)
+	_play_menu_box.visible = false
+	vb.add_child(_play_menu_box)
+
+	var user_row := HBoxContainer.new()
+	user_row.add_theme_constant_override("separation", 10)
+	_play_menu_box.add_child(user_row)
+	_lbl_user_welcome = _make_label("👤 ยินดีต้อนรับ", 15, Color(0.45, 0.96, 0.72), true)
+	_lbl_user_welcome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var btn_logout := _make_button("ออกจากระบบ", Color(0.32, 0.22, 0.24), 13)
+	btn_logout.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		NetworkManager.auth_logout()
+	)
+	user_row.add_child(_lbl_user_welcome)
+	user_row.add_child(btn_logout)
+
+	_play_menu_box.add_child(_make_label(
+		"สวมบทนักสำรวจขั้วโลก ณ ศูนย์วิจัย Alpha — ขนน้ำมันและอาหารขึ้นรถ 2 ชั้น\nขับคนเดียวหรือร่วมทีมกับเพื่อนผลัดกันขับ ซ่อมเครื่องยนต์ และทำอาหารข้ามทวีปแอนตาร์กติกา",
+		14, Color(0.82, 0.90, 0.97)
+	))
 
 	_btn_start = _make_button("  กำลังเตรียมภูมิประเทศแอนตาร์กติกา...  ", Color(0.74, 0.16, 0.18), 19)
 	_btn_start.disabled = true
@@ -189,7 +279,7 @@ func _build_title_screen() -> void:
 		if not GameState.mobile_controls_enabled:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	)
-	vb.add_child(_btn_start)
+	_play_menu_box.add_child(_btn_start)
 
 	_btn_coop = _make_button("  👥 เล่นหลายคน (Co-op Crew • Cloudflare D1)  ", Color(0.12, 0.44, 0.56), 17)
 	_btn_coop.disabled = true
@@ -200,9 +290,58 @@ func _build_title_screen() -> void:
 			_coop_url_input.text = NetworkManager.server_url
 			_coop_modal.visible = true
 	)
-	vb.add_child(_btn_coop)
+	_play_menu_box.add_child(_btn_coop)
 
 	_build_coop_lobby_modal()
+
+func _toggle_auth_mode() -> void:
+	AudioManager.play_sfx("click")
+	_login_is_register = not _login_is_register
+	_login_name_row.visible = _login_is_register
+	if _login_is_register:
+		_login_btn_submit.text = "  ยืนยันสมัครสมาชิก (Register)  >>  "
+		_login_btn_switch.text = "มีบัญชีแล้ว? เข้าสู่ระบบ"
+		_login_status_lbl.text = "ตั้งเบอร์โทรและรหัส PIN 4 หลักใหม่ เพื่อบันทึกบัญชีลง Cloudflare D1"
+		_login_status_lbl.add_theme_color_override("font_color", Color(0.76, 0.90, 1.0))
+	else:
+		_login_btn_submit.text = "  เข้าสู่ระบบ (Login)  >>  "
+		_login_btn_switch.text = "สมัครสมาชิกใหม่"
+		_login_status_lbl.text = "กรอกเบอร์โทรและรหัส PIN 4 หลักเพื่อเข้าสู่เกม"
+		_login_status_lbl.add_theme_color_override("font_color", Color(0.76, 0.88, 0.96))
+
+func _submit_auth() -> void:
+	AudioManager.play_sfx("click")
+	_login_btn_submit.disabled = true
+	_login_status_lbl.text = "กำลังเชื่อมต่อ Cloudflare D1 เพื่อตรวจสอบบัญชี..."
+	_login_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
+	if _login_is_register:
+		NetworkManager.auth_register(_login_phone_input.text, _login_pin_input.text, _login_name_input.text)
+	else:
+		NetworkManager.auth_login(_login_phone_input.text, _login_pin_input.text)
+
+func _on_auth_succeeded(user: Dictionary) -> void:
+	_login_btn_submit.disabled = false
+	_login_pin_input.text = ""
+	_login_box.visible = false
+	_play_menu_box.visible = true
+	var dname := str(user.get("display_name", NetworkManager.player_name))
+	var ph := str(user.get("phone", NetworkManager.user_phone))
+	var wins := int(user.get("expeditions_won", 0))
+	var best := float(user.get("best_distance", 0.0))
+	_lbl_user_welcome.text = "👤 %s (%s) | ชนะ %d ครั้ง • สถิติ %.0f ม." % [dname, ph, wins, best]
+
+func _on_auth_failed(msg: String) -> void:
+	_login_btn_submit.disabled = false
+	_login_status_lbl.text = "⚠️ " + msg
+	_login_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.36))
+
+func _on_auth_logged_out() -> void:
+	_login_btn_submit.disabled = false
+	_login_pin_input.text = ""
+	_play_menu_box.visible = false
+	_login_box.visible = true
+	_login_status_lbl.text = "ออกจากระบบแล้ว — กรอกเบอร์โทรและ PIN 4 หลักเพื่อเข้าสู่ระบบใหม่"
+	_login_status_lbl.add_theme_color_override("font_color", Color(0.78, 0.88, 0.98))
 
 func _make_line_edit(placeholder: String, init_text: String = "") -> LineEdit:
 	var le := LineEdit.new()
@@ -288,7 +427,7 @@ func _build_coop_lobby_modal() -> void:
 	join_row.add_child(_coop_code_input)
 	join_row.add_child(btn_join)
 
-	_coop_status_lbl = _make_label("ตั้งค่า Server ฟรีได้ที่โฟลเดอร์ server/cloudflare-worker/deploy_cloudflare.bat", 13, Color(0.70, 0.84, 0.94))
+	_coop_status_lbl = _make_label("เชื่อมต่อเซิร์ฟเวอร์ Cloudflare D1 อัตโนมัติพร้อมใช้งานแล้ว! กด 'สร้างห้องใหม่' หรือกรอกรหัสเพื่อเข้าร่วม", 13, Color(0.55, 0.92, 0.78))
 	_coop_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(_coop_status_lbl)
 

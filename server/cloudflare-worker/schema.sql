@@ -1,4 +1,15 @@
--- Antarctic Snow Cruiser Co-op Multiplayer Schema (Cloudflare D1 / SQLite)
+-- Antarctic Snow Cruiser Auth + Co-op Multiplayer Schema (Cloudflare D1 / SQLite)
+
+CREATE TABLE IF NOT EXISTS users (
+    phone TEXT PRIMARY KEY,
+    pin_hash TEXT NOT NULL,
+    pin_salt TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    expeditions_won INTEGER NOT NULL DEFAULT 0,
+    best_distance REAL NOT NULL DEFAULT 0.0,
+    created_at INTEGER NOT NULL,
+    last_login INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS rooms (
     code TEXT PRIMARY KEY,
