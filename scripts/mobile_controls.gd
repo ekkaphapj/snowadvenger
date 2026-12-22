@@ -1,249 +1,337 @@
 extends Control
 class_name MobileControls
+## Touch controls and the compact phone/tablet HUD.
+## Every finger is tracked by its own index, so steering, pedals and camera work at the same time
+## (Button nodes only ever see the first finger).
 
-var _font_bold: Font
-var _joy_touch_id: int = -1
-var _look_touch_id: int = -1
-var _joy_center: Vector2 = Vector2(205, 710)
-var _joy_knob: Vector2 = Vector2(205, 710)
-const JOY_RADIUS: float = 132.0
+const JOY_RADIUS := 105.0
+const M := 16.0            # margin from the screen edge
+const PILL := Vector2(98, 58)
+const STEER_SIZE := Vector2(330, 140)
+const GAS_SIZE := Vector2(150, 176)
+const BRAKE_SIZE := Vector2(136, 140)
+const VITALS_SIZE := Vector2(256, 134)
 
-# Driving pedal / steer held states (so multi-touch steering + gas works 100% smoothly!)
-var _steer_left_held: bool = false
-var _steer_right_held: bool = false
-var _gas_held: bool = false
-var _rev_held: bool = false
+const C_BLUE := Color(0.10, 0.30, 0.47, 0.72)
+const C_GREEN := Color(0.10, 0.52, 0.31, 0.80)
+const C_RED := Color(0.68, 0.15, 0.15, 0.78)
+const C_ORANGE := Color(0.80, 0.44, 0.08, 0.88)
+const C_DARK := Color(0.04, 0.10, 0.17, 0.72)
 
-# Walking UI
-var _btn_interact: Button
-# Dedicated Driving Pedals & Steer Pads (10x easier on phones!)
-var _btn_steer_l: Button
-var _btn_steer_r: Button
-var _btn_gas: Button
-var _btn_rev: Button
-var _btn_exit_seat: Button
-
-# Large Easy-Tap Top Utility Pills
-var _btn_view: Button
-var _btn_lowgear: Button
-var _btn_heater: Button
-var _btn_lights: Button
-var _btn_flare: Button
-
-var _all_buttons: Array[Button] = []
+var prompt_banner: Control # tapping the on-screen prompt also interacts
+var _font: Font
+var _touches: Dictionary = {}  # finger index -> role
+var _pressed_zone: Dictionary = {} # finger index -> tapped button id
+var _zones: Dictionary = {}    # id -> {rect, label, col}
+var _steer_rect: Rect2
+var _pedal_gas: Rect2
+var _pedal_brake: Rect2
+var _joy_center := Vector2.ZERO
+var _joy_knob := Vector2.ZERO
+var _steer := 0.0
+var _pedal := 0
+var _was_driving := false
+var _styles: Dictionary = {}
 
 func _ready() -> void:
-	_font_bold = load("res://assets/fonts/ui_bold.ttf")
+	_font = load("res://assets/fonts/ui_bold.ttf")
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_build_buttons()
 	GameState.phase_changed.connect(func(_p): _update_visibility())
 	GameState.mobile_controls_toggled.connect(func(_e): _update_visibility())
 	_update_visibility()
 
-func _style_btn(bg: Color, border: Color, rad: int = 22) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(3)
-	sb.set_corner_radius_all(rad)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
-	return sb
-
-func _make_btn(txt: String, col: Color, anchor_preset: int, pos_off: Vector2, sz: Vector2, font_sz: int = 22) -> Button:
-	var b := Button.new()
-	b.text = txt
-	b.custom_minimum_size = sz
-	b.focus_mode = Control.FOCUS_NONE
-	if _font_bold:
-		b.add_theme_font_override("font", _font_bold)
-	b.add_theme_font_size_override("font_size", font_sz)
-	b.add_theme_color_override("font_color", Color(0.99, 0.99, 1.0))
-	b.add_theme_stylebox_override("normal", _style_btn(col, col.lightened(0.42)))
-	b.add_theme_stylebox_override("hover", _style_btn(col.lightened(0.14), Color(1, 1, 1)))
-	b.add_theme_stylebox_override("pressed", _style_btn(col.darkened(0.18), Color(1.0, 0.92, 0.42)))
-
-	b.set_anchors_preset(anchor_preset)
-	b.offset_left = pos_off.x
-	b.offset_top = pos_off.y
-	b.offset_right = pos_off.x + sz.x
-	b.offset_bottom = pos_off.y + sz.y
-	add_child(b)
-	_all_buttons.append(b)
-	return b
-
-func _build_buttons() -> void:
-	# === ON-FOOT BIG PRIMARY ACTION BUTTON (Bottom-Right — HUGE & Easy to Tap!) ===
-	_btn_interact = _make_btn("โต้ตอบ\n[E]", Color(0.84, 0.48, 0.10, 0.92), Control.PRESET_BOTTOM_RIGHT, Vector2(-280, -195), Vector2(250, 145), 24)
-	_btn_interact.pressed.connect(func(): GameState.touch_interact_pressed.emit())
-
-	# === DEDICATED DRIVING CONTROLS (HUGE Left/Right Steer Pads + Gas/Reverse Pedals!) ===
-	_btn_steer_l = _make_btn("<<\nซ้าย", Color(0.14, 0.36, 0.56, 0.88), Control.PRESET_BOTTOM_LEFT, Vector2(26, -195), Vector2(180, 160), 26)
-	_btn_steer_l.button_down.connect(func(): _steer_left_held = true)
-	_btn_steer_l.button_up.connect(func(): _steer_left_held = false)
-
-	_btn_steer_r = _make_btn(">>\nขวา", Color(0.14, 0.36, 0.56, 0.88), Control.PRESET_BOTTOM_LEFT, Vector2(222, -195), Vector2(180, 160), 26)
-	_btn_steer_r.button_down.connect(func(): _steer_right_held = true)
-	_btn_steer_r.button_up.connect(func(): _steer_right_held = false)
-
-	_btn_gas = _make_btn("คันเร่ง\nเดินหน้า", Color(0.14, 0.58, 0.34, 0.92), Control.PRESET_BOTTOM_RIGHT, Vector2(-225, -205), Vector2(198, 172), 26)
-	_btn_gas.button_down.connect(func(): _gas_held = true)
-	_btn_gas.button_up.connect(func(): _gas_held = false)
-
-	_btn_rev = _make_btn("เบรก /\nถอยหลัง", Color(0.76, 0.16, 0.16, 0.90), Control.PRESET_BOTTOM_RIGHT, Vector2(-415, -172), Vector2(174, 138), 22)
-	_btn_rev.button_down.connect(func(): _rev_held = true)
-	_btn_rev.button_up.connect(func(): _rev_held = false)
-
-	_btn_exit_seat = _make_btn("ลุกเดินในรถ", Color(0.76, 0.44, 0.10, 0.92), Control.PRESET_BOTTOM_RIGHT, Vector2(-225, -292), Vector2(198, 72), 20)
-	_btn_exit_seat.pressed.connect(func(): GameState.touch_interact_pressed.emit())
-
-	# === LARGE CLEAN UTILITY PILLS (Right Edge Mid/Top — Huge 20pt text, Zero Miss-Taps!) ===
-	_btn_view = _make_btn("1st / 3rd", Color(0.14, 0.42, 0.66, 0.88), Control.PRESET_TOP_RIGHT, Vector2(-162, 18), Vector2(144, 68), 20)
-	_btn_view.pressed.connect(func(): GameState.toggle_camera_view())
-
-	_btn_lights = _make_btn("ไฟ / ไฟฉาย", Color(0.24, 0.40, 0.58, 0.86), Control.PRESET_TOP_RIGHT, Vector2(-318, 18), Vector2(146, 68), 19)
-	_btn_lights.pressed.connect(func(): GameState.touch_lights_pressed.emit())
-
-	_btn_heater = _make_btn("ฮีตเตอร์", Color(0.66, 0.30, 0.12, 0.86), Control.PRESET_TOP_RIGHT, Vector2(-162, 98), Vector2(144, 64), 19)
-	_btn_heater.pressed.connect(func(): GameState.cycle_heater())
-
-	_btn_lowgear = _make_btn("เกียร์ต่ำ", Color(0.20, 0.48, 0.36, 0.86), Control.PRESET_TOP_RIGHT, Vector2(-318, 98), Vector2(146, 64), 19)
-	_btn_lowgear.pressed.connect(func():
-		GameState.touch_sprint_or_low_gear = not GameState.touch_sprint_or_low_gear
-		AudioManager.play_sfx("click")
-	)
-
-	_btn_flare = _make_btn("ยิงพลุ [F]", Color(0.80, 0.22, 0.14, 0.88), Control.PRESET_BOTTOM_RIGHT, Vector2(-415, -262), Vector2(174, 74), 20)
-	_btn_flare.pressed.connect(func(): GameState.touch_flare_pressed.emit())
-
 func _update_visibility() -> void:
-	visible = (GameState.phase == GameState.Phase.PLAYING and GameState.mobile_controls_enabled)
-	if not visible:
-		_joy_touch_id = -1
-		_look_touch_id = -1
-		_steer_left_held = false
-		_steer_right_held = false
-		_gas_held = false
-		_rev_held = false
-		GameState.touch_move = Vector2.ZERO
-		GameState.touch_brake = false
+	visible = GameState.phase == GameState.Phase.PLAYING and GameState.mobile_controls_enabled
+	_release_all()
 
-func _get_default_joy_center() -> Vector2:
-	var vs := get_viewport_rect().size
-	return Vector2(195.0, vs.y - 185.0)
+func _notification(what: int) -> void:
+	# A call or app switch can swallow the finger-up event: never leave the throttle stuck.
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_release_all()
 
-func _is_point_on_any_button(pt: Vector2) -> bool:
-	for b in _all_buttons:
-		if b and b.visible and b.get_global_rect().has_point(pt):
-			return true
-	return false
+func _release_all() -> void:
+	_touches.clear()
+	_pressed_zone.clear()
+	_steer = 0.0
+	_pedal = 0
+	GameState.touch_move = Vector2.ZERO
+	GameState.touch_brake = false
+
+func _driving() -> bool:
+	return GameState.player_mode == GameState.PlayerMode.DRIVING
+
+func _layout() -> void:
+	var vs := size
+	_zones.clear()
+	var x := vs.x - M - PILL.x
+	var step := PILL.x + 8.0
+	_zone("view", Rect2(Vector2(x, 12), PILL), "มุมมอง", C_BLUE)
+	_zone("lights", Rect2(Vector2(x - step, 12), PILL), "ไฟ เปิด" if GameState.headlights_on else "ไฟ ปิด", C_ORANGE if GameState.headlights_on else C_BLUE)
+	_zone("heater", Rect2(Vector2(x - step * 2.0, 12), PILL), "ฮีต %d" % GameState.heater_level, C_ORANGE if GameState.heater_level > 0 else C_BLUE)
+	if _driving():
+		_zone("flare", Rect2(Vector2(x, 78), PILL), "พลุ %d" % GameState.flares, C_RED)
+		_zone("low", Rect2(Vector2(x - step, 78), PILL), "เกียร์ต่ำ", C_ORANGE if GameState.touch_sprint_or_low_gear else C_BLUE)
+		_zone("exit", Rect2(Vector2(x - step * 2.0, 78), PILL), "ลุกจากที่", C_BLUE)
+		_steer_rect = Rect2(Vector2(M, vs.y - M - STEER_SIZE.y), STEER_SIZE)
+		_pedal_gas = Rect2(vs - Vector2(M, M) - GAS_SIZE, GAS_SIZE)
+		_pedal_brake = Rect2(Vector2(_pedal_gas.position.x - 10.0 - BRAKE_SIZE.x, vs.y - M - BRAKE_SIZE.y), BRAKE_SIZE)
+	else:
+		var sz := Vector2(196, 150)
+		_zone("interact", Rect2(vs - Vector2(M, M) - sz, sz), "", C_ORANGE if GameState.current_interact_visible else Color(0.16, 0.24, 0.33, 0.5))
+
+func _zone(id: String, r: Rect2, label: String, col: Color) -> void:
+	_zones[id] = {"rect": r, "label": label, "col": col}
+
+func _zone_at(pt: Vector2) -> String:
+	for id in _zones:
+		if (_zones[id]["rect"] as Rect2).grow(4.0).has_point(pt):
+			return id
+	return ""
 
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
-
-	var vs := get_viewport_rect().size
-	var driving := (GameState.player_mode == GameState.PlayerMode.DRIVING)
-
 	if event is InputEventScreenTouch:
-		var st := event as InputEventScreenTouch
-		if st.pressed:
-			if _is_point_on_any_button(st.position):
-				return
-			# When Walking: Left half = Huge Floating Analog Thumbstick!
-			if not driving and st.position.x < vs.x * 0.46 and st.position.y > vs.y * 0.24 and _joy_touch_id == -1:
-				_joy_touch_id = st.index
-				_joy_center = st.position
-				_joy_knob = st.position
-				GameState.touch_move = Vector2.ZERO
-			# Anywhere else open = Smooth Touch-Drag Camera Look!
-			elif _look_touch_id == -1:
-				_look_touch_id = st.index
+		if event.pressed:
+			_finger_down(event.index, event.position)
 		else:
-			if st.index == _joy_touch_id:
-				_joy_touch_id = -1
-				_joy_center = _get_default_joy_center()
-				_joy_knob = _joy_center
-				GameState.touch_move = Vector2.ZERO
-				GameState.touch_sprint_or_low_gear = false
-			elif st.index == _look_touch_id:
-				_look_touch_id = -1
-
+			_finger_up(event.index)
 	elif event is InputEventScreenDrag:
-		var sd := event as InputEventScreenDrag
-		if sd.index == _joy_touch_id and not driving:
-			var delta_v := sd.position - _joy_center
-			if delta_v.length() > JOY_RADIUS:
-				delta_v = delta_v.normalized() * JOY_RADIUS
-			_joy_knob = _joy_center + delta_v
-			var norm := Vector2(delta_v.x / JOY_RADIUS, -delta_v.y / JOY_RADIUS)
-			GameState.touch_move = norm
-			# Auto-sprint smoothly when thumb is pushed past 85% forward!
-			GameState.touch_sprint_or_low_gear = (norm.y > 0.85)
-		elif sd.index == _look_touch_id:
-			GameState.touch_look_delta += sd.relative * 1.25
+		_finger_move(event.index, event.position, event.relative)
+	# A real mouse (touch laptop or desktop test); mouse events made from touches are skipped.
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_finger_down(99, event.position)
+		else:
+			_finger_up(99)
+	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and _touches.has(99):
+		_finger_move(99, event.position, event.relative)
+
+func _finger_down(idx: int, pt: Vector2) -> void:
+	_layout()
+	var id := _zone_at(pt)
+	if id == "" and not _driving() and prompt_banner and prompt_banner.visible and prompt_banner.get_global_rect().has_point(pt):
+		id = "interact"
+	if id != "":
+		_touches[idx] = "tap"
+		_pressed_zone[idx] = id
+		_tap(id)
+		return
+	if _driving():
+		if _steer_rect.grow(26.0).has_point(pt):
+			_touches[idx] = "steer"
+			_set_steer(pt)
+			return
+		if _pedal_gas.merge(_pedal_brake).grow(14.0).has_point(pt) and (_pedal_gas.grow(14.0).has_point(pt) or _pedal_brake.grow(14.0).has_point(pt)):
+			_touches[idx] = "pedal"
+			_set_pedal(pt)
+			return
+	elif pt.x < size.x * 0.45 and pt.y > size.y * 0.32 and not _touches.values().has("joy"):
+		_touches[idx] = "joy"
+		_joy_center = pt
+		_joy_knob = pt
+		return
+	_touches[idx] = "look"
+
+func _finger_move(idx: int, pt: Vector2, rel: Vector2) -> void:
+	match _touches.get(idx, ""):
+		"steer":
+			_set_steer(pt)
+		"pedal":
+			_set_pedal(pt)
+		"joy":
+			var d := (pt - _joy_center).limit_length(JOY_RADIUS)
+			_joy_knob = _joy_center + d
+			var v := d / JOY_RADIUS
+			if v.length() < 0.12:
+				v = Vector2.ZERO
+			GameState.touch_move = Vector2(v.x, -v.y)
+			GameState.touch_sprint_or_low_gear = -v.y > 0.85
+		"look":
+			# Positions are in UI units, so undo the UI scale to keep the same turn per centimetre.
+			GameState.touch_look_delta += rel * 1.25 * get_window().content_scale_factor
+
+func _finger_up(idx: int) -> void:
+	match _touches.get(idx, ""):
+		"steer":
+			_steer = 0.0
+		"pedal":
+			_pedal = 0
+		"joy":
+			GameState.touch_move = Vector2.ZERO
+			GameState.touch_sprint_or_low_gear = false
+	_touches.erase(idx)
+	_pressed_zone.erase(idx)
+
+func _set_steer(pt: Vector2) -> void:
+	var v := clampf((pt.x - _steer_rect.get_center().x) / (_steer_rect.size.x * 0.34), -1.0, 1.0)
+	_steer = 0.0 if absf(v) < 0.10 else v
+
+func _set_pedal(pt: Vector2) -> void:
+	_pedal = 1 if pt.x > _pedal_gas.position.x - 5.0 else -1
+
+func _tap(id: String) -> void:
+	match id:
+		"view": GameState.toggle_camera_view()
+		"lights": GameState.touch_lights_pressed.emit()
+		"heater": GameState.cycle_heater()
+		"flare": GameState.touch_flare_pressed.emit()
+		"exit", "interact": GameState.touch_interact_pressed.emit()
+		"low":
+			GameState.touch_sprint_or_low_gear = not GameState.touch_sprint_or_low_gear
+			AudioManager.play_sfx("click")
 
 func _process(_delta: float) -> void:
 	if not visible:
 		return
-
-	var driving := (GameState.player_mode == GameState.PlayerMode.DRIVING)
-
-	# Switch cleanly between On-Foot Thumbstick/Interact vs Dedicated Driving Pedals & Steer Pads!
-	_btn_interact.visible = not driving
-	_btn_steer_l.visible = driving
-	_btn_steer_r.visible = driving
-	_btn_gas.visible = driving
-	_btn_rev.visible = driving
-	_btn_exit_seat.visible = driving
-	_btn_lowgear.visible = driving
-	_btn_flare.visible = driving
-
+	var driving := _driving()
+	if driving != _was_driving:
+		_was_driving = driving
+		_release_all()
+		GameState.touch_sprint_or_low_gear = false
 	if driving:
-		var steer_x := (-1.0 if _steer_left_held else 0.0) + (1.0 if _steer_right_held else 0.0)
-		var gas_y := (1.0 if _gas_held else 0.0) + (-1.0 if _rev_held else 0.0)
-		GameState.touch_move = Vector2(steer_x, gas_y)
-		# Pressing reverse while moving forward smoothly acts as brake!
-		GameState.touch_brake = (_rev_held and GameState.current_speed_kmh > 3.0)
-		_btn_lowgear.text = "เกียร์ต่ำ: เปิด" if GameState.touch_sprint_or_low_gear else "เกียร์ต่ำ"
-		var lg_col := Color(0.88, 0.54, 0.12, 0.94) if GameState.touch_sprint_or_low_gear else Color(0.20, 0.48, 0.36, 0.86)
-		_btn_lowgear.add_theme_stylebox_override("normal", _style_btn(lg_col, lg_col.lightened(0.35)))
-	else:
-		_steer_left_held = false
-		_steer_right_held = false
-		_gas_held = false
-		_rev_held = false
-		GameState.touch_brake = false
-		if _joy_touch_id == -1:
-			_joy_center = _get_default_joy_center()
-			_joy_knob = _joy_center
-
-		# Show crisp context action label right on the big golden button!
-		if GameState.current_interact_visible:
-			var short_lbl := GameState.current_interact_text.replace("[E] ", "")
-			if short_lbl.length() > 18:
-				short_lbl = short_lbl.substr(0, 18) + "..."
-			_btn_interact.text = "แตะเพื่อทำ:\n" + short_lbl
-			_btn_interact.add_theme_stylebox_override("normal", _style_btn(Color(0.92, 0.56, 0.08, 0.96), Color(1.0, 0.94, 0.55)))
-		else:
-			_btn_interact.text = "โต้ตอบ\n[E]"
-			_btn_interact.add_theme_stylebox_override("normal", _style_btn(Color(0.22, 0.32, 0.44, 0.65), Color(0.45, 0.62, 0.78, 0.7)))
-
-	_btn_heater.text = "ฮีตเตอร์ (%d)" % GameState.heater_level
-	_btn_lights.text = "ไฟ: เปิด" if GameState.headlights_on else "ไฟ: ปิด"
+		GameState.touch_move = Vector2(_steer, float(_pedal))
+		# Pressing reverse while rolling forward acts as the brake.
+		GameState.touch_brake = _pedal < 0 and GameState.current_speed_kmh > 3.0
+	elif not _touches.values().has("joy"):
+		_joy_center = Vector2(M + JOY_RADIUS + 22.0, size.y - M - JOY_RADIUS - 14.0)
+		_joy_knob = _joy_center
+	_layout()
 	queue_redraw()
 
+# ---------------------------------------------------------------- drawing
+
+func _style(col: Color, down: bool = false) -> StyleBoxFlat:
+	var key := [col, down]
+	if not _styles.has(key):
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = col.lightened(0.25) if down else col
+		sb.border_color = Color(1.0, 0.92, 0.5) if down else Color(col.lightened(0.5), 0.75)
+		sb.set_border_width_all(3 if down else 2)
+		sb.set_corner_radius_all(18)
+		_styles[key] = sb
+	return _styles[key]
+
+func _text(center: Vector2, txt: String, fs: int, max_w: float, col: Color = Color.WHITE) -> void:
+	while fs > 13 and _font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > max_w:
+		fs -= 1
+	var y := center.y + (_font.get_ascent(fs) - _font.get_descent(fs)) * 0.5
+	draw_string(_font, Vector2(center.x - max_w * 0.5, y), txt, HORIZONTAL_ALIGNMENT_CENTER, max_w, fs, col)
+
+func _arrow(c: Vector2, dir: Vector2, s: float, col: Color) -> void:
+	var n := dir.orthogonal()
+	draw_colored_polygon(PackedVector2Array([c + dir * s, c - dir * s * 0.6 + n * s, c - dir * s * 0.6 - n * s]), col)
+
 func _draw() -> void:
-	if not visible or GameState.player_mode == GameState.PlayerMode.DRIVING:
+	if not visible or _zones.is_empty():
 		return
-	# Huge crisp translucent polar thumbstick for effortless thumb walking!
-	draw_circle(_joy_center, JOY_RADIUS, Color(0.04, 0.11, 0.19, 0.48))
-	draw_arc(_joy_center, JOY_RADIUS, 0.0, TAU, 56, Color(0.42, 0.86, 1.0, 0.78), 4.0)
-	draw_arc(_joy_center, JOY_RADIUS * 0.45, 0.0, TAU, 36, Color(0.42, 0.86, 1.0, 0.28), 2.0)
-	draw_circle(_joy_knob, 54.0, Color(0.20, 0.78, 0.95, 0.84))
-	draw_arc(_joy_knob, 54.0, 0.0, TAU, 36, Color(0.95, 0.99, 1.0, 0.95), 3.0)
-	if _font_bold:
-		draw_string(_font_bold, _joy_center + Vector2(-46, JOY_RADIUS + 26), "เลื่อนเพื่อเดิน", HORIZONTAL_ALIGNMENT_CENTER, 92, 18, Color(0.86, 0.95, 1.0, 0.90))
+	for id in _zones:
+		var z: Dictionary = _zones[id]
+		var r: Rect2 = z["rect"]
+		draw_style_box(_style(z["col"], _pressed_zone.values().has(id)), r)
+		if id == "interact":
+			_draw_interact(r)
+		else:
+			_text(r.get_center(), z["label"], 21, r.size.x - 12.0)
+	_draw_status()
+	if _driving():
+		_draw_driving()
+	else:
+		var on := _touches.values().has("joy")
+		draw_circle(_joy_center, JOY_RADIUS, Color(0.04, 0.11, 0.19, 0.50 if on else 0.36))
+		draw_arc(_joy_center, JOY_RADIUS, 0.0, TAU, 56, Color(0.42, 0.86, 1.0, 0.75), 3.0, true)
+		draw_circle(_joy_knob, 46.0, Color(0.20, 0.78, 0.95, 0.85))
+		if not on:
+			_text(_joy_center, "เดิน", 22, 90.0, Color(0.02, 0.10, 0.16))
+
+func _draw_interact(r: Rect2) -> void:
+	if GameState.current_interact_visible:
+		_text(r.get_center() - Vector2(0, 14), "แตะ", 38, r.size.x - 20.0)
+		_text(r.get_center() + Vector2(0, 34), "โต้ตอบ", 22, r.size.x - 20.0, Color(1.0, 0.95, 0.75))
+	else:
+		_text(r.get_center(), "โต้ตอบ", 24, r.size.x - 20.0, Color(1, 1, 1, 0.55))
+
+func _draw_driving() -> void:
+	# Steering: one wide pad, slide the thumb left or right for more or less lock.
+	draw_style_box(_style(C_BLUE, _touches.values().has("steer")), _steer_rect)
+	var c := _steer_rect.get_center()
+	var reach := _steer_rect.size.x * 0.34
+	draw_line(c - Vector2(reach, 0), c + Vector2(reach, 0), Color(1, 1, 1, 0.22), 6.0)
+	_arrow(c - Vector2(reach + 22.0, 0), Vector2.LEFT, 24.0, Color(1, 1, 1, 1.0 if _steer < 0.0 else 0.6))
+	_arrow(c + Vector2(reach + 22.0, 0), Vector2.RIGHT, 24.0, Color(1, 1, 1, 1.0 if _steer > 0.0 else 0.6))
+	draw_circle(c + Vector2(_steer * (reach - 24.0), 0), 40.0, Color(0.20, 0.78, 0.95, 0.9))
+	_text(c + Vector2(_steer * (reach - 24.0), 0), "เลี้ยว", 21, 76.0, Color(0.02, 0.10, 0.16))
+
+	draw_style_box(_style(C_GREEN, _pedal > 0), _pedal_gas)
+	_arrow(_pedal_gas.get_center() - Vector2(0, 26), Vector2.UP, 30.0, Color.WHITE)
+	_text(_pedal_gas.get_center() + Vector2(0, 46), "เดินหน้า", 25, _pedal_gas.size.x - 14.0)
+	draw_style_box(_style(C_RED, _pedal < 0), _pedal_brake)
+	_arrow(_pedal_brake.get_center() - Vector2(0, 24), Vector2.DOWN, 24.0, Color.WHITE)
+	_text(_pedal_brake.get_center() + Vector2(0, 32), "เบรก / ถอย", 22, _pedal_brake.size.x - 12.0)
+
+	# The dashboard shows the speed in first person.
+	if GameState.camera_view != GameState.CameraView.FIRST_PERSON:
+		var p := Vector2((_steer_rect.end.x + _pedal_brake.position.x) * 0.5, size.y - 52.0)
+		if size.x < size.y:
+			p.y -= 150.0
+		draw_style_box(_style(C_DARK), Rect2(p - Vector2(62, 36), Vector2(124, 74)))
+		_text(p - Vector2(0, 10), "%.0f" % absf(GameState.current_speed_kmh), 38, 110.0)
+		_text(p + Vector2(0, 22), "กม./ชม.", 16, 110.0, Color(0.75, 0.9, 1.0))
+
+func _draw_status() -> void:
+	var o := Vector2(12, 12)
+	draw_style_box(_style(C_DARK), Rect2(o, VITALS_SIZE))
+	var left := [
+		["น้ำมัน", GameState.fuel / GameState.MAX_FUEL_TANK, Color(0.95, 0.68, 0.18)],
+		["แรง", GameState.crew_stamina / 100.0, Color(0.95, 0.85, 0.22)],
+		["อุ่น", GameState.crew_warmth / 100.0, Color(0.32, 0.78, 0.98)],
+		["อิ่ม", GameState.crew_hunger / 100.0, Color(0.94, 0.58, 0.24)],
+	]
+	var right := [
+		["เลือด", GameState.crew_health / 100.0, Color(0.28, 0.86, 0.48)],
+		["ตัวรถ", GameState.hull_integrity / 100.0, Color(0.78, 0.55, 0.92)],
+		["เครื่อง", GameState.engine_integrity / 100.0, Color(0.42, 0.78, 0.62)],
+		["ล้อ", GameState.tire_integrity / 100.0, Color(0.58, 0.70, 0.84)],
+	]
+	for i in 4:
+		_bar(o + Vector2(10, 9 + i * 25), left[i])
+		_bar(o + Vector2(134, 9 + i * 25), right[i])
+	_text(o + Vector2(VITALS_SIZE.x * 0.5, 120), "อาหาร %d  อะไหล่ %d  ยาง %d  ยา %d" % [GameState.food, GameState.spare_parts, GameState.spare_tires, GameState.medkits], 16, VITALS_SIZE.x - 16.0, Color(0.80, 0.91, 0.98))
+
+	# Where am I, how far to go.
+	var info := info_rect(size)
+	draw_style_box(_style(C_DARK), info)
+	_text(info.position + Vector2(info.size.x * 0.5, 18), GameState.current_room_name, 19, info.size.x - 20.0, Color(0.98, 0.86, 0.40))
+	# The pads cover part of the dashboard, so first-person driving repeats the speed up here.
+	var extra := "นอก %.0f°" % GameState.outside_temp
+	if _driving() and GameState.camera_view == GameState.CameraView.FIRST_PERSON:
+		extra = "%.0f กม./ชม." % absf(GameState.current_speed_kmh)
+	_text(info.position + Vector2(info.size.x * 0.5, 41), "Omega อีก %.0f ม.  %s" % [GameState.distance_remaining, extra], 18, info.size.x - 20.0)
+	var part := clampf(1.0 - GameState.distance_remaining / absf(GameState.DESTINATION_Z), 0.0, 1.0)
+	var line := Rect2(info.position + Vector2(12, info.size.y - 9), Vector2(info.size.x - 24, 4))
+	draw_rect(line, Color(1, 1, 1, 0.15))
+	draw_rect(Rect2(line.position, Vector2(line.size.x * part, 4)), Color(0.28, 0.85, 0.68))
+
+	if size.x < size.y:
+		var w := minf(size.x - 40.0, 520.0)
+		var r := Rect2((size.x - w) * 0.5, size.y * 0.36, w, 62)
+		draw_style_box(_style(C_ORANGE), r)
+		_text(r.get_center(), "หมุนเครื่องเป็นแนวนอน เล่นง่ายกว่า", 26, w - 24.0)
+
+static func info_rect(vs: Vector2) -> Rect2:
+	if vs.x < vs.y:
+		return Rect2(12, 154, VITALS_SIZE.x, 64)
+	var x0 := 12.0 + VITALS_SIZE.x + 10.0
+	var x1 := vs.x - M - PILL.x * 3.0 - 16.0 - 10.0
+	var w := minf(x1 - x0, 400.0)
+	return Rect2((x0 + x1 - w) * 0.5, 12, w, 64)
+
+func _bar(p: Vector2, d: Array) -> void:
+	var part := clampf(d[1], 0.0, 1.0)
+	var low := part < 0.25
+	var col: Color = Color(1.0, 0.30, 0.25) if low else d[2]
+	draw_string(_font, p + Vector2(0, 16), d[0], HORIZONTAL_ALIGNMENT_LEFT, 52, 16, col.lightened(0.45))
+	var r := Rect2(p + Vector2(52, 5), Vector2(58, 12))
+	draw_rect(r, Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(r.position, Vector2(r.size.x * part, r.size.y)), col)

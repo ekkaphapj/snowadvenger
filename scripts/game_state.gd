@@ -92,7 +92,11 @@ var is_mobile: bool = OS.has_feature("web_android") or OS.has_feature("web_ios")
 
 func _ready() -> void:
 	# Auto-enable touch controls on phones, tablets, or touchscreens!
+	# iPads report themselves as a Mac, so ask for touch points.
+	if OS.has_feature("web") and bool(JavaScriptBridge.eval("/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1")):
+		is_mobile = true
 	mobile_controls_enabled = (
+		is_mobile or
 		DisplayServer.is_touchscreen_available() or
 		OS.has_feature("mobile") or
 		OS.has_feature("web_android") or

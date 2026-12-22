@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
 <meta name="theme-color" content="#06101f">
 <title>$GODOT_PROJECT_NAME</title>
 <style>
@@ -31,6 +31,42 @@ body { background: #06101f; color: #e8f4fb; overflow: hidden; touch-action: none
 #boot.failed #track { display: none; }
 #boot.failed #row { color: #ffb9a8; }
 @media (prefers-reduced-motion: reduce) { #bar, #boot { transition: none; } }
+#forms {
+	position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: 1; box-sizing: border-box;
+	display: flex; overflow: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 12px;
+	font-family: "Leelawadee UI", "Noto Sans Thai", "Thonburi", system-ui, sans-serif;
+}
+#forms[hidden], #forms form[hidden], #forms [hidden] { display: none; }
+#forms form {
+	margin: auto auto auto max(0px, 3vw); width: min(560px, 100%); box-sizing: border-box; padding: 16px 20px;
+	background: rgba(9, 22, 38, .93); border: 1px solid rgba(120, 190, 225, .4); border-radius: 14px;
+	display: grid; gap: 10px;
+}
+#forms h2 { margin: 0; font-size: 21px; line-height: 1.25; }
+#forms .two { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; }
+#forms .head { display: flex; justify-content: space-between; align-items: center; }
+#forms .head button { min-height: 44px; min-width: 84px; }
+#forms label { display: grid; gap: 4px; font-size: 15px; color: #c5dbe8; min-width: 0; }
+#forms input {
+	/* 16px or more stops iOS from zooming in; user-select must be on or Safari refuses to type. */
+	font: 600 20px/1.2 inherit; font-family: inherit; font-size: 20px; width: 100%; box-sizing: border-box; height: 50px; padding: 0 14px;
+	color: #fff; background: #11263b; border: 1px solid #4d86a6; border-radius: 10px; margin: 0;
+	-webkit-user-select: text; user-select: text; touch-action: manipulation; -webkit-appearance: none; appearance: none;
+}
+#forms input:focus { outline: 3px solid #6fe3ff; outline-offset: 0; }
+#forms input::placeholder { color: #7f9fb3; font-weight: 400; }
+#forms button {
+	font-family: inherit; font-size: 19px; font-weight: 700; min-height: 52px; padding: 0 14px; color: #fff;
+	border: 0; border-radius: 10px; background: #1b8a5a; touch-action: manipulation; cursor: pointer;
+}
+#forms button.alt { background: #24506f; font-size: 17px; }
+#forms button.join { background: #b0651a; }
+#forms button:disabled { opacity: .55; }
+#forms button:focus-visible { outline: 3px solid #6fe3ff; }
+#forms .status { margin: 0; font-size: 15px; line-height: 1.45; color: #a9c6d8; }
+#forms .status.bad { color: #ffb09c; }
+#forms .status.good { color: #8cf0b8; }
+#forms details { font-size: 14px; color: #a9c6d8; }
 </style>
 $GODOT_HEAD_INCLUDE
 </head>
@@ -40,6 +76,32 @@ $GODOT_HEAD_INCLUDE
 	<h1>Antarctic Snow Cruiser</h1>
 	<div id="track"><div id="bar"></div></div>
 	<div id="row"><span id="stage">กำลังดาวน์โหลดเกม</span><span id="amount"></span></div>
+</div>
+<div id="forms" hidden>
+	<form id="loginForm" novalidate>
+		<h2 id="loginTitle">เข้าสู่ระบบ</h2>
+		<div class="two">
+			<label>เบอร์โทรศัพท์<input id="fPhone" type="tel" inputmode="tel" autocomplete="username" maxlength="15" placeholder="0812345678"></label>
+			<label>PIN 4 หลัก<input id="fPin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" maxlength="4" placeholder="••••"></label>
+		</div>
+		<label id="nameRow" hidden>ชื่อในเกม (ไม่กรอกก็ได้)<input id="fName" type="text" autocomplete="nickname" maxlength="24" placeholder="เช่น กัปตันต้น"></label>
+		<div class="two">
+			<button type="submit" id="loginGo">เข้าสู่ระบบ</button>
+			<button type="button" class="alt" id="loginSwitch">สมัครสมาชิก</button>
+		</div>
+		<p class="status" role="status">เข้าครั้งเดียว ครั้งหน้าไม่ต้องกรอกใหม่</p>
+	</form>
+	<form id="coopForm" novalidate hidden>
+		<div class="head"><h2>เล่นกับเพื่อน</h2><button type="button" class="alt" id="coopClose">ปิด</button></div>
+		<label>ชื่อลูกเรือ<input id="cName" type="text" autocomplete="nickname" maxlength="24"></label>
+		<button type="button" id="coopCreate">สร้างห้องใหม่</button>
+		<div class="two">
+			<label>รหัสห้องของเพื่อน<input id="cCode" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="8" placeholder="เช่น K7M2"></label>
+			<button type="submit" class="join">เข้าร่วมห้อง</button>
+		</div>
+		<details><summary>ตั้งค่าเซิร์ฟเวอร์</summary><input id="cUrl" type="url" autocomplete="off"></details>
+		<p class="status" role="status"></p>
+	</form>
 </div>
 <noscript>เกมนี้ต้องเปิดใช้ JavaScript</noscript>
 <script>
@@ -66,6 +128,86 @@ $GODOT_HEAD_INCLUDE
 		if (cache && res.ok) cache.put(url, res.clone()).catch(() => {});
 		return res;
 	};
+})();
+</script>
+<script>
+// Text entry uses real page inputs. iOS Safari and in-app browsers (LINE) only open the keyboard
+// when the player touches an input directly, which a field drawn inside the canvas can never be.
+(function () {
+	const $ = (id) => document.getElementById(id);
+	const box = $('forms'), login = $('loginForm'), coop = $('coopForm'), canvas = $('canvas');
+	let register = false;
+	const send = (...args) => { if (api.onAction) api.onAction(...args.map(String)); };
+	const current = () => (coop.hidden ? login : coop);
+	const busy = (on) => box.querySelectorAll('button').forEach((b) => { if (b.id !== 'coopClose') b.disabled = on; });
+	let guard = 0;
+	const wait = (text) => {
+		api.status(text, '');
+		busy(true);
+		clearTimeout(guard);
+		guard = setTimeout(() => busy(false), 15000);
+	};
+	const open = (form) => {
+		login.hidden = form !== login;
+		coop.hidden = form !== coop;
+		busy(false);
+		box.hidden = false;
+		fit();
+	};
+	const api = window.snowUI = {
+		onAction: null,
+		showLogin(phone) { if (phone && !$('fPhone').value) $('fPhone').value = phone; $('fPin').value = ''; api.status('เข้าครั้งเดียว ครั้งหน้าไม่ต้องกรอกใหม่', ''); open(login); },
+		showCoop(name, url) { $('cName').value = name; $('cUrl').value = url; open(coop); api.status('สร้างห้องแล้วส่งรหัสให้เพื่อน หรือใส่รหัสที่ได้มา', ''); },
+		status(text, kind) {
+			const p = current().querySelector('.status');
+			p.textContent = text;
+			p.className = 'status ' + kind;
+			if (kind) busy(false);
+		},
+		hide() {
+			if (box.hidden) return;
+			if (document.activeElement) document.activeElement.blur();
+			box.hidden = true;
+			$('fPin').value = '';
+			window.scrollTo(0, 0);
+			canvas.focus();
+		},
+	};
+	// Keep the form inside the part of the screen the keyboard leaves free.
+	function fit() {
+		const v = window.visualViewport;
+		if (!v || box.hidden) return;
+		box.style.top = v.offsetTop + 'px';
+		box.style.height = v.height + 'px';
+	}
+	if (window.visualViewport) {
+		visualViewport.addEventListener('resize', fit);
+		visualViewport.addEventListener('scroll', fit);
+	}
+	box.addEventListener('focusin', (e) => setTimeout(() => e.target.scrollIntoView({ block: 'center' }), 350));
+	['keydown', 'keyup', 'keypress'].forEach((t) => box.addEventListener(t, (e) => e.stopPropagation()));
+
+	$('fPin').addEventListener('input', (e) => { e.target.value = e.target.value.replace(/\D/g, ''); });
+	$('loginSwitch').onclick = () => {
+		register = !register;
+		$('nameRow').hidden = !register;
+		$('loginTitle').textContent = register ? 'สมัครสมาชิก' : 'เข้าสู่ระบบ';
+		$('loginGo').textContent = register ? 'สมัครและเข้าเล่น' : 'เข้าสู่ระบบ';
+		$('loginSwitch').textContent = register ? 'มีบัญชีแล้ว' : 'สมัครสมาชิก';
+		api.status(register ? 'ตั้ง PIN ตัวเลข 4 หลักที่จำได้' : 'เข้าครั้งเดียว ครั้งหน้าไม่ต้องกรอกใหม่', '');
+	};
+	login.onsubmit = (e) => {
+		e.preventDefault();
+		wait('กำลังตรวจสอบบัญชี');
+		send(register ? 'register' : 'login', $('fPhone').value, $('fPin').value, $('fName').value);
+	};
+	$('coopCreate').onclick = () => { wait('กำลังสร้างห้อง'); send('create', $('cUrl').value, $('cName').value); };
+	coop.onsubmit = (e) => {
+		e.preventDefault();
+		wait('กำลังเข้าร่วมห้อง');
+		send('join', $('cUrl').value, $('cName').value, $('cCode').value.trim().toUpperCase());
+	};
+	$('coopClose').onclick = () => api.hide();
 })();
 </script>
 <script src="$GODOT_URL"></script>

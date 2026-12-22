@@ -61,6 +61,10 @@ var _avalanche_banner: PanelContainer
 var _interact_banner: PanelContainer
 var _lbl_interact_main: Label
 var _lbl_interact_sub: Label
+var _js_ui: JavaScriptObject   # HTML forms in web/shell.html (real inputs, so phone keyboards open)
+var _js_action: JavaScriptObject
+var _title_card: PanelContainer
+var _top_panel: PanelContainer
 var _carry_banner: PanelContainer
 var _lbl_carry: Label
 var _notif_box: VBoxContainer
@@ -74,6 +78,8 @@ func _ready() -> void:
 	_font_reg = load("res://assets/fonts/ui_regular.ttf")
 	_font_bold = load("res://assets/fonts/ui_bold.ttf")
 
+	_apply_ui_scale()
+	get_window().size_changed.connect(_on_window_resized)
 	_build_frost_overlay()
 	_build_title_screen()
 	_build_hud()
@@ -87,16 +93,19 @@ func _ready() -> void:
 	GameState.mobile_controls_toggled.connect(func(_e): _apply_mobile_layout())
 	NetworkManager.room_joined.connect(func(_c, _h):
 		if _coop_modal: _coop_modal.visible = false
+		if _js_ui: _js_ui.hide()
 		_refresh_coop_hud()
 	)
 	NetworkManager.room_left.connect(_refresh_coop_hud)
 	NetworkManager.state_synced.connect(func(_r, _p): _refresh_coop_hud())
 	NetworkManager.room_error.connect(func(msg):
+		if _js_ui: _js_ui.status(str(msg), "bad")
 		if _coop_status_lbl:
 			_coop_status_lbl.text = "" + msg
 			_coop_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
 	)
 	NetworkManager.health_checked.connect(func(ok, msg):
+		if _js_ui: _js_ui.status(str(msg), "good" if ok else "bad")
 		if _coop_status_lbl:
 			_coop_status_lbl.text = ("" if ok else "") + msg
 			_coop_status_lbl.add_theme_color_override("font_color", Color(0.38, 0.98, 0.65) if ok else Color(1.0, 0.50, 0.35))
@@ -104,8 +113,61 @@ func _ready() -> void:
 	NetworkManager.auth_succeeded.connect(_on_auth_succeeded)
 	NetworkManager.auth_failed.connect(_on_auth_failed)
 	NetworkManager.auth_logged_out.connect(_on_auth_logged_out)
+	_connect_web_forms()
+	if NetworkManager.is_logged_in: # remembered from the last visit
+		_on_auth_succeeded(NetworkManager.session_user())
 
 	_on_phase_changed(GameState.phase)
+
+# Phones get larger text and buttons: the 1600x900 layout would shrink to less than half size there.
+func _apply_ui_scale() -> void:
+	var win := get_window()
+	var f := 1.0
+	if GameState.mobile_controls_enabled:
+		var css := Vector2(win.size) / maxf(1.0, DisplayServer.screen_get_scale() if GameState.is_web else 1.0)
+		if css.x > 50.0 and css.y > 50.0:
+			var want := remap(clampf(minf(css.x, css.y), 430.0, 760.0), 430.0, 760.0, 0.82, 1.0)
+			if css.x >= css.y:
+				want = minf(want, minf(css.y / 440.0, css.x / 860.0))
+			else:
+				want = minf(want, css.x / 680.0)
+			f = maxf(1.0, want / minf(css.x / 1600.0, css.y / 900.0))
+	if not is_equal_approx(win.content_scale_factor, f):
+		win.content_scale_factor = f
+
+func _on_window_resized() -> void:
+	_apply_ui_scale()
+	_apply_mobile_layout.call_deferred()
+
+func _connect_web_forms() -> void:
+	if not OS.has_feature("web"):
+		return
+	_js_ui = JavaScriptBridge.get_interface("snowUI")
+	if not _js_ui:
+		return
+	_js_action = JavaScriptBridge.create_callback(_on_web_form)
+	_js_ui.onAction = _js_action
+	_show_login_form()
+
+func _show_login_form() -> void:
+	if _js_ui and not NetworkManager.is_logged_in and GameState.phase == GameState.Phase.TITLE:
+		_title_card.visible = false
+		_js_ui.showLogin(NetworkManager.saved_phone)
+
+func _on_web_form(args: Array) -> void:
+	var a: Array[String] = []
+	for v in args:
+		a.append(str(v))
+	a.resize(4)
+	match a[0]:
+		"login":
+			NetworkManager.auth_login(a[1], a[2])
+		"register":
+			NetworkManager.auth_register(a[1], a[2], a[3])
+		"create":
+			NetworkManager.create_room(a[1], a[2])
+		"join":
+			NetworkManager.join_room(a[1], a[2], a[3])
 
 func _panel_style(bg: Color, border: Color = Color(0.35, 0.62, 0.82, 0.45), radius: int = 10, pad: int = 14) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -198,8 +260,17 @@ func _build_title_screen() -> void:
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.86), Color(0.88, 0.68, 0.22, 0.80), 14, 26))
 	card.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	card.position = Vector2(48, -460)
-	card.custom_minimum_size = Vector2(610, 412)
+	_title_card = card
+	var touch := GameState.mobile_controls_enabled
+	if touch:
+		card.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		card.offset_left = 28.0
+		card.offset_top = -20.0
+		card.offset_bottom = -20.0
+		card.custom_minimum_size = Vector2(600, 0)
+	else:
+		card.position = Vector2(48, -460)
+		card.custom_minimum_size = Vector2(610, 412)
 	_title_panel.add_child(card)
 
 	var vb := VBoxContainer.new()
@@ -278,9 +349,9 @@ func _build_title_screen() -> void:
 	var user_row := HBoxContainer.new()
 	user_row.add_theme_constant_override("separation", 10)
 	_play_menu_box.add_child(user_row)
-	_lbl_user_welcome = _make_label("ยินดีต้อนรับ", 15, Color(0.45, 0.96, 0.72), true)
+	_lbl_user_welcome = _make_label("ยินดีต้อนรับ", 18 if touch else 15, Color(0.45, 0.96, 0.72), true)
 	_lbl_user_welcome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var btn_logout := _make_button("ออกจากระบบ", Color(0.32, 0.22, 0.24), 13)
+	var btn_logout := _make_button("ออกจากระบบ", Color(0.32, 0.22, 0.24), 18 if touch else 13)
 	btn_logout.pressed.connect(func():
 		AudioManager.play_sfx("click")
 		NetworkManager.auth_logout()
@@ -288,12 +359,13 @@ func _build_title_screen() -> void:
 	user_row.add_child(_lbl_user_welcome)
 	user_row.add_child(btn_logout)
 
-	_play_menu_box.add_child(_make_label(
-		"สวมบทนักสำรวจขั้วโลก ณ ศูนย์วิจัย Alpha — ขนน้ำมันและอาหารขึ้นรถ 2 ชั้น\nขับคนเดียวหรือร่วมทีมกับเพื่อนผลัดกันขับ ซ่อมเครื่องยนต์ และทำอาหารข้ามทวีปแอนตาร์กติกา",
-		14, Color(0.82, 0.90, 0.97)
-	))
+	if not touch:
+		_play_menu_box.add_child(_make_label(
+			"สวมบทนักสำรวจขั้วโลก ณ ศูนย์วิจัย Alpha — ขนน้ำมันและอาหารขึ้นรถ 2 ชั้น\nขับคนเดียวหรือร่วมทีมกับเพื่อนผลัดกันขับ ซ่อมเครื่องยนต์ และทำอาหารข้ามทวีปแอนตาร์กติกา",
+			14, Color(0.82, 0.90, 0.97)
+		))
 
-	_btn_start = _make_button("  กำลังเตรียมภูมิประเทศแอนตาร์กติกา...  ", Color(0.74, 0.16, 0.18), 19)
+	_btn_start = _make_button("  กำลังเตรียมภูมิประเทศแอนตาร์กติกา...  ", Color(0.74, 0.16, 0.18), 25 if touch else 19)
 	_btn_start.disabled = true
 	_btn_start.pressed.connect(func():
 		AudioManager.play_sfx("click")
@@ -304,11 +376,16 @@ func _build_title_screen() -> void:
 	)
 	_play_menu_box.add_child(_btn_start)
 
-	_btn_coop = _make_button("  [CO-OP] เล่นหลายคน (Co-op Crew • Cloudflare D1)  ", Color(0.12, 0.44, 0.56), 17)
+	_btn_coop = _make_button("  [CO-OP] เล่นหลายคน (Co-op Crew • Cloudflare D1)  ", Color(0.12, 0.44, 0.56), 22 if touch else 17)
+	if touch:
+		_btn_start.custom_minimum_size.y = 88.0
+		_btn_coop.custom_minimum_size.y = 74.0
 	_btn_coop.disabled = true
 	_btn_coop.pressed.connect(func():
 		AudioManager.play_sfx("click")
-		if _coop_modal:
+		if _js_ui:
+			_js_ui.showCoop(NetworkManager.player_name, NetworkManager.server_url)
+		elif _coop_modal:
 			_coop_name_input.text = NetworkManager.player_name
 			_coop_url_input.text = NetworkManager.server_url
 			_coop_modal.visible = true
@@ -347,6 +424,8 @@ func _on_auth_succeeded(user: Dictionary) -> void:
 	_login_pin_input.text = ""
 	_login_box.visible = false
 	_play_menu_box.visible = true
+	_title_card.visible = true
+	if _js_ui: _js_ui.hide()
 	var dname := str(user.get("display_name", NetworkManager.player_name))
 	var ph := str(user.get("phone", NetworkManager.user_phone))
 	var wins := int(user.get("expeditions_won", 0))
@@ -354,6 +433,7 @@ func _on_auth_succeeded(user: Dictionary) -> void:
 	_lbl_user_welcome.text = "%s (%s) | ชนะ %d ครั้ง • สถิติ %.0f ม." % [dname, ph, wins, best]
 
 func _on_auth_failed(msg: String) -> void:
+	if _js_ui: _js_ui.status(msg, "bad")
 	_login_btn_submit.disabled = false
 	_login_status_lbl.text = "" + msg
 	_login_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.36))
@@ -364,6 +444,7 @@ func _on_auth_logged_out() -> void:
 	_play_menu_box.visible = false
 	_login_box.visible = true
 	_login_status_lbl.text = "ออกจากระบบแล้ว — กรอกเบอร์โทรและ PIN 4 หลักเพื่อเข้าสู่ระบบใหม่"
+	_show_login_form()
 	_login_status_lbl.add_theme_color_override("font_color", Color(0.78, 0.88, 0.98))
 
 func _make_line_edit(placeholder: String, init_text: String = "") -> LineEdit:
@@ -497,6 +578,7 @@ func _build_hud() -> void:
 	top_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	top_panel.position = Vector2(-330, 14)
 	top_panel.custom_minimum_size = Vector2(660, 88)
+	_top_panel = top_panel
 	_hud_root.add_child(top_panel)
 
 	var tvb := VBoxContainer.new()
@@ -563,11 +645,7 @@ func _build_hud() -> void:
 	_interact_banner.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	_interact_banner.position = Vector2(-280, -124)
 	_interact_banner.custom_minimum_size = Vector2(560, 68)
-	_interact_banner.mouse_filter = Control.MOUSE_FILTER_STOP
-	_interact_banner.gui_input.connect(func(ev):
-		if GameState.mobile_controls_enabled and (ev is InputEventScreenTouch or ev is InputEventMouseButton) and ev.pressed:
-			GameState.touch_interact_pressed.emit()
-	)
+	_interact_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_interact_banner.visible = false
 	var ivb := VBoxContainer.new()
 	ivb.add_theme_constant_override("separation", 3)
@@ -709,6 +787,7 @@ func _build_hud() -> void:
 	# MULTI-TOUCH VIRTUAL JOYSTICK & MOBILE ACTION BUTTONS LAYER
 	_mobile_controls = MobileControls.new()
 	_mobile_controls.name = "MobileControls"
+	_mobile_controls.prompt_banner = _interact_banner
 	add_child(_mobile_controls)
 	_apply_mobile_layout()
 
@@ -730,58 +809,64 @@ func _refresh_coop_hud() -> void:
 			lines.append("• %s — %s" % [nm, tag])
 	_coop_hud_lbl.text = "\n".join(lines)
 
+func _place(c: Control, anchor: Vector2, r: Rect2, sc: float = 1.0) -> void:
+	c.anchor_left = anchor.x; c.anchor_right = anchor.x
+	c.anchor_top = anchor.y; c.anchor_bottom = anchor.y
+	c.offset_left = r.position.x; c.offset_top = r.position.y
+	c.offset_right = r.end.x; c.offset_bottom = r.end.y
+	c.scale = Vector2(sc, sc)
+
 func _apply_mobile_layout() -> void:
+	if not _coop_hud_panel:
+		return
+	_apply_ui_scale()
 	var mob := GameState.mobile_controls_enabled
-	if _btn_touch_toggle:
-		_btn_touch_toggle.text = "ปุ่มสัมผัสมือถือ: เปิด" if mob else "ปุ่มสัมผัสมือถือ: ปิด"
-	if _mode_panel:
-		_mode_panel.visible = not mob
-	if _vit_panel:
-		if mob:
-			_vit_panel.anchor_left = 0.0; _vit_panel.anchor_right = 0.0
-			_vit_panel.anchor_top = 0.0; _vit_panel.anchor_bottom = 0.0
-			_vit_panel.offset_left = 14.0; _vit_panel.offset_top = 56.0
-			_vit_panel.offset_right = 374.0; _vit_panel.offset_bottom = 322.0
-			_vit_panel.scale = Vector2(0.80, 0.80)
-		else:
-			_vit_panel.anchor_left = 0.0; _vit_panel.anchor_right = 0.0
-			_vit_panel.anchor_top = 1.0; _vit_panel.anchor_bottom = 1.0
-			_vit_panel.offset_left = 18.0; _vit_panel.offset_top = -286.0
-			_vit_panel.offset_right = 378.0; _vit_panel.offset_bottom = -18.0
-			_vit_panel.scale = Vector2(1.0, 1.0)
-	if _hud_radar_panel:
-		if mob:
-			# Place compact radar nicely at Top-Right below utility pills so bottom-right is 100% open for pedals!
-			_hud_radar_panel.anchor_left = 1.0; _hud_radar_panel.anchor_right = 1.0
-			_hud_radar_panel.anchor_top = 0.0; _hud_radar_panel.anchor_bottom = 0.0
-			_hud_radar_panel.offset_left = -210.0; _hud_radar_panel.offset_top = 172.0
-			_hud_radar_panel.offset_right = 20.0; _hud_radar_panel.offset_bottom = 386.0
-			_hud_radar_panel.scale = Vector2(0.76, 0.76)
-		else:
-			_hud_radar_panel.anchor_left = 1.0; _hud_radar_panel.anchor_right = 1.0
-			_hud_radar_panel.anchor_top = 1.0; _hud_radar_panel.anchor_bottom = 1.0
-			_hud_radar_panel.offset_left = -248.0; _hud_radar_panel.offset_top = -424.0
-			_hud_radar_panel.offset_right = -18.0; _hud_radar_panel.offset_bottom = -210.0
-			_hud_radar_panel.scale = Vector2(1.0, 1.0)
-	if _interact_banner:
-		_interact_banner.mouse_filter = Control.MOUSE_FILTER_STOP if mob else Control.MOUSE_FILTER_IGNORE
-		if mob:
-			_interact_banner.anchor_top = 1.0; _interact_banner.anchor_bottom = 1.0
-			_interact_banner.offset_top = -285.0; _interact_banner.offset_bottom = -212.0
-		else:
-			_interact_banner.anchor_top = 1.0; _interact_banner.anchor_bottom = 1.0
-			_interact_banner.offset_top = -124.0; _interact_banner.offset_bottom = -56.0
-	if _notif_box:
-		if mob:
-			_notif_box.anchor_left = 0.5; _notif_box.anchor_right = 0.5
-			_notif_box.anchor_top = 0.0; _notif_box.anchor_bottom = 0.0
-			_notif_box.offset_left = -240.0; _notif_box.offset_right = 240.0
-			_notif_box.offset_top = 108.0; _notif_box.offset_bottom = 260.0
-		else:
-			_notif_box.anchor_left = 1.0; _notif_box.anchor_right = 1.0
-			_notif_box.anchor_top = 0.0; _notif_box.anchor_bottom = 0.0
-			_notif_box.offset_left = -430.0; _notif_box.offset_right = -16.0
-			_notif_box.offset_top = 108.0; _notif_box.offset_bottom = 320.0
+	var vs := get_viewport().get_visible_rect().size
+	var tall := vs.x < vs.y
+	_btn_touch_toggle.text = "ปุ่มสัมผัสมือถือ: เปิด" if mob else "ปุ่มสัมผัสมือถือ: ปิด"
+	_btn_touch_toggle.visible = not GameState.is_mobile
+	_mode_panel.visible = not mob
+	# MobileControls draws its own compact status, so the desktop panels step aside.
+	_vit_panel.visible = not mob
+	_top_panel.visible = not mob
+	_lbl_interact_main.add_theme_font_size_override("font_size", 22 if mob else 18)
+	_lbl_interact_sub.add_theme_font_size_override("font_size", 16 if mob else 13)
+	_lbl_carry.add_theme_font_size_override("font_size", 18 if mob else 15)
+	_coop_hud_lbl.add_theme_font_size_override("font_size", 16 if mob else 13)
+	for l: Label in [_lbl_interact_main, _lbl_interact_sub, _lbl_carry]:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if mob else TextServer.AUTOWRAP_OFF
+	_interact_banner.grow_vertical = Control.GROW_DIRECTION_BEGIN if mob else Control.GROW_DIRECTION_END
+	_carry_banner.grow_vertical = Control.GROW_DIRECTION_END
+	if mob:
+		var info := MobileControls.info_rect(vs)
+		var mid_w := 440.0 if tall else clampf(vs.x - 540.0, 300.0, 460.0)
+		_btn_touch_toggle.position = Vector2(14, 152)
+		_place(_hud_radar_panel, Vector2.ZERO, Rect2(12, 228 if tall else 152, 230, 214), 0.58)
+		_interact_banner.custom_minimum_size = Vector2(mid_w, 0)
+		_carry_banner.custom_minimum_size = Vector2(mid_w, 0)
+		_place(_interact_banner, Vector2(0.5, 1.0), Rect2(-mid_w * 0.5 + (0.0 if tall else 20.0), -300 if tall else -16, mid_w, 0))
+		var toast_w := 440.0 if tall else info.size.x
+		var toast_y := 240.0 if tall else info.end.y + 8.0
+		var toast_x := 164.0 if tall else info.position.x
+		_notif_box.custom_minimum_size = Vector2(toast_w, 0)
+		_place(_notif_box, Vector2.ZERO, Rect2(toast_x, toast_y, toast_w, 0))
+		_place(_carry_banner, Vector2(0.5, 0.5), Rect2(-mid_w * 0.5 + (0.0 if tall else 20.0), 20, mid_w, 0))
+		_place(_avalanche_banner, Vector2(0.5, 0.38), Rect2(-240, 0, 480, 48))
+		_place(_coop_hud_panel, Vector2(1.0, 0.0), Rect2(-276, 144, 260, 0))
+		_coop_hud_panel.custom_minimum_size = Vector2(260, 0)
+	else:
+		_btn_touch_toggle.position = Vector2(16, 14)
+		_place(_vit_panel, Vector2(0.0, 1.0), Rect2(18, -286, 360, 268))
+		_place(_hud_radar_panel, Vector2.ONE, Rect2(-248, -424, 230, 214))
+		_interact_banner.custom_minimum_size = Vector2(560, 68)
+		_carry_banner.custom_minimum_size = Vector2(520, 40)
+		_notif_box.custom_minimum_size = Vector2(414, 0)
+		_coop_hud_panel.custom_minimum_size = Vector2(275, 0)
+		_place(_interact_banner, Vector2(0.5, 1.0), Rect2(-280, -124, 560, 68))
+		_place(_carry_banner, Vector2(0.5, 1.0), Rect2(-260, -182, 520, 40))
+		_place(_notif_box, Vector2(1.0, 0.0), Rect2(-430, 108, 414, 212))
+		_place(_avalanche_banner, Vector2(0.5, 0.0), Rect2(-240, 112, 480, 48))
+		_place(_coop_hud_panel, Vector2.ZERO, Rect2(16, 60, 275, 0))
 
 func _build_end_screen() -> void:
 	_end_panel = Control.new()
@@ -804,13 +889,15 @@ func _build_end_screen() -> void:
 
 	_end_title = _make_label("ภารกิจสำเร็จ!", 32, Color(0.45, 1.0, 0.72), true)
 	_end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_end_reason = _make_label("", 17, Color(0.92, 0.95, 1.0))
+	_end_reason = _make_label("", 20 if GameState.mobile_controls_enabled else 17, Color(0.92, 0.95, 1.0))
 	_end_reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_end_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_end_stats = _make_label("", 15, Color(0.78, 0.88, 0.96))
+	_end_stats = _make_label("", 18 if GameState.mobile_controls_enabled else 15, Color(0.78, 0.88, 0.96))
 	_end_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	var btn_retry := _make_button("  กลับไปศูนย์วิจัย Alpha (เล่นใหม่อีกครั้ง)  ", Color(0.74, 0.18, 0.18), 18)
+	var btn_retry := _make_button("  กลับไปศูนย์วิจัย Alpha (เล่นใหม่อีกครั้ง)  ", Color(0.74, 0.18, 0.18), 22 if GameState.mobile_controls_enabled else 18)
+	if GameState.mobile_controls_enabled:
+		btn_retry.custom_minimum_size.y = 76.0
 	btn_retry.pressed.connect(func():
 		AudioManager.play_sfx("click")
 		GameState.request_restart.emit()
@@ -867,7 +954,7 @@ func _on_sleep_transition(hours: float) -> void:
 func _on_interact_prompt(vis: bool, prompt_text: String, sub_text: String) -> void:
 	_interact_banner.visible = vis
 	if vis:
-		_lbl_interact_main.text = prompt_text
+		_lbl_interact_main.text = prompt_text.replace("[E] ", "") if GameState.mobile_controls_enabled else prompt_text
 		_lbl_interact_sub.text = sub_text
 
 func _without_emoji(text: String) -> String:
@@ -887,14 +974,15 @@ func _on_notification(text: String, kind: String) -> void:
 
 	var toast := PanelContainer.new()
 	toast.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.88), border_col, 8, 10))
-	var lbl := _make_label(_without_emoji(text), 14, Color(0.96, 0.98, 1.0))
+	var lbl := _make_label(_without_emoji(text), 17 if GameState.mobile_controls_enabled else 14, Color(0.96, 0.98, 1.0))
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	toast.add_child(lbl)
 	_notif_box.add_child(toast)
 
 	# Take the oldest out of the box right away: queue_free() alone only acts at the end of the
 	# frame, so the count would never drop and this loop would hang the game.
-	while _notif_box.get_child_count() > 4:
+	var keep := 2 if GameState.mobile_controls_enabled else 4
+	while _notif_box.get_child_count() > keep:
 		var oldest := _notif_box.get_child(0)
 		_notif_box.remove_child(oldest)
 		oldest.queue_free()
@@ -952,7 +1040,7 @@ func _update_hud() -> void:
 	_bar_tires.value = GameState.tire_integrity
 	# In first person the dashboard already shows speed and navigation, so keep the windshield clear.
 	var driving := GameState.player_mode == GameState.PlayerMode.DRIVING
-	var at_wheel := driving and GameState.camera_view == GameState.CameraView.FIRST_PERSON and not GameState.mobile_controls_enabled
+	var at_wheel := driving and GameState.camera_view == GameState.CameraView.FIRST_PERSON
 	_hud_radar_panel.visible = driving and not at_wheel
 	_mode_panel.visible = not at_wheel and not GameState.mobile_controls_enabled
 	if not GameState.mobile_controls_enabled:

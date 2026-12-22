@@ -13,6 +13,7 @@ signal remote_flare_launched(origin: Vector3, fwd: Vector3)
 
 const CONFIG_PATH := "user://mp_config.cfg"
 const DEFAULT_SERVER_URL := "https://snow-cruiser-coop-d1.ekapap-j.workers.dev"
+const SESSION_KEY := "snow_cruiser_session"
 const SYNC_INTERVAL := 0.25        # crewmates in the room: smooth shared movement
 const SYNC_INTERVAL_SOLO := 2.0    # alone in the room: nobody to show movement to
 const SYNC_INTERVAL_HTTP := 0.5    # fallback when WebSocket is blocked (each sync is a billed request)
@@ -87,6 +88,7 @@ func _ready() -> void:
 	_action_http.request_completed.connect(_on_action_completed)
 
 func _load_config() -> void:
+	var session := ""
 	var cfg := ConfigFile.new()
 	if cfg.load(CONFIG_PATH) == OK:
 		var saved_u := str(cfg.get_value("mp", "server_url", "")).strip_edges()
@@ -95,6 +97,14 @@ func _load_config() -> void:
 		player_name = str(cfg.get_value("mp", "player_name", "Explorer")).strip_edges()
 		player_id = str(cfg.get_value("mp", "player_id", "")).strip_edges()
 		saved_phone = str(cfg.get_value("auth", "saved_phone", "")).strip_edges()
+		session = str(cfg.get_value("auth", "session", ""))
+	if OS.has_feature("web"):
+		# localStorage is written at once, while user:// reaches the disk a little later, so it wins
+		# (otherwise a player who logs out and closes the page would still be logged in next time).
+		var kept := str(JavaScriptBridge.eval("(function(){try{var v=localStorage.getItem('%s');return v===null?'none':v}catch(e){return 'none'}})()" % SESSION_KEY))
+		if kept != "none":
+			session = kept
+	_restore_session(session)
 	if server_url == "":
 		server_url = DEFAULT_SERVER_URL
 	if player_id == "":
@@ -109,7 +119,24 @@ func save_config() -> void:
 	cfg.set_value("mp", "player_name", player_name)
 	cfg.set_value("mp", "player_id", player_id)
 	cfg.set_value("auth", "saved_phone", saved_phone)
+	var session := JSON.stringify(session_user()) if is_logged_in else ""
+	cfg.set_value("auth", "session", session)
 	cfg.save(CONFIG_PATH)
+	if OS.has_feature("web"):
+		# Second copy: some in-app browsers drop IndexedDB but keep localStorage.
+		JavaScriptBridge.eval("try{localStorage.setItem('%s',%s)}catch(e){}" % [SESSION_KEY, JSON.stringify(session)])
+
+# The remembered login: profile only, never the PIN.
+func session_user() -> Dictionary:
+	return {"phone": user_phone, "display_name": player_name, "expeditions_won": user_wins, "best_distance": user_best_distance}
+
+func _restore_session(raw: String) -> void:
+	if raw == "":
+		return
+	var u = JSON.parse_string(raw)
+	if typeof(u) != TYPE_DICTIONARY or _digits_only(str(u.get("phone", ""))).length() < 9:
+		return
+	_set_user(u)
 
 func _clean_url(raw: String) -> String:
 	var u := raw.strip_edges()
@@ -190,6 +217,11 @@ func auth_register(phone_raw: String, pin_raw: String, display_name_raw: String)
 		auth_failed.emit("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ Cloudflare D1 ได้")
 
 func _apply_auth_user(u_dict: Dictionary) -> void:
+	_set_user(u_dict)
+	save_config()
+	auth_succeeded.emit(u_dict)
+
+func _set_user(u_dict: Dictionary) -> void:
 	is_logged_in = true
 	user_phone = str(u_dict.get("phone", ""))
 	saved_phone = user_phone
@@ -197,18 +229,20 @@ func _apply_auth_user(u_dict: Dictionary) -> void:
 	player_id = "u_" + user_phone
 	user_wins = int(u_dict.get("expeditions_won", 0))
 	user_best_distance = float(u_dict.get("best_distance", 0.0))
-	save_config()
-	auth_succeeded.emit(u_dict)
 
 func auth_logout() -> void:
 	leave_room()
 	is_logged_in = false
 	user_phone = ""
+	save_config()
 	auth_logged_out.emit()
 
 func save_user_progress(dist: float, won: bool) -> void:
 	if not is_logged_in or user_phone == "":
 		return
+	user_best_distance = maxf(user_best_distance, dist)
+	user_wins += 1 if won else 0
+	save_config()
 	var u := _clean_url(server_url)
 	var req := HTTPRequest.new()
 	req.timeout = 8.0
