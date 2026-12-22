@@ -1,0 +1,335 @@
+extends Node
+
+signal room_joined(code: String, is_host: bool)
+signal room_left
+signal room_error(msg: String)
+signal state_synced(room: Dictionary, players: Array)
+signal driver_claim_result(accepted: bool, notice: String)
+signal health_checked(ok: bool, msg: String)
+
+const CONFIG_PATH := "user://mp_config.cfg"
+const SYNC_INTERVAL := 0.28
+
+var server_url: String = ""
+var player_id: String = ""
+var player_name: String = "Explorer"
+
+var is_multiplayer: bool = false
+var is_host: bool = false
+var room_code: String = ""
+var driver_id: String = ""
+var driver_name: String = ""
+var last_event_id: int = 0
+var is_local_sleeping: bool = false
+
+var latest_room: Dictionary = {}
+var all_players: Array = []
+var remote_players: Array = []
+
+var _sync_http: HTTPRequest
+var _action_http: HTTPRequest
+var _lobby_http: HTTPRequest
+var _sync_busy: bool = false
+var _action_busy: bool = false
+var _sync_timer: float = 0.0
+var _action_queue: Array[Dictionary] = []
+
+# Latest local pose pushed by PlayerController / SnowCruiser each frame
+var local_pose: Dictionary = {
+	"mode": 0, "lx": 0.65, "ly": 1.28, "lz": 0.10,
+	"wx": 7.4, "wy": 0.0, "wz": 1.0, "yaw": 0.0,
+	"anim": "idle", "room_name": "", "status_text": "", "is_sleeping": false
+}
+var local_vehicle: Dictionary = {}
+
+func _ready() -> void:
+	_load_config()
+	_sync_http = HTTPRequest.new()
+	_sync_http.timeout = 8.0
+	add_child(_sync_http)
+	_sync_http.request_completed.connect(_on_sync_completed)
+
+	_action_http = HTTPRequest.new()
+	_action_http.timeout = 8.0
+	add_child(_action_http)
+	_action_http.request_completed.connect(_on_action_completed)
+
+	_lobby_http = HTTPRequest.new()
+	_lobby_http.timeout = 10.0
+	add_child(_lobby_http)
+
+func _load_config() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(CONFIG_PATH) == OK:
+		server_url = str(cfg.get_value("mp", "server_url", "")).strip_edges()
+		player_name = str(cfg.get_value("mp", "player_name", "Explorer")).strip_edges()
+		player_id = str(cfg.get_value("mp", "player_id", "")).strip_edges()
+	if player_id == "":
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		player_id = "p_%d_%d" % [Time.get_unix_time_from_system(), rng.randi_range(1000, 999999)]
+		save_config()
+
+func save_config() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("mp", "server_url", server_url)
+	cfg.set_value("mp", "player_name", player_name)
+	cfg.set_value("mp", "player_id", player_id)
+	cfg.save(CONFIG_PATH)
+
+func _clean_url(raw: String) -> String:
+	var u := raw.strip_edges()
+	while u.ends_with("/"):
+		u = u.left(u.length() - 1)
+	return u
+
+func is_local_driver() -> bool:
+	if not is_multiplayer:
+		return true
+	return driver_id == player_id
+
+func can_local_claim_driver() -> bool:
+	if not is_multiplayer:
+		return true
+	return driver_id == "" or driver_id == player_id
+
+func test_server(url_raw: String) -> void:
+	var u := _clean_url(url_raw)
+	if not u.begins_with("http://") and not u.begins_with("https://"):
+		health_checked.emit(false, "กรุณาใส่ URL ที่ขึ้นต้นด้วย https:// (เช่น https://snow-cruiser-coop-d1.xxx.workers.dev)")
+		return
+	server_url = u
+	save_config()
+	var req := HTTPRequest.new()
+	req.timeout = 8.0
+	add_child(req)
+	req.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
+		req.queue_free()
+		if code == 200:
+			var parsed = JSON.parse_string(body.get_string_from_utf8())
+			if typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
+				health_checked.emit(true, "เชื่อมต่อ Cloudflare D1 Server สำเร็จ! พร้อมสร้างหรือเข้าห้อง Co-op")
+				return
+		health_checked.emit(false, "เชื่อมต่อไม่ได้ (HTTP %d) — ตรวจสอบ URL ของ Cloudflare Worker" % code)
+	)
+	var err := req.request(u + "/api/health", [], HTTPClient.METHOD_GET)
+	if err != OK:
+		req.queue_free()
+		health_checked.emit(false, "ไม่สามารถส่งคำขอเชื่อมต่อไปยังเซิร์ฟเวอร์ได้")
+
+func create_room(url_raw: String, p_name: String) -> void:
+	var u := _clean_url(url_raw)
+	if u == "":
+		room_error.emit("กรุณาใส่ URL ของ Cloudflare Worker Server ก่อน")
+		return
+	server_url = u
+	player_name = p_name.strip_edges()
+	if player_name == "":
+		player_name = "Explorer"
+	save_config()
+
+	var payload := JSON.stringify({"player_id": player_id, "name": player_name})
+	var req := HTTPRequest.new()
+	req.timeout = 10.0
+	add_child(req)
+	req.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
+		req.queue_free()
+		var parsed = JSON.parse_string(body.get_string_from_utf8())
+		if code == 200 and typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
+			is_multiplayer = true
+			is_host = true
+			room_code = str(parsed.get("code", ""))
+			last_event_id = 0
+			_apply_snapshot(parsed)
+			room_joined.emit(room_code, true)
+		else:
+			var msg := str(parsed.get("error", "สร้างห้องไม่สำเร็จ (HTTP %d)" % code)) if typeof(parsed) == TYPE_DICTIONARY else ("สร้างห้องไม่สำเร็จ (HTTP %d)" % code)
+			room_error.emit(msg)
+	)
+	var err := req.request(u + "/api/rooms/create", ["Content-Type: application/json"], HTTPClient.METHOD_POST, payload)
+	if err != OK:
+		req.queue_free()
+		room_error.emit("ไม่สามารถเชื่อมต่อ Cloudflare Server ได้")
+
+func join_room(url_raw: String, p_name: String, code_raw: String) -> void:
+	var u := _clean_url(url_raw)
+	var rc := code_raw.strip_edges().to_upper()
+	if u == "" or rc == "":
+		room_error.emit("กรุณากรอก URL ของ Server และรหัสห้อง 4 ตัวให้ครบ")
+		return
+	server_url = u
+	player_name = p_name.strip_edges()
+	if player_name == "":
+		player_name = "Crewmate"
+	save_config()
+
+	var payload := JSON.stringify({"player_id": player_id, "name": player_name, "code": rc})
+	var req := HTTPRequest.new()
+	req.timeout = 10.0
+	add_child(req)
+	req.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
+		req.queue_free()
+		var parsed = JSON.parse_string(body.get_string_from_utf8())
+		if code == 200 and typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
+			is_multiplayer = true
+			is_host = false
+			room_code = str(parsed.get("code", rc))
+			last_event_id = 0
+			_apply_snapshot(parsed)
+			room_joined.emit(room_code, false)
+		else:
+			var msg := str(parsed.get("error", "เข้าห้องไม่สำเร็จ (HTTP %d)" % code)) if typeof(parsed) == TYPE_DICTIONARY else ("เข้าห้องไม่สำเร็จ (HTTP %d)" % code)
+			room_error.emit(msg)
+	)
+	var err := req.request(u + "/api/rooms/join", ["Content-Type: application/json"], HTTPClient.METHOD_POST, payload)
+	if err != OK:
+		req.queue_free()
+		room_error.emit("ไม่สามารถเชื่อมต่อ Cloudflare Server ได้")
+
+func leave_room() -> void:
+	if is_multiplayer and is_local_driver():
+		send_action("release_driver")
+	is_multiplayer = false
+	is_host = false
+	room_code = ""
+	driver_id = ""
+	driver_name = ""
+	all_players.clear()
+	remote_players.clear()
+	latest_room.clear()
+	_action_queue.clear()
+	room_left.emit()
+
+func send_action(action_name: String, payload: Dictionary = {}) -> void:
+	if not is_multiplayer or room_code == "":
+		return
+	_action_queue.append({"action": action_name, "payload": payload})
+	_pump_action_queue()
+
+func _pump_action_queue() -> void:
+	if _action_busy or _action_queue.is_empty() or not is_multiplayer:
+		return
+	var item: Dictionary = _action_queue.pop_front()
+	_action_busy = true
+	var body := JSON.stringify({
+		"player_id": player_id,
+		"name": player_name,
+		"action": item["action"],
+		"payload": item["payload"],
+		"last_event_id": last_event_id
+	})
+	var err := _action_http.request(
+		"%s/api/rooms/%s/action" % [server_url, room_code],
+		["Content-Type: application/json"],
+		HTTPClient.METHOD_POST,
+		body
+	)
+	if err != OK:
+		_action_busy = false
+
+func _on_action_completed(_result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	_action_busy = false
+	if code == 200 and is_multiplayer:
+		var parsed = JSON.parse_string(body.get_string_from_utf8())
+		if typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
+			var accepted := bool(parsed.get("accepted", true))
+			var notice := str(parsed.get("notice", ""))
+			_apply_snapshot(parsed)
+			if not accepted and notice != "":
+				GameState.notify(notice, "warn")
+			if str(parsed.get("room", {}).get("driver_id", "")) == player_id or not accepted:
+				driver_claim_result.emit(accepted, notice)
+	_pump_action_queue()
+
+func _process(delta: float) -> void:
+	if not is_multiplayer or room_code == "" or GameState.phase != GameState.Phase.PLAYING:
+		return
+	_sync_timer -= delta
+	if _sync_timer <= 0.0 and not _sync_busy:
+		_sync_timer = SYNC_INTERVAL
+		_do_sync()
+
+func _do_sync() -> void:
+	_sync_busy = true
+	local_pose["is_sleeping"] = is_local_sleeping
+	var body_dict: Dictionary = {
+		"player_id": player_id,
+		"name": player_name,
+		"last_event_id": last_event_id,
+		"player": local_pose
+	}
+	if is_local_driver() or (driver_id == "" and is_host):
+		body_dict["vehicle"] = local_vehicle
+
+	var err := _sync_http.request(
+		"%s/api/rooms/%s/sync" % [server_url, room_code],
+		["Content-Type: application/json"],
+		HTTPClient.METHOD_POST,
+		JSON.stringify(body_dict)
+	)
+	if err != OK:
+		_sync_busy = false
+
+func _on_sync_completed(_result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	_sync_busy = false
+	if not is_multiplayer or code != 200:
+		return
+	var parsed = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
+		_apply_snapshot(parsed)
+
+func _apply_snapshot(snap: Dictionary) -> void:
+	var r = snap.get("room", {})
+	if typeof(r) == TYPE_DICTIONARY and not r.is_empty():
+		latest_room = r
+		driver_id = str(r.get("driver_id", ""))
+		driver_name = str(r.get("driver_name", ""))
+
+		# Sync shared ship supplies, integrity, doors, heater & lights from D1 authoritative state!
+		if not is_local_driver():
+			GameState.fuel = float(r.get("fuel", GameState.fuel))
+			GameState.hull_integrity = float(r.get("hull", GameState.hull_integrity))
+			GameState.engine_integrity = float(r.get("engine", GameState.engine_integrity))
+			GameState.tire_integrity = float(r.get("tires", GameState.tire_integrity))
+			GameState.weather = int(r.get("weather", GameState.weather))
+			GameState.storm_intensity = float(r.get("storm_intensity", GameState.storm_intensity))
+			GameState.aurora_intensity = float(r.get("aurora_intensity", GameState.aurora_intensity))
+		else:
+			# Even while driving, crewmate repairs & refueling in Engine/Cargo Bay immediately heal the vehicle!
+			GameState.fuel = maxf(GameState.fuel, float(r.get("fuel", GameState.fuel)))
+			GameState.hull_integrity = maxf(GameState.hull_integrity, float(r.get("hull", GameState.hull_integrity)))
+			GameState.engine_integrity = maxf(GameState.engine_integrity, float(r.get("engine", GameState.engine_integrity)))
+			GameState.tire_integrity = maxf(GameState.tire_integrity, float(r.get("tires", GameState.tire_integrity)))
+
+		GameState.reserve_fuel = float(r.get("reserve_fuel", GameState.reserve_fuel))
+		GameState.food = int(r.get("food", GameState.food))
+		GameState.spare_parts = int(r.get("spare_parts", GameState.spare_parts))
+		GameState.spare_tires = int(r.get("spare_tires", GameState.spare_tires))
+		GameState.medkits = int(r.get("medkits", GameState.medkits))
+		GameState.flares = int(r.get("flares", GameState.flares))
+		GameState.heater_level = int(r.get("heater_level", GameState.heater_level))
+		GameState.headlights_on = int(r.get("headlights_on", 1)) == 1
+		GameState.cruiser_door_open = int(r.get("cruiser_door_open", 0)) == 1
+
+	var plist = snap.get("players", [])
+	if typeof(plist) == TYPE_ARRAY:
+		all_players = plist
+		remote_players.clear()
+		for p in plist:
+			if typeof(p) == TYPE_DICTIONARY and str(p.get("player_id", "")) != player_id:
+				remote_players.append(p)
+
+	var evs = snap.get("events", [])
+	if typeof(evs) == TYPE_ARRAY:
+		var is_first := (last_event_id == 0)
+		for ev in evs:
+			if typeof(ev) == TYPE_DICTIONARY:
+				var eid := int(ev.get("id", 0))
+				if eid > last_event_id:
+					last_event_id = eid
+					if not is_first:
+						var msg := str(ev.get("message", ""))
+						if msg != "":
+							GameState.notify(msg, "good")
+
+	state_synced.emit(latest_room, all_players)

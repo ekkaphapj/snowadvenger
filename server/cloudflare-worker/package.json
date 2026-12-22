@@ -1,0 +1,11 @@
+{
+  "name": "snow-cruiser-coop-d1",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init:local": "wrangler d1 execute snow_cruiser_coop --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute snow_cruiser_coop --remote --file=./schema.sql"
+  }
+}

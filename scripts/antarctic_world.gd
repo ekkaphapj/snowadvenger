@@ -11,8 +11,10 @@ var world_env: WorldEnvironment
 var env_res: Environment
 var sky_mat: ShaderMaterial
 var sun_light: DirectionalLight3D
+var aurora_fill_light: DirectionalLight3D
 var snow_particles: GPUParticles3D
 var snow_pm: ParticleProcessMaterial
+var ground_drift_particles: GPUParticles3D
 
 # Terrain & Crevasse Definitions
 # Each crevasse: { z, half_width, bridge_x, bridge_half_width, depth }
@@ -113,6 +115,7 @@ func _build_remaining_world_async() -> void:
 
 	await get_tree().process_frame
 	_build_trail_flags_and_bridges()
+	_build_glacial_ice_formations()
 	_build_supply_caches()
 	_sync_radar_static_data()
 	is_world_ready = true
@@ -246,16 +249,24 @@ func _setup_environment() -> void:
 	world_env.environment = env_res
 	add_child(world_env)
 
-	# Cold Pale Polar Moonlight casting long eerie shadows across the dark snow!
+	# Crisp Low-Angle Polar Moonlight casting long, dramatic sculpted shadows across snowdrifts, ridges & Cruiser!
 	sun_light = DirectionalLight3D.new()
-	sun_light.rotation_degrees = Vector3(-24.0, -34.0, 0.0)
-	sun_light.light_color = Color(0.46, 0.65, 0.96)
-	sun_light.light_energy = 0.30
+	sun_light.rotation_degrees = Vector3(-19.0, -38.0, 0.0)
+	sun_light.light_color = Color(0.60, 0.80, 1.0)
+	sun_light.light_energy = 0.62 if is_web else 0.56
 	sun_light.shadow_enabled = true
-	sun_light.shadow_bias = 0.08
-	sun_light.shadow_normal_bias = 3.0
-	sun_light.directional_shadow_max_distance = 240.0
+	sun_light.shadow_bias = 0.06
+	sun_light.shadow_normal_bias = 2.2
+	sun_light.directional_shadow_max_distance = 220.0 if is_web else 280.0
 	add_child(sun_light)
+
+	# Subtle Opposite-Side Aurora Rim Fill Light (no shadows = zero perf cost, turns dark snow hollows rich polar teal-blue!)
+	aurora_fill_light = DirectionalLight3D.new()
+	aurora_fill_light.rotation_degrees = Vector3(-28.0, 142.0, 0.0)
+	aurora_fill_light.light_color = Color(0.24, 0.82, 0.78)
+	aurora_fill_light.light_energy = 0.24
+	aurora_fill_light.shadow_enabled = false
+	add_child(aurora_fill_light)
 
 # ==============================================================
 # ANALYTICAL + NOISE ANTARCTIC TERRAIN FUNCTION
@@ -498,17 +509,10 @@ func _spawn_gltf(parent: Node3D, path: String, pos: Vector3, rot_deg: Vector3 = 
 	return inst
 
 func _scatter_alpine_rocks_async() -> void:
-	# Scatter real photoscanned rugged Poly Haven rock crags & boulders progressively across frames!
+	# Scatter real photoscanned rugged Poly Haven rock crags progressively across frames!
 	var is_web := OS.has_feature("web")
-	var rock_scenes: Array[PackedScene] = []
 	var ps1: PackedScene = load("res://assets/models/boulder_01/boulder_01.gltf")
-	if ps1:
-		rock_scenes.append(ps1)
-	if not is_web:
-		var ps2: PackedScene = load("res://assets/models/coast_land_rocks_02/coast_land_rocks_02.gltf")
-		if ps2:
-			rock_scenes.append(ps2)
-	if rock_scenes.is_empty():
+	if not ps1:
 		return
 
 	var rng := RandomNumberGenerator.new()
@@ -518,7 +522,7 @@ func _scatter_alpine_rocks_async() -> void:
 	add_child(rocks_root)
 
 	var z := -45.0
-	var z_step := 76.0 if is_web else 48.0
+	var z_step := 74.0 if is_web else 52.0
 	var spawned := 0
 	while z > GameState.DESTINATION_Z + 45.0:
 		var cx := get_corridor_center_x(z)
@@ -537,16 +541,75 @@ func _scatter_alpine_rocks_async() -> void:
 				continue
 			var ry := get_terrain_height(rx, rz) - 0.6
 			var s := rng.randf_range(2.2, 6.8)
-			var ps: PackedScene = rock_scenes[rng.randi() % rock_scenes.size()]
-			var inst: Node3D = ps.instantiate()
+			var inst: Node3D = ps1.instantiate()
 			inst.position = Vector3(rx, ry, rz)
 			inst.rotation_degrees = Vector3(rng.randf_range(-12, 12), rng.randf_range(0, 360), rng.randf_range(-12, 12))
 			inst.scale = Vector3(s, s * rng.randf_range(0.7, 1.35), s)
 			rocks_root.add_child(inst)
 			spawned += 1
-			if is_web and spawned % 14 == 0:
+			if is_web and spawned % 12 == 0:
 				await get_tree().process_frame
 		z -= z_step
+
+func _build_glacial_ice_formations() -> void:
+	# 1-Draw-Call MultiMeshInstance3D scattering 160 sculptural translucent blue-ice spires along valley walls & crevasse rims!
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 90913
+	var transforms: Array[Transform3D] = []
+
+	var z := -35.0
+	while z > GameState.DESTINATION_Z + 35.0:
+		var cx := get_corridor_center_x(z)
+		for side: float in [-1.0, 1.0]:
+			var ix: float = cx + side * rng.randf_range(22.0, 72.0)
+			var iz := z + rng.randf_range(-14.0, 14.0)
+			if is_in_crevasse(ix, iz):
+				continue
+			var iy := get_terrain_height(ix, iz) - 0.55
+			var b := Basis.from_euler(Vector3(rng.randf_range(-0.28, 0.28), rng.randf_range(0.0, TAU), rng.randf_range(-0.26, 0.26)))
+			var sc := Vector3(rng.randf_range(1.2, 3.4), rng.randf_range(2.2, 6.8), rng.randf_range(1.0, 2.8))
+			transforms.append(Transform3D(b.scaled(sc), Vector3(ix, iy, iz)))
+		z -= 38.0
+
+	for cr in crevasses:
+		var cz := float(cr["z"])
+		var bx := float(cr["bridge_x"])
+		var bhw := float(cr["bridge_hw"])
+		for k in range(10):
+			var ix := rng.randf_range(-85.0, 85.0)
+			if absf(ix - bx) < bhw + 3.0:
+				continue
+			var iz := cz + (float(cr["half_w"]) + 2.2) * (1.0 if k % 2 == 0 else -1.0)
+			var iy := get_terrain_height(ix, iz) - 0.4
+			var b := Basis.from_euler(Vector3(rng.randf_range(-0.35, 0.35), rng.randf_range(0.0, TAU), rng.randf_range(-0.35, 0.35)))
+			var sc := Vector3(rng.randf_range(0.9, 2.4), rng.randf_range(1.8, 5.2), rng.randf_range(0.9, 2.2))
+			transforms.append(Transform3D(b.scaled(sc), Vector3(ix, iy, iz)))
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.instance_count = transforms.size()
+	var pm := PrismMesh.new()
+	pm.size = Vector3(1.5, 2.4, 1.3)
+	mm.mesh = pm
+	for i in range(transforms.size()):
+		mm.set_instance_transform(i, transforms[i])
+
+	var mat_ice_spire := StandardMaterial3D.new()
+	mat_ice_spire.albedo_color = Color(0.62, 0.88, 1.0)
+	mat_ice_spire.albedo_texture = load("res://assets/textures/ice_albedo.png")
+	mat_ice_spire.normal_enabled = true
+	mat_ice_spire.normal_texture = load("res://assets/textures/ice_normal.png")
+	mat_ice_spire.roughness = 0.16
+	mat_ice_spire.metallic = 0.08
+	mat_ice_spire.emission_enabled = true
+	mat_ice_spire.emission = Color(0.08, 0.34, 0.56)
+	mat_ice_spire.emission_energy_multiplier = 0.42
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "GlacialIceSpires"
+	mmi.multimesh = mm
+	mmi.material_override = mat_ice_spire
+	add_child(mmi)
 
 func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	warehouse_center = Vector3(17.5, base_y, 1.0)
@@ -1137,13 +1200,13 @@ func _build_snowfall_particles() -> void:
 	snow_pm.initial_velocity_min = 4.5
 	snow_pm.initial_velocity_max = 9.0
 	snow_pm.gravity = Vector3(-2.0, -3.5, 0.0)
-	snow_pm.scale_min = 0.14
-	snow_pm.scale_max = 0.34
-	snow_pm.color = Color(0.94, 0.98, 1.0, 0.85)
+	snow_pm.scale_min = 0.08
+	snow_pm.scale_max = 0.20
+	snow_pm.color = Color(0.76, 0.86, 0.98, 0.62)
 	snow_particles.process_material = snow_pm
 
 	var qm := QuadMesh.new()
-	qm.size = Vector2(0.45, 0.45)
+	qm.size = Vector2(0.26, 0.26)
 	var sm := StandardMaterial3D.new()
 	sm.albedo_texture = load("res://assets/textures/snowflake.png")
 	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1153,6 +1216,36 @@ func _build_snowfall_particles() -> void:
 	qm.material = sm
 	snow_particles.draw_pass_1 = qm
 	add_child(snow_particles)
+
+	# Low-lying wind-blown snow drift mist skimming over the Antarctic terrain (cinematic polar wind!)
+	ground_drift_particles = GPUParticles3D.new()
+	ground_drift_particles.name = "GroundSnowDrift"
+	ground_drift_particles.amount = 65 if is_mob else (110 if OS.has_feature("web") else 220)
+	ground_drift_particles.lifetime = 2.6
+	ground_drift_particles.visibility_aabb = AABB(Vector3(-55, -10, -55), Vector3(110, 22, 110))
+	var gpm := ParticleProcessMaterial.new()
+	gpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	gpm.emission_box_extents = Vector3(36.0, 1.1, 36.0)
+	gpm.direction = Vector3(-1.0, 0.05, 0.25)
+	gpm.spread = 14.0
+	gpm.initial_velocity_min = 6.0
+	gpm.initial_velocity_max = 12.5
+	gpm.gravity = Vector3(0.0, -0.3, 0.0)
+	gpm.scale_min = 1.6
+	gpm.scale_max = 3.8
+	gpm.color = Color(0.76, 0.88, 1.0, 0.16)
+	ground_drift_particles.process_material = gpm
+	var gqm := QuadMesh.new()
+	gqm.size = Vector2(1.4, 0.55)
+	var gsm := StandardMaterial3D.new()
+	gsm.albedo_texture = load("res://assets/textures/smoke_puff.png")
+	gsm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gsm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	gsm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gsm.vertex_color_use_as_albedo = true
+	gqm.material = gsm
+	ground_drift_particles.draw_pass_1 = gqm
+	add_child(ground_drift_particles)
 
 func reset_world() -> void:
 	_weather_timer = 28.0
@@ -1271,6 +1364,8 @@ func spawn_flare(origin: Vector3, fwd: Vector3) -> void:
 func _process(delta: float) -> void:
 	if cruiser:
 		snow_particles.global_position = cruiser.global_position + Vector3(0, 16.0, 0)
+		if ground_drift_particles:
+			ground_drift_particles.global_position = cruiser.global_position + Vector3(0, 1.2, -10.0)
 
 	# Smoothly swing Supply Warehouse & Abandoned Research Station doors!
 	if warehouse_door_pivot:
@@ -1388,9 +1483,13 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	sky_mat.set_shader_parameter("aurora_intensity", a)
 	sky_mat.set_shader_parameter("star_intensity", 0.95)
 
-	# Cold ghostly moonlight dims into near-darkness during a Midnight Blizzard
-	sun_light.light_energy = lerpf(0.32, 0.09, s)
-	sun_light.light_color = Color(0.46, 0.65, 0.96).lerp(Color(0.28, 0.42, 0.64), s)
+	# Crisp sculpting Polar Moonlight casting long shadows across snow dunes & glaciers!
+	sun_light.light_energy = lerpf(0.62, 0.14, s)
+	sun_light.light_color = Color(0.62, 0.82, 1.0).lerp(Color(0.32, 0.48, 0.72), s)
+	if aurora_fill_light:
+		aurora_fill_light.light_energy = lerpf(0.14, 0.34, a) * (1.0 - s * 0.75)
+	if _mat_terrain:
+		_mat_terrain.set_shader_parameter("aurora_bounce", a * (1.0 - s * 0.7))
 
 	# Eerie midnight fog thickens dramatically during blizzards!
 	env_res.fog_density = lerpf(0.0044, 0.0185, s * s)

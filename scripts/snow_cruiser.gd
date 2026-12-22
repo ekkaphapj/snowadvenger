@@ -989,6 +989,8 @@ func _build_lights_and_particles() -> void:
 		sl.spot_range = 115.0
 		sl.spot_angle = 38.0
 		sl.spot_attenuation = 0.68
+		sl.shadow_enabled = not OS.has_feature("web")
+		sl.shadow_bias = 0.06
 		sl.light_volumetric_fog_energy = 3.8
 		visual_root.add_child(sl)
 		headlights.append(sl)
@@ -1150,6 +1152,8 @@ func get_room_name_at_local_pos(lp: Vector3) -> String:
 func toggle_interior_door(door: Dictionary) -> void:
 	door["open"] = not door["open"]
 	AudioManager.play_sfx("click")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("toggle_door", {"door_id": str(door["id"])})
 	GameState.notify("%s: %sแล้ว" % [door["name"], "เปิด" if door["open"] else "ปิด"], "info")
 
 func resolve_interior_walk(old_pos: Vector3, new_pos: Vector3) -> Vector3:
@@ -1233,6 +1237,8 @@ func resolve_interior_walk(old_pos: Vector3, new_pos: Vector3) -> Vector3:
 func toggle_door() -> void:
 	GameState.cruiser_door_open = not GameState.cruiser_door_open
 	AudioManager.play_sfx("click")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("toggle_door", {"door_id": "exterior"})
 	GameState.notify("ประตูรถ Snow Cruiser: " + ("เปิด" if GameState.cruiser_door_open else "ปิด"), "info")
 
 func is_point_inside_exterior_box(world_p: Vector3) -> bool:
@@ -1278,6 +1284,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_lights"):
 		GameState.headlights_on = not GameState.headlights_on
 		AudioManager.play_sfx("click")
+		if NetworkManager.is_multiplayer:
+			NetworkManager.send_action("toggle_lights")
 		GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
 	elif event.is_action_pressed("toggle_heater"):
 		GameState.cycle_heater()
@@ -1290,8 +1298,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if absf(velocity_fwd) < 4.5:
 			velocity_fwd = 0.0
 			AudioManager.play_sfx("click")
+			if NetworkManager.is_multiplayer:
+				NetworkManager.send_action("release_driver")
 			GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
-			GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินเปิดประตูห้องต่างๆ หรือลงบันไดไปชั้น 1 ได้", "info")
+			GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินเปิดประตูห้องต่างๆ หรือให้เพื่อนผลัดขึ้นขับแทนได้", "info")
 		else:
 			GameState.notify("กรุณาชะลอรถให้เกือบหยุด (กด Space เบรก) ก่อนลุกจากเบาะคนขับ!", "warn")
 
@@ -1313,8 +1323,10 @@ func _on_touch_exit_seat() -> void:
 	if absf(velocity_fwd) < 4.5:
 		velocity_fwd = 0.0
 		AudioManager.play_sfx("click")
+		if NetworkManager.is_multiplayer:
+			NetworkManager.send_action("release_driver")
 		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
-		GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินสำรวจชั้น 2 หรือลงบันไดไปชั้น 1 ได้", "info")
+		GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินสำรวจชั้น 2 หรือให้เพื่อนผลัดขึ้นขับแทนได้", "info")
 	else:
 		GameState.notify("กรุณากดเบรกให้รถหยุดก่อนลุกจากเบาะคนขับ!", "warn")
 
@@ -1362,7 +1374,9 @@ func _process(delta: float) -> void:
 	var engine_running := (GameState.fuel > 0.05 and (GameState.player_mode == GameState.PlayerMode.DRIVING or GameState.phase == GameState.Phase.TITLE))
 	exhaust_particles.emitting = engine_running
 
-	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
+	if GameState.phase == GameState.Phase.PLAYING and NetworkManager.is_multiplayer and not NetworkManager.is_local_driver():
+		_apply_remote_cruiser_state(delta)
+	elif GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
 		_update_driving(delta)
 	else:
 		velocity_fwd = lerpf(velocity_fwd, 0.0, delta * 4.0)
@@ -1370,10 +1384,51 @@ func _process(delta: float) -> void:
 		snow_spray_l.emitting = false
 		snow_spray_r.emitting = false
 
+	# Sync interior bulkhead door states from Cloudflare D1 in Multiplayer!
+	if NetworkManager.is_multiplayer and not NetworkManager.latest_room.is_empty():
+		var djson := str(NetworkManager.latest_room.get("doors_json", "{}"))
+		var dp = JSON.parse_string(djson)
+		if typeof(dp) == TYPE_DICTIONARY:
+			for d in interior_doors:
+				var did := str(d["id"])
+				if dp.has(did):
+					d["open"] = bool(dp[did])
+		if NetworkManager.is_local_driver() or (NetworkManager.driver_id == "" and NetworkManager.is_host):
+			NetworkManager.local_vehicle = {
+				"vx": global_position.x, "vy": global_position.y, "vz": global_position.z,
+				"heading": heading_rad, "speed": velocity_fwd,
+				"pitch": current_pitch, "roll": current_roll,
+				"fuel": GameState.fuel, "hull": GameState.hull_integrity,
+				"engine": GameState.engine_integrity, "tires": GameState.tire_integrity,
+				"weather": GameState.weather, "storm_intensity": GameState.storm_intensity,
+				"aurora_intensity": GameState.aurora_intensity
+			}
+
 	_update_camera(delta)
 	GameState.vehicle_pos = global_position
 	GameState.vehicle_heading_rad = heading_rad
 	GameState.vehicle_heading_deg = rad_to_deg(heading_rad)
+
+func _apply_remote_cruiser_state(delta: float) -> void:
+	var r: Dictionary = NetworkManager.latest_room
+	if r.is_empty():
+		return
+	var target_pos := Vector3(float(r.get("vx", global_position.x)), float(r.get("vy", global_position.y)), float(r.get("vz", global_position.z)))
+	global_position = global_position.lerp(target_pos, clampf(delta * 6.5, 0.0, 1.0))
+	heading_rad = lerp_angle(heading_rad, float(r.get("heading", heading_rad)), clampf(delta * 6.5, 0.0, 1.0))
+	current_pitch = lerpf(current_pitch, float(r.get("pitch", 0.0)), clampf(delta * 6.5, 0.0, 1.0))
+	current_roll = lerpf(current_roll, float(r.get("roll", 0.0)), clampf(delta * 6.5, 0.0, 1.0))
+	velocity_fwd = lerpf(velocity_fwd, float(r.get("speed", 0.0)), clampf(delta * 6.5, 0.0, 1.0))
+	visual_root.rotation = Vector3(current_pitch, heading_rad, current_roll)
+	wheel_spin -= (velocity_fwd / 1.48) * delta
+	for w in wheels:
+		w.rotation.x = wheel_spin
+	var spd := absf(velocity_fwd)
+	snow_spray_l.emitting = spd > 2.2
+	snow_spray_r.emitting = spd > 2.2
+	GameState.current_speed_kmh = velocity_fwd * 3.6
+	GameState.distance_remaining = maxf(0.0, global_position.z - GameState.DESTINATION_Z)
+	_update_tracks()
 
 func _update_driving(delta: float) -> void:
 	crevasse_recover_cooldown = maxf(0.0, crevasse_recover_cooldown - delta)

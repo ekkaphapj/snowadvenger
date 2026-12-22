@@ -1,0 +1,8 @@
+name = "snow-cruiser-coop-d1"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "snow_cruiser_coop"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

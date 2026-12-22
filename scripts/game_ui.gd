@@ -9,6 +9,14 @@ var _frost_rect: TextureRect
 var _crosshair: ColorRect
 var _title_panel: Control
 var _btn_start: Button
+var _btn_coop: Button
+var _coop_modal: Control
+var _coop_name_input: LineEdit
+var _coop_url_input: LineEdit
+var _coop_code_input: LineEdit
+var _coop_status_lbl: Label
+var _coop_hud_panel: PanelContainer
+var _coop_hud_lbl: Label
 var _hud_root: Control
 var _end_panel: Control
 
@@ -66,6 +74,22 @@ func _ready() -> void:
 	GameState.interact_prompt_changed.connect(_on_interact_prompt)
 	GameState.sleep_transition_started.connect(_on_sleep_transition)
 	GameState.mobile_controls_toggled.connect(func(_e): _apply_mobile_layout())
+	NetworkManager.room_joined.connect(func(_c, _h):
+		if _coop_modal: _coop_modal.visible = false
+		_refresh_coop_hud()
+	)
+	NetworkManager.room_left.connect(_refresh_coop_hud)
+	NetworkManager.state_synced.connect(func(_r, _p): _refresh_coop_hud())
+	NetworkManager.room_error.connect(func(msg):
+		if _coop_status_lbl:
+			_coop_status_lbl.text = "⚠️ " + msg
+			_coop_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
+	)
+	NetworkManager.health_checked.connect(func(ok, msg):
+		if _coop_status_lbl:
+			_coop_status_lbl.text = ("✅ " if ok else "⚠️ ") + msg
+			_coop_status_lbl.add_theme_color_override("font_color", Color(0.38, 0.98, 0.65) if ok else Color(1.0, 0.50, 0.35))
+	)
 
 	_on_phase_changed(GameState.phase)
 
@@ -137,8 +161,8 @@ func _build_title_screen() -> void:
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.82), Color(0.88, 0.68, 0.22, 0.78), 14, 28))
 	card.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	card.position = Vector2(48, -345)
-	card.custom_minimum_size = Vector2(640, 290)
+	card.position = Vector2(48, -395)
+	card.custom_minimum_size = Vector2(640, 345)
 	_title_panel.add_child(card)
 
 	var vb := VBoxContainer.new()
@@ -160,21 +184,134 @@ func _build_title_screen() -> void:
 	_btn_start.disabled = true
 	_btn_start.pressed.connect(func():
 		AudioManager.play_sfx("click")
+		NetworkManager.leave_room()
 		GameState.start_new_expedition()
 		if not GameState.mobile_controls_enabled:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	)
 	vb.add_child(_btn_start)
 
+	_btn_coop = _make_button("  👥 เล่นหลายคน (Co-op Crew • Cloudflare D1)  ", Color(0.12, 0.44, 0.56), 17)
+	_btn_coop.disabled = true
+	_btn_coop.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		if _coop_modal:
+			_coop_name_input.text = NetworkManager.player_name
+			_coop_url_input.text = NetworkManager.server_url
+			_coop_modal.visible = true
+	)
+	vb.add_child(_btn_coop)
+
+	_build_coop_lobby_modal()
+
+func _make_line_edit(placeholder: String, init_text: String = "") -> LineEdit:
+	var le := LineEdit.new()
+	le.placeholder_text = placeholder
+	le.text = init_text
+	le.custom_minimum_size = Vector2(0, 40)
+	if _font_reg:
+		le.add_theme_font_override("font", _font_reg)
+	le.add_theme_font_size_override("font_size", 15)
+	le.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
+	le.add_theme_stylebox_override("normal", _panel_style(Color(0.08, 0.14, 0.22, 0.96), Color(0.34, 0.64, 0.85, 0.65), 8, 10))
+	return le
+
+func _build_coop_lobby_modal() -> void:
+	_coop_modal = Control.new()
+	_coop_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_coop_modal.visible = false
+	_title_panel.add_child(_coop_modal)
+
+	var bg := ColorRect.new()
+	bg.color = Color(0.01, 0.03, 0.06, 0.72)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_coop_modal.add_child(bg)
+
+	var cc := CenterContainer.new()
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_coop_modal.add_child(cc)
+
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.18, 0.96), Color(0.30, 0.86, 0.95, 0.85), 14, 24))
+	panel.custom_minimum_size = Vector2(660, 440)
+	cc.add_child(panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	panel.add_child(vb)
+
+	vb.add_child(_make_label("👥 โหมดเล่นหลายคน — CO-OP SNOW CRUISER (Cloudflare D1)", 22, Color(0.45, 0.94, 1.0), true))
+	vb.add_child(_make_label("1 คนขับรถบนชั้น 2 • เพื่อนเดินซ่อมเครื่องยนต์ ทำอาหาร หรือนอนพักรอผลัดกันขับได้พร้อมกัน!", 14, Color(0.84, 0.92, 0.98)))
+
+	vb.add_child(_make_label("ชื่อลูกเรือ (Crew Name):", 14, Color(0.95, 0.86, 0.45), true))
+	_coop_name_input = _make_line_edit("เช่น CaptainSomchai", NetworkManager.player_name)
+	vb.add_child(_coop_name_input)
+
+	vb.add_child(_make_label("Cloudflare Worker D1 Server URL:", 14, Color(0.95, 0.86, 0.45), true))
+	var url_row := HBoxContainer.new()
+	url_row.add_theme_constant_override("separation", 8)
+	vb.add_child(url_row)
+	_coop_url_input = _make_line_edit("https://snow-cruiser-coop-d1.<your-name>.workers.dev", NetworkManager.server_url)
+	_coop_url_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var btn_test := _make_button("ทดสอบเชื่อมต่อ", Color(0.18, 0.36, 0.52), 14)
+	btn_test.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		_coop_status_lbl.text = "กำลังทดสอบเชื่อมต่อ Cloudflare D1..."
+		NetworkManager.test_server(_coop_url_input.text)
+	)
+	url_row.add_child(_coop_url_input)
+	url_row.add_child(btn_test)
+
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 10)
+	vb.add_child(act_row)
+	var btn_create := _make_button("  สร้างห้องใหม่ (Create Room)  ", Color(0.14, 0.56, 0.38), 16)
+	btn_create.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_create.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		_coop_status_lbl.text = "กำลังสร้างห้องทีมสำรวจใน Cloudflare D1..."
+		NetworkManager.create_room(_coop_url_input.text, _coop_name_input.text)
+	)
+	act_row.add_child(btn_create)
+
+	var join_row := HBoxContainer.new()
+	join_row.add_theme_constant_override("separation", 8)
+	vb.add_child(join_row)
+	_coop_code_input = _make_line_edit("กรอกรหัสห้อง 4 ตัว เช่น K7M2", "")
+	_coop_code_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var btn_join := _make_button("  เข้าร่วมห้อง (Join)  ", Color(0.76, 0.44, 0.12), 16)
+	btn_join.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		_coop_status_lbl.text = "กำลังเข้าร่วมห้องทีมสำรวจ..."
+		NetworkManager.join_room(_coop_url_input.text, _coop_name_input.text, _coop_code_input.text)
+	)
+	join_row.add_child(_coop_code_input)
+	join_row.add_child(btn_join)
+
+	_coop_status_lbl = _make_label("ตั้งค่า Server ฟรีได้ที่โฟลเดอร์ server/cloudflare-worker/deploy_cloudflare.bat", 13, Color(0.70, 0.84, 0.94))
+	_coop_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_coop_status_lbl)
+
+	var btn_close := _make_button("ปิดหน้าต่าง", Color(0.24, 0.28, 0.34), 14)
+	btn_close.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		_coop_modal.visible = false
+	)
+	vb.add_child(btn_close)
+
 func set_world_load_progress(pct: float, is_ready: bool) -> void:
 	if not _btn_start:
 		return
 	if is_ready:
 		_btn_start.disabled = false
-		_btn_start.text = "  เริ่มภารกิจ ณ ศูนย์วิจัย Alpha  >>  "
+		_btn_start.text = "  เริ่มภารกิจคนเดียว (Solo Expedition)  >>  "
+		if _btn_coop:
+			_btn_coop.disabled = false
 	else:
 		_btn_start.disabled = true
 		_btn_start.text = "  กำลังเตรียมภูมิประเทศแอนตาร์กติกา... %d%%  " % int(roundf(clampf(pct, 0.0, 0.99) * 100.0))
+		if _btn_coop:
+			_btn_coop.disabled = true
 
 func _build_hud() -> void:
 	_hud_root = Control.new()
@@ -394,11 +531,42 @@ func _build_hud() -> void:
 	)
 	_hud_root.add_child(_btn_touch_toggle)
 
+	# LIVE CO-OP CREW ROSTER HUD (Visible only in Multiplayer mode!)
+	_coop_hud_panel = PanelContainer.new()
+	_coop_hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_coop_hud_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.04, 0.12, 0.18, 0.86), Color(0.28, 0.88, 0.95, 0.75), 10, 10))
+	_coop_hud_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_coop_hud_panel.position = Vector2(16, 60)
+	_coop_hud_panel.custom_minimum_size = Vector2(275, 0)
+	_coop_hud_panel.visible = false
+	_coop_hud_lbl = _make_label("", 13, Color(0.84, 0.96, 1.0))
+	_coop_hud_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_coop_hud_panel.add_child(_coop_hud_lbl)
+	_hud_root.add_child(_coop_hud_panel)
+
 	# MULTI-TOUCH VIRTUAL JOYSTICK & MOBILE ACTION BUTTONS LAYER
 	_mobile_controls = MobileControls.new()
 	_mobile_controls.name = "MobileControls"
 	add_child(_mobile_controls)
 	_apply_mobile_layout()
+
+func _refresh_coop_hud() -> void:
+	if not _coop_hud_panel or not _coop_hud_lbl:
+		return
+	_coop_hud_panel.visible = NetworkManager.is_multiplayer and GameState.phase == GameState.Phase.PLAYING
+	if not _coop_hud_panel.visible:
+		return
+	var drv := NetworkManager.driver_name if NetworkManager.driver_name != "" else "ว่าง (ขึ้นขับได้!)"
+	var lines: Array[String] = [
+		"👥 ห้อง Co-op: [%s] (%d คน)" % [NetworkManager.room_code, max(1, NetworkManager.all_players.size())],
+		"🚗 คนขับตอนนี้: %s" % drv
+	]
+	for p in NetworkManager.all_players:
+		if typeof(p) == TYPE_DICTIONARY:
+			var nm := str(p.get("name", "Crew"))
+			var tag := "กำลังขับรถ" if str(p.get("player_id", "")) == NetworkManager.driver_id else str(p.get("room_name", "ในรถ")).left(26)
+			lines.append("• %s — %s" % [nm, tag])
+	_coop_hud_lbl.text = "\n".join(lines)
 
 func _apply_mobile_layout() -> void:
 	var mob := GameState.mobile_controls_enabled
@@ -495,6 +663,7 @@ func _on_phase_changed(new_phase: int) -> void:
 	_title_panel.visible = (new_phase == GameState.Phase.TITLE)
 	_hud_root.visible = (new_phase == GameState.Phase.PLAYING)
 	_end_panel.visible = (new_phase == GameState.Phase.GAME_OVER or new_phase == GameState.Phase.VICTORY)
+	_refresh_coop_hud()
 
 	if new_phase == GameState.Phase.VICTORY:
 		_end_title.text = "ถึงศูนย์วิจัย STATION OMEGA สำเร็จ!"

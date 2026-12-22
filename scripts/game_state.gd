@@ -287,10 +287,22 @@ func deposit_carried_supply() -> bool:
 			flares += int(carrying_amount)
 
 	var deposited := carrying_label
+	var dep_type := carrying_type
+	var dep_amt := carrying_amount
 	carrying_type = ""
 	carrying_label = ""
 	carrying_amount = 0.0
 	AudioManager.play_sfx("scavenge")
+	if NetworkManager.is_multiplayer:
+		var pl: Dictionary = {"label": deposited}
+		match dep_type:
+			"fuel": pl["fuel"] = dep_amt
+			"food": pl["food"] = int(dep_amt)
+			"parts": pl["parts"] = int(dep_amt)
+			"tire": pl["tires"] = 1
+			"medkit": pl["medkits"] = int(dep_amt)
+			"flare": pl["flares"] = int(dep_amt)
+		NetworkManager.send_action("add_supplies", pl)
 	interior_action_performed.emit("deposit")
 	notify("จัดเก็บ %s เข้าห้องเก็บเสบียงของรถเรียบร้อย!" % deposited, "good")
 	return true
@@ -304,6 +316,8 @@ func quick_load_standard_kit() -> void:
 	medkits = max(medkits, 3)
 	flares = max(flares, 4)
 	AudioManager.play_sfx("scavenge")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("quick_load")
 	interior_action_performed.emit("quick_load")
 	notify("ขนชุดเสบียงมาตรฐานขึ้นรถครบแล้ว! (น้ำมัน 260L, อาหาร 14, อะไหล่ 10, ยางอะไหล่ 2)", "good")
 
@@ -438,6 +452,8 @@ func cook_and_eat() -> bool:
 	crew_warmth = minf(100.0, crew_warmth + 20.0)
 	crew_health = minf(100.0, crew_health + 10.0)
 	AudioManager.play_sfx("eat")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("cook_and_eat")
 	interior_action_performed.emit("eat")
 	notify("ทำอาหารร้อนกินในห้องครัวแล้ว! (+48% ความอิ่ม, +24% พลังงาน, +20% ความอบอุ่น)", "good")
 	return true
@@ -452,6 +468,8 @@ func repair_smart() -> bool:
 	spare_parts -= 1
 	repairs_made += 1
 	AudioManager.play_sfx("repair")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("repair_smart")
 	if engine_integrity <= hull_integrity and engine_integrity <= tire_integrity:
 		engine_integrity = minf(100.0, engine_integrity + 38.0)
 		notify("ซ่อมเครื่องยนต์ดีเซลเรียบร้อย (เครื่องยนต์ %.0f%%)" % engine_integrity, "good")
@@ -475,6 +493,8 @@ func swap_spare_tire() -> bool:
 	tire_integrity = 100.0
 	repairs_made += 1
 	AudioManager.play_sfx("repair")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("swap_spare_tire")
 	interior_action_performed.emit("swap_tire")
 	notify("เปลี่ยนยางอะไหล่ยักษ์ใหม่เรียบร้อย (สภาพยาง 100%)", "good")
 	return true
@@ -491,6 +511,8 @@ func refuel_from_reserve() -> bool:
 	fuel += transfer
 	reserve_fuel -= transfer
 	AudioManager.play_sfx("scavenge")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("refuel_from_reserve")
 	interior_action_performed.emit("refuel")
 	notify("ถ่ายน้ำมันสำรองเข้าถังหลัก +%.0f ลิตร" % transfer, "good")
 	return true
@@ -506,33 +528,42 @@ func use_medkit() -> bool:
 	crew_health = minf(100.0, crew_health + 45.0)
 	crew_warmth = minf(100.0, crew_warmth + 18.0)
 	AudioManager.play_sfx("eat")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("use_medkit")
 	interior_action_performed.emit("medkit")
 	notify("ใช้ชุดปฐมพยาบาลฟื้นฟูร่างกาย (+45% สุขภาพ)", "good")
 	return true
 
 func sleep_in_quarters() -> bool:
-	if absf(current_speed_kmh) > 3.0:
+	# In Co-op Multiplayer, crewmates can sleep in bunks WHILE another player keeps driving!
+	if not NetworkManager.is_multiplayer and absf(current_speed_kmh) > 3.0:
 		notify("กรุณาจอดรถให้สนิทก่อนนอนพักผ่อน!", "warn")
 		return false
-	var sleep_fuel := float(max(heater_level, 1)) * 4.0
+	var sleep_fuel := float(max(heater_level, 1)) * (1.5 if NetworkManager.is_multiplayer else 4.0)
 	if fuel < sleep_fuel:
 		notify("น้ำมันไม่พอเปิดฮีตเตอร์ระหว่างนอนพัก!", "warn")
 		return false
 	fuel = maxf(0.0, fuel - sleep_fuel)
 	crew_stamina = minf(100.0, crew_stamina + 68.0)
 	crew_health = minf(100.0, crew_health + 22.0)
-	crew_hunger = maxf(0.0, crew_hunger - 12.0)
+	crew_hunger = maxf(0.0, crew_hunger - 10.0)
 	crew_warmth = minf(100.0, crew_warmth + 28.0)
-	time_of_day = fmod(time_of_day + 3.0, 24.0)
 	AudioManager.play_sfx("eat")
 	sleep_transition_started.emit(3.0)
-	request_sleep_skip.emit(3.0)
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("sleep_rest")
+		notify("พักงีบในห้องนอนชั้น 2 เรียบร้อย (+68% พลังงาน — พร้อมผลัดขึ้นขับรถต่อ!)", "good")
+	else:
+		time_of_day = fmod(time_of_day + 3.0, 24.0)
+		request_sleep_skip.emit(3.0)
+		notify("นอนหลับพักผ่อนในห้องนอน 3 ชั่วโมงแล้ว! (+68% พลังงาน, +22% สุขภาพ)", "good")
 	interior_action_performed.emit("sleep")
-	notify("นอนหลับพักผ่อนในห้องนอน 3 ชั่วโมงแล้ว! (+68% พลังงาน, +22% สุขภาพ)", "good")
 	return true
 
 func cycle_heater() -> void:
 	heater_level = (heater_level + 1) % 4
 	AudioManager.play_sfx("click")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("cycle_heater")
 	var names: Array[String] = ["ปิด", "ระดับต่ำ (ประหยัด)", "ระดับกลาง", "ระดับสูงสุด (ต้านพายุ)"]
 	notify("ฮีตเตอร์ห้องโดยสาร: " + names[heater_level], "info")

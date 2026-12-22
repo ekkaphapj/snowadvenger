@@ -226,6 +226,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("toggle_lights"):
 		GameState.headlights_on = not GameState.headlights_on
 		AudioManager.play_sfx("click")
+		if NetworkManager.is_multiplayer:
+			NetworkManager.send_action("toggle_lights")
 		GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
 
 func _process(delta: float) -> void:
@@ -257,6 +259,23 @@ func _process(delta: float) -> void:
 			pitch = clampf(pitch - tlook2.y * 0.0046, deg_to_rad(-65.0), deg_to_rad(58.0))
 		_process_cruiser_interior_walk(delta)
 		_scan_interior_interactables()
+
+	# Publish live player pose for Cloudflare D1 Co-op Multiplayer!
+	if NetworkManager.is_multiplayer:
+		var anim_key := "idle"
+		if _current_anim == _anim_run and _anim_run != "":
+			anim_key = "run"
+		elif _current_anim == _anim_walk and _anim_walk != "":
+			anim_key = "walk"
+		NetworkManager.local_pose = {
+			"mode": GameState.player_mode,
+			"lx": cruiser_local_pos.x, "ly": cruiser_local_pos.y, "lz": cruiser_local_pos.z,
+			"wx": global_position.x, "wy": global_position.y, "wz": global_position.z,
+			"yaw": yaw, "anim": anim_key,
+			"room_name": GameState.current_room_name,
+			"status_text": "กำลังขับรถ" if GameState.player_mode == GameState.PlayerMode.DRIVING else "",
+			"is_sleeping": NetworkManager.is_local_sleeping
+		}
 
 func _get_walk_input() -> Vector2:
 	var fwd := Input.get_axis("move_backward", "move_forward") + GameState.touch_move.y
@@ -533,8 +552,12 @@ func _scan_interior_interactables() -> void:
 			var sub := ""
 			match id:
 				"drive_seat":
-					pr = "[E] นั่งขับรถ Snow Cruiser"
-					sub = "ควบคุมรถออกจากศูนย์วิจัย Alpha สู่ Station Omega (กด V สลับมุมกล้อง 1st/3rd)"
+					if NetworkManager.is_multiplayer and not NetworkManager.can_local_claim_driver():
+						pr = "[กำลังขับโดย: %s] รอผลัดเปลี่ยนคนขับ" % NetworkManager.driver_name
+						sub = "ระหว่างนี้เดินลงไปซ่อมเครื่องยนต์ ทำอาหาร หรือนอนพักรอผลัดขับได้!"
+					else:
+						pr = "[E] นั่งขับรถ Snow Cruiser"
+						sub = "ควบคุมรถออกจากศูนย์วิจัย Alpha สู่ Station Omega (กด V สลับมุมกล้อง 1st/3rd)"
 				"radio_chart":
 					pr = "[E] ตรวจวิทยุและแผนที่เส้นทาง (Navigation Chart)"
 					sub = "สแกนระยะทางสถานีวิจัยร้างใกล้ที่สุดและพยากรณ์อากาศคืนนี้"
@@ -622,6 +645,13 @@ func _trigger_current_interact() -> void:
 			var id: String = _current_interact["id"]
 			match id:
 				"drive_seat":
+					if NetworkManager.is_multiplayer:
+						if not NetworkManager.can_local_claim_driver():
+							GameState.notify("ขณะนี้ '%s' กำลังขับรถอยู่ รอให้เขาลุกจากเบาะก่อนผลัดขับ!" % NetworkManager.driver_name, "warn")
+							return
+						NetworkManager.send_action("claim_driver")
+						NetworkManager.driver_id = NetworkManager.player_id
+						NetworkManager.driver_name = NetworkManager.player_name
 					AudioManager.play_sfx("click")
 					GameState.set_player_mode(GameState.PlayerMode.DRIVING)
 					GameState.notify("นั่งประจำที่คนขับแล้ว! ใช้ WASD ขับรถ | V สลับมุมกล้อง 1st/3rd | E ลุกจากเบาะ", "info")
