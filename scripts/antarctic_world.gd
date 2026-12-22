@@ -1231,9 +1231,9 @@ func _build_snowfall_particles() -> void:
 	gpm.initial_velocity_min = 6.0
 	gpm.initial_velocity_max = 12.5
 	gpm.gravity = Vector3(0.0, -0.3, 0.0)
-	gpm.scale_min = 1.6
-	gpm.scale_max = 3.8
-	gpm.color = Color(0.76, 0.88, 1.0, 0.16)
+	gpm.scale_min = 0.75
+	gpm.scale_max = 1.65
+	gpm.color = Color(0.76, 0.88, 1.0, 0.065)
 	ground_drift_particles.process_material = gpm
 	var gqm := QuadMesh.new()
 	gqm.size = Vector2(1.4, 0.55)

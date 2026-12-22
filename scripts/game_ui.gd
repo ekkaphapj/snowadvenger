@@ -158,13 +158,34 @@ func _make_bar(fill_col: Color, min_w: float = 165.0, h: float = 14.0) -> Progre
 	return pb
 
 func _build_frost_overlay() -> void:
+	# Crisp procedural edge-only crystalline frost vignette (keeps center 85% of screen 100% razor-sharp!)
 	_frost_rect = TextureRect.new()
-	_frost_rect.texture = load("res://assets/textures/frost_overlay.png")
 	_frost_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_frost_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_frost_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	_frost_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_frost_rect.modulate = Color(1, 1, 1, 0.0)
+	var img := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	img.fill(Color(1, 1, 1, 1))
+	_frost_rect.texture = ImageTexture.create_from_image(img)
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+uniform float frost_amount : hint_range(0.0, 1.0) = 0.0;
+float h21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.5);
+	return fract(p.x * p.y);
+}
+void fragment() {
+	vec2 d = abs(UV - vec2(0.5)) * 2.0;
+	float edge = max(d.x, d.y);
+	float corner = length(max(d - vec2(0.72), vec2(0.0))) * 2.2;
+	float crystal = h21(floor(UV * vec2(220.0, 130.0))) * 0.25 + 0.75;
+	float mask = smoothstep(0.84, 1.04, edge + corner * 0.35) * crystal;
+	COLOR = vec4(0.76, 0.90, 1.0, clamp(mask * frost_amount * 0.42, 0.0, 0.38));
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	_frost_rect.material = sm
 	add_child(_frost_rect)
 
 func _build_title_screen() -> void:
@@ -191,7 +212,7 @@ func _build_title_screen() -> void:
 	_login_box.add_theme_constant_override("separation", 8)
 	vb.add_child(_login_box)
 
-	_login_box.add_child(_make_label("🔐 เข้าสู่ระบบนักสำรวจด้วยเบอร์โทร + รหัส PIN 4 หลัก (Cloudflare D1)", 15, Color(0.55, 0.92, 1.0), true))
+	_login_box.add_child(_make_label("[LOGIN] เข้าสู่ระบบนักสำรวจด้วยเบอร์โทร + รหัส PIN 4 หลัก (Cloudflare D1)", 15, Color(0.55, 0.92, 1.0), true))
 
 	var phone_pin_row := HBoxContainer.new()
 	phone_pin_row.add_theme_constant_override("separation", 10)
@@ -281,7 +302,7 @@ func _build_title_screen() -> void:
 	)
 	_play_menu_box.add_child(_btn_start)
 
-	_btn_coop = _make_button("  👥 เล่นหลายคน (Co-op Crew • Cloudflare D1)  ", Color(0.12, 0.44, 0.56), 17)
+	_btn_coop = _make_button("  [CO-OP] เล่นหลายคน (Co-op Crew • Cloudflare D1)  ", Color(0.12, 0.44, 0.56), 17)
 	_btn_coop.disabled = true
 	_btn_coop.pressed.connect(func():
 		AudioManager.play_sfx("click")
@@ -869,12 +890,15 @@ func _on_notification(text: String, kind: String) -> void:
 	tw.tween_callback(toast.queue_free)
 
 func _process(delta: float) -> void:
-	var cold_factor := clampf((65.0 - GameState.crew_warmth) / 65.0, 0.0, 1.0)
-	var storm_frost := GameState.storm_intensity * (0.45 if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE else 0.22)
-	var target_frost := clampf(maxf(cold_factor * 0.85, storm_frost), 0.0, 0.88)
+	var cold_factor := clampf((45.0 - GameState.crew_warmth) / 45.0, 0.0, 1.0)
+	var storm_frost := GameState.storm_intensity * (0.35 if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE else 0.10)
+	var target_frost := clampf(maxf(cold_factor * 0.75, storm_frost), 0.0, 0.85)
 	if GameState.phase != GameState.Phase.PLAYING:
 		target_frost = 0.0
-	_frost_rect.modulate.a = lerpf(_frost_rect.modulate.a, target_frost, delta * 3.0)
+	if _frost_rect and _frost_rect.material is ShaderMaterial:
+		var sm := _frost_rect.material as ShaderMaterial
+		var cur := float(sm.get_shader_parameter("frost_amount"))
+		sm.set_shader_parameter("frost_amount", lerpf(cur, target_frost, delta * 3.0))
 
 	if GameState.phase == GameState.Phase.PLAYING:
 		_update_hud()

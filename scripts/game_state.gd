@@ -339,12 +339,12 @@ func update_survival(delta: float) -> void:
 	if effective_heater > 0:
 		fuel = maxf(0.0, fuel - heater_burn_rates[effective_heater] * delta)
 
-	var insulation := lerpf(0.40, 1.0, hull_integrity / 100.0)
+	var insulation := lerpf(0.45, 1.0, hull_integrity / 100.0)
 	if cruiser_door_open:
-		insulation *= 0.55
-	var heater_boost := float(effective_heater) * 18.0 * insulation
-	var target_cabin_temp := clampf(outside_temp + 15.0 * insulation + heater_boost, -32.0, 24.0)
-	cabin_temp = lerpf(cabin_temp, target_cabin_temp, delta * 0.3)
+		insulation *= 0.62
+	var heater_boost := float(effective_heater) * 20.0 * insulation
+	var target_cabin_temp := clampf(outside_temp + 32.0 * insulation + heater_boost, -24.0, 24.0)
+	cabin_temp = lerpf(cabin_temp, target_cabin_temp, delta * 0.35)
 
 	var near_alpha := player_world_pos.length() < 55.0
 	var outdoors_exposed := (player_mode == PlayerMode.ON_FOOT_OUTSIDE and not is_in_warehouse and not is_in_abandoned_station)
@@ -397,15 +397,15 @@ func update_survival(delta: float) -> void:
 	if crew_stamina < 25.0 and _warn_stamina_cd <= 0.0:
 		_warn_stamina_cd = 14.0
 		if outdoors_exposed:
-			notify("⚠️ พลังงานกำลังจะหมดเพราะอยู่ข้างนอกนานเกินไป! รีบกลับเข้ารถ Snow Cruiser ทันที!", "danger")
+			notify("[!] พลังงานกำลังจะหมดเพราะอยู่ข้างนอกนานเกินไป! รีบกลับเข้ารถ Snow Cruiser ทันที!", "danger")
 		else:
-			notify("⚠️ ร่างกายอ่อนเพลียมาก! เดินไป 'ห้องนอน' กด [E] เพื่อนอนพักผ่อน", "warn")
+			notify("[!] ร่างกายอ่อนเพลียมาก! เดินไป 'ห้องนอน' กด [E] เพื่อนอนพักผ่อน", "warn")
 	if crew_hunger < 25.0 and _warn_hunger_cd <= 0.0:
 		_warn_hunger_cd = 16.0
-		notify("⚠️ หิวมากแล้ว! เดินไป 'ห้องอาหารและครัว' ในรถ กด [E] ทำอาหารร้อนกิน", "warn")
+		notify("[!] หิวมากแล้ว! เดินไป 'ห้องอาหารและครัว' ในรถ กด [E] ทำอาหารร้อนกิน", "warn")
 	if crew_warmth < 25.0 and _warn_warmth_cd <= 0.0:
 		_warn_warmth_cd = 14.0
-		notify("❄️ หนาวจัด! รีบเข้าในรถและเร่งฮีตเตอร์ [H] ด่วน!", "danger")
+		notify("[หนาวจัด!] รีบเข้าในรถและเร่งฮีตเตอร์ [H] ด่วน!", "danger")
 
 	# 4. HEALTH DRAIN & FATAL CONDITIONS
 	var hp_drain := 0.0
