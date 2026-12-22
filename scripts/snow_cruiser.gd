@@ -93,6 +93,11 @@ var _mat_led_red: StandardMaterial3D
 const FP_PITCH_DEG: float = -7.0 # resting view: road in the middle, instruments along the bottom edge
 const DECK1_Y: float = 1.28
 const DECK2_Y: float = 3.85
+# Staircase between the decks (cruiser-local). It climbs towards the front (-Z).
+const STAIR_X_MIN: float = -1.73
+const STAIR_X_MAX: float = -0.57
+const STAIR_Z_BOTTOM: float = 0.25
+const STAIR_Z_TOP: float = -2.25
 
 func _ready() -> void:
 	_create_materials()
@@ -591,43 +596,59 @@ func _build_double_decker_hull_and_rooms() -> void:
 	# UPPER DECK FLOOR & STAIRWELL CUTOUT (ชั้น 2: floor y = 3.85, ceiling y = 6.32)
 	# ==============================================================
 	_add_box(visual_root, Vector3(4.85, 0.18, 5.25), Vector3(0.0, 3.76, -4.98), _mat_int_floor)
-	_add_box(visual_root, Vector3(3.20, 0.18, 3.40), Vector3(0.82, 3.76, -0.65), _mat_int_floor)
+	_add_box(visual_root, Vector3(2.92, 0.18, 3.40), Vector3(0.96, 3.76, -0.65), _mat_int_floor)
 	_add_box(visual_root, Vector3(4.85, 0.18, 7.40), Vector3(0.0, 3.76, 4.75), _mat_int_floor)
 	_add_box(visual_root, Vector3(4.95, 0.22, 1.35), Vector3(0.0, 3.82, 9.10), _mat_hull_red)
 	# Ribbed dark industrial rubber runner mat on Upper Deck!
 	_add_box(visual_root, Vector3(1.05, 0.02, 7.2), Vector3(0.25, 3.87, 3.8), _mat_int_rug)
 
 	# === INDUSTRIAL STEEL COMPANIONWAY STAIRCASE (Deck 1 y=1.28 -> Deck 2 y=3.85) ===
+	# Stands clear of the hull wall and leaves a full metre of landing before the galley door.
+	var stair_x := (STAIR_X_MIN + STAIR_X_MAX) * 0.5
+	var stair_w := STAIR_X_MAX - STAIR_X_MIN
+	var stair_mid := Vector3(stair_x, (DECK1_Y + DECK2_Y) * 0.5, (STAIR_Z_BOTTOM + STAIR_Z_TOP) * 0.5)
+	var stair_rise := DECK2_Y - DECK1_Y
+	var stair_run := STAIR_Z_BOTTOM - STAIR_Z_TOP
+	var stair_len := sqrt(stair_rise * stair_rise + stair_run * stair_run)
+	var stair_rot := Vector3(rad_to_deg(atan2(stair_rise, stair_run)), 0, 0)
 	var num_steps := 10
 	for si in range(num_steps):
 		var t := (float(si) + 0.5) / float(num_steps)
 		var sy := lerpf(DECK1_Y, DECK2_Y, t)
-		var sz := lerpf(0.95, -2.25, t)
+		var sz := lerpf(STAIR_Z_BOTTOM, STAIR_Z_TOP, t)
 		# Dark forged steel tread + safety-yellow anti-slip front nose strip!
-		_add_box(visual_root, Vector3(1.16, 0.09, 0.34), Vector3(-1.42, sy - 0.04, sz), _mat_rib_steel)
-		_add_box(visual_root, Vector3(1.14, 0.03, 0.045), Vector3(-1.42, sy + 0.005, sz + 0.16), _mat_yellow)
-	# Twin heavy sloped steel I-beam stringer rails along both sides of stairs!
-	for sx: float in [-1.98, -0.86]:
-		_add_box(visual_root, Vector3(0.08, 0.22, 4.15), Vector3(sx, 2.50, -0.65), _mat_rib_steel, Vector3(38.8, 0, 0))
-	# Industrial tubular yellow safety handrails along stairwell on Upper Deck!
-	_add_box(visual_root, Vector3(0.06, 0.06, 3.30), Vector3(-0.78, DECK2_Y + 0.94, -0.55), _mat_yellow)
-	_add_box(visual_root, Vector3(0.045, 0.045, 3.30), Vector3(-0.78, DECK2_Y + 0.50, -0.55), _mat_dark_metal)
-	for pz: float in [-2.15, -1.10, 0.0, 1.05]:
-		_add_cyl(visual_root, 0.035, 0.94, Vector3(-0.78, DECK2_Y + 0.47, pz), _mat_dark_metal)
-	_add_box(visual_root, Vector3(1.50, 0.06, 0.06), Vector3(-1.52, DECK2_Y + 0.94, 1.05), _mat_yellow)
-	# Compact Staircase Metal Signs positioned cleanly AWAY from door signs (ZERO overlap!)
-	_add_room_sign("▲ DECK 2 • ชั้น 2", Vector3(-1.42, DECK1_Y + 1.85, 0.85), 0.0, 0.0046)
-	_add_room_sign("▼ DECK 1 • ชั้น 1", Vector3(-1.42, DECK2_Y + 1.35, -2.28), 180.0, 0.0046)
-	# Under-stair Industrial Steel Guard Rail & Hydraulic Pump Manifold on Deck 1!
-	_add_box(visual_root, Vector3(0.06, 0.06, 2.55), Vector3(-0.78, DECK1_Y + 0.90, -1.02), _mat_yellow)
-	_add_box(visual_root, Vector3(0.05, 0.05, 2.55), Vector3(-0.78, DECK1_Y + 0.46, -1.02), _mat_rib_steel)
-	for spz: float in [-2.22, -1.40, -0.58, 0.22]:
-		_add_cyl(visual_root, 0.035, 0.92, Vector3(-0.78, DECK1_Y + 0.46, spz), _mat_rib_steel)
-	_add_pressure_tank(Vector3(-1.48, DECK1_Y, -1.55), _mat_int_green)
-	_add_pressure_tank(Vector3(-1.48, DECK1_Y, -0.95), _mat_int_green)
-	_add_solid_box(1, -2.35, -0.78, -2.30, 0.35)
-	_add_solid_box(2, -0.92, -0.68, -2.10, 1.15)
-	_add_solid_box(2, -2.35, -0.78, 0.95, 1.20)
+		_add_box(visual_root, Vector3(stair_w, 0.07, 0.30), Vector3(stair_x, sy - 0.035, sz), _mat_rib_steel)
+		_add_box(visual_root, Vector3(stair_w - 0.02, 0.03, 0.045), Vector3(stair_x, sy + 0.005, sz + 0.14), _mat_yellow)
+	# Stringers, posts and a sloped handrail on both sides
+	for sx: float in [STAIR_X_MIN - 0.03, STAIR_X_MAX + 0.03]:
+		_add_box(visual_root, Vector3(0.07, 0.20, stair_len), Vector3(sx, stair_mid.y - 0.06, stair_mid.z), _mat_rib_steel, stair_rot)
+		_add_box(visual_root, Vector3(0.05, 0.05, stair_len), Vector3(sx, stair_mid.y + 0.90, stair_mid.z), _mat_yellow, stair_rot)
+		for pt: float in [0.04, 0.5, 0.96]:
+			_add_cyl(visual_root, 0.024, 0.92, Vector3(sx, lerpf(DECK1_Y, DECK2_Y, pt) + 0.45, lerpf(STAIR_Z_BOTTOM, STAIR_Z_TOP, pt)), _mat_dark_metal)
+	# Safety rails around the stairwell opening on the upper deck
+	var rail_x := STAIR_X_MAX + 0.09
+	_add_box(visual_root, Vector3(0.06, 0.06, 3.20), Vector3(rail_x, DECK2_Y + 0.94, -0.55), _mat_yellow)
+	_add_box(visual_root, Vector3(0.045, 0.045, 3.20), Vector3(rail_x, DECK2_Y + 0.50, -0.55), _mat_dark_metal)
+	for pz: float in [-2.12, -1.10, 0.0, 1.05]:
+		_add_cyl(visual_root, 0.035, 0.94, Vector3(rail_x, DECK2_Y + 0.47, pz), _mat_dark_metal)
+	_add_box(visual_root, Vector3(1.78, 0.06, 0.06), Vector3(-1.38, DECK2_Y + 0.94, 1.05), _mat_yellow)
+	_add_box(visual_root, Vector3(1.78, 0.045, 0.045), Vector3(-1.38, DECK2_Y + 0.50, 1.05), _mat_dark_metal)
+	_add_box(visual_root, Vector3(0.50, 0.06, 0.06), Vector3(-2.02, DECK2_Y + 0.94, -2.30), _mat_yellow) # gap beside the hull
+	_add_box(visual_root, Vector3(0.50, 0.045, 0.045), Vector3(-2.02, DECK2_Y + 0.50, -2.30), _mat_dark_metal)
+	# Deck signs hang above head height
+	_add_room_sign("▲ DECK 2 • ชั้น 2", Vector3(stair_x, DECK1_Y + 2.22, 1.08), 0.0, 0.0046)
+	_add_room_sign("▼ DECK 1 • ชั้น 1", Vector3(stair_x, DECK2_Y + 2.12, -2.28), 180.0, 0.0046)
+	# Under-stair guard rail and pressure tanks
+	_add_box(visual_root, Vector3(0.06, 0.06, 1.70), Vector3(rail_x, DECK1_Y + 0.90, -1.45), _mat_yellow)
+	_add_box(visual_root, Vector3(0.05, 0.05, 1.70), Vector3(rail_x, DECK1_Y + 0.46, -1.45), _mat_rib_steel)
+	for spz: float in [-2.24, -1.45, -0.62]:
+		_add_cyl(visual_root, 0.035, 0.92, Vector3(rail_x, DECK1_Y + 0.46, spz), _mat_rib_steel)
+	_add_pressure_tank(Vector3(stair_x, DECK1_Y, -1.95), _mat_int_green)
+	_add_pressure_tank(Vector3(stair_x, DECK1_Y, -1.43), _mat_int_green)
+	_add_solid_box(1, -2.35, STAIR_X_MAX, -2.30, STAIR_Z_BOTTOM - 0.25)
+	_add_solid_box(2, rail_x - 0.06, rail_x + 0.06, -2.00, 1.15)
+	_add_solid_box(2, -2.35, rail_x, 0.95, 1.20)
+	_add_solid_box(2, -2.35, STAIR_X_MIN - 0.08, -2.34, 1.0)
 
 	# === UPPER DECK EXTERIOR WALLS, ARMORED INTERIOR LINERS & STRUCTURAL RIBS ===
 	for side: float in [-1.0, 1.0]:
@@ -1307,7 +1328,7 @@ func get_deck_for_y(local_y: float) -> int:
 	return 2 if local_y >= 2.65 else 1
 
 func get_room_name_at_local_pos(lp: Vector3) -> String:
-	if lp.x < -0.78 and lp.z >= -2.35 and lp.z <= 1.05 and lp.y > DECK1_Y + 0.25 and lp.y < DECK2_Y - 0.25:
+	if is_on_stairs(lp):
 		return "บันไดเชื่อมชั้น 1 - ชั้น 2 (Staircase)"
 	var deck := get_deck_for_y(lp.y)
 	if deck == 1:
@@ -1331,21 +1352,27 @@ func toggle_interior_door(door: Dictionary) -> void:
 		NetworkManager.send_action("toggle_door", {"door_id": did})
 	GameState.notify("%s: %sแล้ว" % [door["name"], "เปิด" if door["open"] else "ปิด"], "info")
 
+func is_on_stairs(lp: Vector3) -> bool:
+	return (lp.x > STAIR_X_MIN - 0.10 and lp.x < STAIR_X_MAX and lp.z >= STAIR_Z_TOP - 0.05 and lp.z <= STAIR_Z_BOTTOM + 0.05
+		and lp.y > DECK1_Y + 0.05 and lp.y < DECK2_Y - 0.05)
+
 func resolve_interior_walk(old_pos: Vector3, new_pos: Vector3) -> Vector3:
 	var p := new_pos
-	var on_stairs := (old_pos.x < -0.80 and old_pos.z >= -2.32 and old_pos.z <= 1.08 and old_pos.y > DECK1_Y + 0.05 and old_pos.y < DECK2_Y - 0.05)
-	var entering_stairs_bottom := (old_pos.y < 2.2 and p.x < -0.82 and p.z <= 1.12 and p.z >= 0.45)
-	var entering_stairs_top := (old_pos.y > 3.1 and p.x < -0.82 and p.z >= -2.42 and p.z <= -1.85)
+	var on_width := p.x > STAIR_X_MIN - 0.10 and p.x < STAIR_X_MAX
+	var on_stairs := is_on_stairs(old_pos)
+	var entering_bottom := old_pos.y < 2.2 and on_width and p.z <= STAIR_Z_BOTTOM + 0.05 and p.z >= STAIR_Z_BOTTOM - 0.45
+	var entering_top := old_pos.y > 3.1 and on_width and p.z >= STAIR_Z_TOP and p.z <= STAIR_Z_TOP + 0.45
 
-	if on_stairs or entering_stairs_bottom or entering_stairs_top:
-		# Smoothly walk up/down the wooden staircase!
-		if p.z > 1.05:
+	if on_stairs or entering_bottom or entering_top:
+		if p.z > STAIR_Z_BOTTOM + 0.05:
 			p.y = DECK1_Y
-		elif p.z < -2.30:
+			old_pos.y = DECK1_Y
+		elif p.z < STAIR_Z_TOP:
 			p.y = DECK2_Y
+			old_pos.y = DECK2_Y
 		else:
-			p.x = clampf(p.x, -1.96, -0.88)
-			var t := clampf((0.95 - p.z) / 3.20, 0.0, 1.0)
+			p.x = clampf(p.x, STAIR_X_MIN + 0.14, STAIR_X_MAX - 0.14)
+			var t := clampf((STAIR_Z_BOTTOM - p.z) / (STAIR_Z_BOTTOM - STAIR_Z_TOP), 0.0, 1.0)
 			p.y = lerpf(DECK1_Y, DECK2_Y, t)
 			return p
 

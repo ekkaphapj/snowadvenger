@@ -402,7 +402,7 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 		var cam_local := local_eye + cam_offset_local
 		cam_local.x = clampf(cam_local.x, -2.02, 2.02)
 		var cur_deck := cruiser_ref.get_deck_for_y(cruiser_local_pos.y)
-		var on_stair_well := (cruiser_local_pos.x < -0.78 and cruiser_local_pos.z >= -2.35 and cruiser_local_pos.z <= 1.15)
+		var on_stair_well := cruiser_ref.is_on_stairs(cruiser_local_pos)
 		var min_cam_z := -5.85 if (cur_deck == 1 and not on_stair_well) else -7.05
 		var max_cam_z := 9.35 if (cur_deck == 1 and not on_stair_well) else 8.15
 		for d in cruiser_ref.interior_doors:
