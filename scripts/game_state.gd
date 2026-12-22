@@ -119,6 +119,7 @@ var time_of_day: float = 9.5
 # Radar live tracking references (populated by AntarcticWorld)
 var radar_stations: Array[Dictionary] = []    # {pos: Vector3, name: String, looted: bool}
 var radar_crevasses: Array[Dictionary] = []   # {z: float, bridge_x: float}
+var radar_lakes: Array[Dictionary] = []       # {x: float, z: float, rx: float, rz: float, name: String}
 var radar_boulders: Array[Vector3] = []       # Active avalanche boulder world positions
 
 # Expedition Progress & Stats
@@ -201,10 +202,10 @@ func start_new_expedition() -> void:
 	current_speed_kmh = 0.0
 	cabin_temp = 18.0
 	outside_temp = -18.0
-	time_of_day = 9.0
+	time_of_day = 8.5
 	weather = Weather.CLEAR
 	storm_intensity = 0.0
-	aurora_intensity = 0.55
+	aurora_intensity = 0.0
 
 	distance_traveled = 0.0
 	distance_remaining = absf(DESTINATION_Z)
@@ -296,6 +297,7 @@ func deposit_carried_supply() -> bool:
 	carrying_amount = 0.0
 	AudioManager.play_sfx("scavenge")
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
 		var pl: Dictionary = {"label": deposited}
 		match dep_type:
 			"fuel": pl["fuel"] = dep_amt
@@ -319,6 +321,7 @@ func quick_load_standard_kit() -> void:
 	flares = max(flares, 4)
 	AudioManager.play_sfx("scavenge")
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
 		NetworkManager.send_action("quick_load")
 	interior_action_performed.emit("quick_load")
 	notify("ขนชุดเสบียงมาตรฐานขึ้นรถครบแล้ว! (น้ำมัน 260L, อาหาร 14, อะไหล่ 10, ยางอะไหล่ 2)", "good")
@@ -328,7 +331,8 @@ func update_survival(delta: float) -> void:
 		return
 
 	expedition_elapsed_sec += delta
-	time_of_day = fmod(time_of_day + delta * 0.085, 24.0)
+	# Smooth 24-hour polar day/night cycle (~5.3 min per full cycle)
+	time_of_day = fmod(time_of_day + delta * 0.075, 24.0)
 	_warn_stamina_cd = maxf(0.0, _warn_stamina_cd - delta)
 	_warn_hunger_cd = maxf(0.0, _warn_hunger_cd - delta)
 	_warn_warmth_cd = maxf(0.0, _warn_warmth_cd - delta)
@@ -455,6 +459,7 @@ func cook_and_eat() -> bool:
 	crew_health = minf(100.0, crew_health + 10.0)
 	AudioManager.play_sfx("eat")
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
 		NetworkManager.send_action("cook_and_eat")
 	interior_action_performed.emit("eat")
 	notify("ทำอาหารร้อนกินในห้องครัวแล้ว! (+48% ความอิ่ม, +24% พลังงาน, +20% ความอบอุ่น)", "good")
@@ -471,6 +476,7 @@ func repair_smart() -> bool:
 	repairs_made += 1
 	AudioManager.play_sfx("repair")
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
 		NetworkManager.send_action("repair_smart")
 	if engine_integrity <= hull_integrity and engine_integrity <= tire_integrity:
 		engine_integrity = minf(100.0, engine_integrity + 38.0)
@@ -496,6 +502,7 @@ func swap_spare_tire() -> bool:
 	repairs_made += 1
 	AudioManager.play_sfx("repair")
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
 		NetworkManager.send_action("swap_spare_tire")
 	interior_action_performed.emit("swap_tire")
 	notify("เปลี่ยนยางอะไหล่ยักษ์ใหม่เรียบร้อย (สภาพยาง 100%)", "good")
@@ -514,6 +521,7 @@ func refuel_from_reserve() -> bool:
 	reserve_fuel -= transfer
 	AudioManager.play_sfx("scavenge")
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
 		NetworkManager.send_action("refuel_from_reserve")
 	interior_action_performed.emit("refuel")
 	notify("ถ่ายน้ำมันสำรองเข้าถังหลัก +%.0f ลิตร" % transfer, "good")
@@ -531,6 +539,7 @@ func use_medkit() -> bool:
 	crew_warmth = minf(100.0, crew_warmth + 18.0)
 	AudioManager.play_sfx("eat")
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
 		NetworkManager.send_action("use_medkit")
 	interior_action_performed.emit("medkit")
 	notify("ใช้ชุดปฐมพยาบาลฟื้นฟูร่างกาย (+45% สุขภาพ)", "good")
@@ -566,6 +575,28 @@ func cycle_heater() -> void:
 	heater_level = (heater_level + 1) % 4
 	AudioManager.play_sfx("click")
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("heater_level")
 		NetworkManager.send_action("cycle_heater")
 	var names: Array[String] = ["ปิด", "ระดับต่ำ (ประหยัด)", "ระดับกลาง", "ระดับสูงสุด (ต้านพายุ)"]
 	notify("ฮีตเตอร์ห้องโดยสาร: " + names[heater_level], "info")
+
+func toggle_headlights() -> void:
+	headlights_on = not headlights_on
+	AudioManager.play_sfx("click")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("headlights_on")
+		NetworkManager.send_action("toggle_lights")
+	notify("ไฟหน้ารถ/ไฟฉาย: " + ("เปิด" if headlights_on else "ปิด"), "info")
+
+func is_night_time() -> bool:
+	return time_of_day < 5.8 or time_of_day >= 18.6
+
+func get_day_night_label() -> String:
+	if time_of_day >= 5.0 and time_of_day < 7.2:
+		return "รุ่งอรุณ"
+	elif time_of_day >= 7.2 and time_of_day < 16.8:
+		return "กลางวัน"
+	elif time_of_day >= 16.8 and time_of_day < 19.2:
+		return "พลบค่ำ"
+	else:
+		return "กลางคืน"

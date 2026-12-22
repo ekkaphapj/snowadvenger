@@ -59,6 +59,16 @@ func _draw() -> void:
 		if _font:
 			draw_string(_font, pt + Vector2(-5, 5), d["lbl"], HORIZONTAL_ALIGNMENT_CENTER, -1, int(maxf(radius * 0.13, 11.0)), d["col"])
 
+	# 0. Plot Frozen Glacial Lakes (translucent deep sapphire ellipses!)
+	for lk in GameState.radar_lakes:
+		var ldx := float(lk["x"]) - vpos.x
+		var ldz := float(lk["z"]) - vpos.z
+		if Vector2(ldx, ldz).length() < radar_range_m * 1.15:
+			var lpt := _world_to_radar(ldx, ldz, cos_h, sin_h, center, radius)
+			var lrad := clampf(((float(lk["rx"]) + float(lk["rz"])) * 0.5) / radar_range_m * (radius * 0.90), 8.0, radius * 0.36)
+			draw_circle(lpt, lrad, Color(0.08, 0.46, 0.78, 0.34))
+			draw_arc(lpt, lrad, 0.0, TAU, 24, Color(0.28, 0.82, 1.0, 0.72), 1.5)
+
 	# 1. Plot upcoming Glacial Crevasses (cyan horizontal fissure bar + bright green snow bridge dot!)
 	for cr in GameState.radar_crevasses:
 		var dz: float = float(cr["z"]) - vpos.z

@@ -9,6 +9,25 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type",
 };
 
+let _schemaMigrated = false;
+
+async function ensureRoomColumns(db) {
+  if (_schemaMigrated) return;
+  const alterStatements = [
+    "ALTER TABLE rooms ADD COLUMN time_of_day REAL NOT NULL DEFAULT 8.5",
+    "ALTER TABLE rooms ADD COLUMN looted_json TEXT NOT NULL DEFAULT '{}'",
+    "ALTER TABLE rooms ADD COLUMN last_flare_json TEXT NOT NULL DEFAULT ''",
+  ];
+  for (const sql of alterStatements) {
+    try {
+      await db.prepare(sql).run();
+    } catch (_) {
+      // Column already exists on migrated databases
+    }
+  }
+  _schemaMigrated = true;
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -111,6 +130,8 @@ export default {
     const db = env.DB;
 
     try {
+      await ensureRoomColumns(db);
+
       if (path === "/api/health" && request.method === "GET") {
         return json({ ok: true, service: "snow-cruiser-coop-d1", auth: "phone-pin4", time: Date.now() });
       }
@@ -338,7 +359,7 @@ export default {
               `UPDATE rooms SET
                  vx=?, vy=?, vz=?, heading=?, speed=?, pitch=?, roll=?,
                  fuel=?, hull=?, engine=?, tires=?,
-                 weather=?, storm_intensity=?, aurora_intensity=?, updated_at=?
+                 weather=?, storm_intensity=?, aurora_intensity=?, time_of_day=?, updated_at=?
                WHERE code=?`
             )
             .bind(
@@ -349,6 +370,7 @@ export default {
               Number(v.weather ?? room.weather),
               Number(v.storm_intensity ?? room.storm_intensity),
               Number(v.aurora_intensity ?? room.aurora_intensity),
+              Number(v.time_of_day ?? room.time_of_day ?? 8.5),
               now, code
             )
             .run();
@@ -467,8 +489,40 @@ export default {
             await addEvent(db, code, playerName, action, notice);
           }
         } else if (action === "sleep_rest") {
-          notice = `🛏️ ${playerName} พักงีบในห้องนอนชั้น 2 เพื่อฟื้นพลังงาน (พร้อมผลัดขับต่อ!)`;
-          await addEvent(db, code, playerName, action, notice);
+          const sleepFuel = Math.max(1, Number(room.heater_level || 1)) * 1.5;
+          if (room.fuel < sleepFuel) {
+            accepted = false;
+            notice = "น้ำมันไม่พอเปิดฮีตเตอร์ระหว่างนอนพัก!";
+          } else {
+            await db
+              .prepare("UPDATE rooms SET fuel=MAX(0, fuel-?), updated_at=? WHERE code=?")
+              .bind(sleepFuel, now, code)
+              .run();
+            notice = `🛏️ ${playerName} พักงีบในห้องนอนชั้น 2 เพื่อฟื้นพลังงาน (พร้อมผลัดขับต่อ!)`;
+            await addEvent(db, code, playerName, action, notice);
+          }
+        } else if (action === "launch_flare") {
+          if (room.flares < 1) {
+            accepted = false;
+            notice = "ไม่มีพลุส่องสว่างเหลือในคลังแล้ว!";
+          } else {
+            const flareData = {
+              id: now,
+              by: playerId,
+              ox: Number(payload.ox || room.vx || 0),
+              oy: Number(payload.oy || (room.vy || 0) + 7.2),
+              oz: Number(payload.oz || room.vz || 0),
+              fx: Number(payload.fx || 0),
+              fy: Number(payload.fy || 0),
+              fz: Number(payload.fz || -1),
+            };
+            await db
+              .prepare("UPDATE rooms SET flares=flares-1, last_flare_json=?, updated_at=? WHERE code=?")
+              .bind(JSON.stringify(flareData), now, code)
+              .run();
+            notice = `🎆 ${playerName} ยิงพลุส่องสว่างขึ้นท้องฟ้าแล้ว! (เหลือ ${room.flares - 1} ลูก)`;
+            await addEvent(db, code, playerName, action, notice);
+          }
         } else if (action === "toggle_door") {
           const doorId = String(payload.door_id || "");
           if (doorId === "exterior") {
@@ -498,25 +552,45 @@ export default {
             .run();
           notice = `📦 ${playerName} ขนเสบียงชุดมาตรฐานขึ้นรถครบแล้ว!`;
           await addEvent(db, code, playerName, action, notice);
-        } else if (action === "add_supplies") {
-          const dFuel = Number(payload.fuel || 0);
-          const dFood = Number(payload.food || 0);
-          const dParts = Number(payload.parts || 0);
-          const dTires = Number(payload.tires || 0);
-          const dMed = Number(payload.medkits || 0);
-          const dFlares = Number(payload.flares || 0);
-          await db
-            .prepare(
-              `UPDATE rooms SET
-                 reserve_fuel=reserve_fuel+?, food=food+?, spare_parts=spare_parts+?,
-                 spare_tires=MIN(2, spare_tires+?), medkits=medkits+?, flares=flares+?, updated_at=?
-               WHERE code=?`
-            )
-            .bind(dFuel, dFood, dParts, dTires, dMed, dFlares, now, code)
-            .run();
-          if (payload.label) {
-            notice = `📦 ${playerName} นำ '${payload.label}' เก็บเข้าคลังรถแล้ว!`;
-            await addEvent(db, code, playerName, action, notice);
+        } else if (action === "add_supplies" || action === "loot_world") {
+          let looted = {};
+          try { looted = JSON.parse(room.looted_json || "{}"); } catch (_) {}
+          const lootId = String(payload.loot_id || "");
+          if (action === "loot_world" && lootId && looted[lootId]) {
+            accepted = false;
+            notice = "เสบียงจุดนี้ถูกเพื่อนร่วมทีมเก็บไปแล้ว!";
+          } else {
+            if (lootId) {
+              looted[lootId] = true;
+            }
+            const dFuel = Math.max(0, Number(payload.fuel || 0));
+            const dResFuel = Math.max(0, Number(payload.reserve_fuel || 0));
+            const spaceMain = Math.max(0, 200.0 - Number(room.fuel || 0));
+            const toMain = Math.min(spaceMain, dFuel);
+            const toReserve = Math.max(0, dFuel - toMain) + dResFuel;
+
+            const dFood = Math.max(0, Math.round(Number(payload.food || 0)));
+            const dParts = Math.max(0, Math.round(Number(payload.parts || 0)));
+            const dTires = Math.max(0, Math.round(Number(payload.tires || 0)));
+            const dMed = Math.max(0, Math.round(Number(payload.medkits || 0)));
+            const dFlares = Math.max(0, Math.round(Number(payload.flares || 0)));
+
+            await db
+              .prepare(
+                `UPDATE rooms SET
+                   fuel=MIN(200.0, fuel+?), reserve_fuel=reserve_fuel+?, food=food+?, spare_parts=spare_parts+?,
+                   spare_tires=MIN(2, spare_tires+?), medkits=medkits+?, flares=flares+?,
+                   looted_json=?, updated_at=?
+                 WHERE code=?`
+              )
+              .bind(toMain, toReserve, dFood, dParts, dTires, dMed, dFlares, JSON.stringify(looted), now, code)
+              .run();
+            if (payload.label) {
+              notice = action === "loot_world"
+                ? `📦 ${playerName} เก็บเสบียงจาก ${payload.label} เข้ารถแล้ว!`
+                : `📦 ${playerName} นำ '${payload.label}' เก็บเข้าคลังรถแล้ว!`;
+              await addEvent(db, code, playerName, action, notice);
+            }
           }
         }
 

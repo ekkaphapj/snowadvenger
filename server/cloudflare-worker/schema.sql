@@ -39,7 +39,10 @@ CREATE TABLE IF NOT EXISTS rooms (
     weather INTEGER NOT NULL DEFAULT 0,
     storm_intensity REAL NOT NULL DEFAULT 0.0,
     aurora_intensity REAL NOT NULL DEFAULT 0.65,
+    time_of_day REAL NOT NULL DEFAULT 8.5,
     doors_json TEXT NOT NULL DEFAULT '{}',
+    looted_json TEXT NOT NULL DEFAULT '{}',
+    last_flare_json TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL
 );
 

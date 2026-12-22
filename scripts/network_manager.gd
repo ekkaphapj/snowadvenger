@@ -9,6 +9,7 @@ signal room_error(msg: String)
 signal state_synced(room: Dictionary, players: Array)
 signal driver_claim_result(accepted: bool, notice: String)
 signal health_checked(ok: bool, msg: String)
+signal remote_flare_launched(origin: Vector3, fwd: Vector3)
 
 const CONFIG_PATH := "user://mp_config.cfg"
 const DEFAULT_SERVER_URL := "https://snow-cruiser-coop-d1.ekapap-j.workers.dev"
@@ -34,8 +35,12 @@ var last_event_id: int = 0
 var is_local_sleeping: bool = false
 
 var latest_room: Dictionary = {}
+var latest_doors: Dictionary = {}
+var latest_looted: Dictionary = {}
 var all_players: Array = []
 var remote_players: Array = []
+var _last_seen_flare_id: int = 0
+var _local_override_until_ms: Dictionary = {}
 
 var _sync_http: HTTPRequest
 var _action_http: HTTPRequest
@@ -309,8 +314,18 @@ func leave_room() -> void:
 	all_players.clear()
 	remote_players.clear()
 	latest_room.clear()
+	latest_doors.clear()
+	latest_looted.clear()
+	_last_seen_flare_id = 0
+	_local_override_until_ms.clear()
 	_action_queue.clear()
 	room_left.emit()
+
+func mark_local_override(key: String, duration_ms: int = 850) -> void:
+	_local_override_until_ms[key] = Time.get_ticks_msec() + duration_ms
+
+func has_local_override(key: String) -> bool:
+	return Time.get_ticks_msec() < int(_local_override_until_ms.get(key, 0))
 
 func send_action(action_name: String, payload: Dictionary = {}) -> void:
 	if not is_multiplayer or room_code == "":
@@ -346,6 +361,7 @@ func _on_action_completed(_result: int, code: int, _headers: PackedStringArray, 
 		if typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
 			var accepted := bool(parsed.get("accepted", true))
 			var notice := str(parsed.get("notice", ""))
+			_local_override_until_ms.clear()
 			_apply_snapshot(parsed)
 			if not accepted and notice != "":
 				GameState.notify(notice, "warn")
@@ -405,21 +421,48 @@ func _apply_snapshot(snap: Dictionary) -> void:
 			GameState.weather = int(r.get("weather", GameState.weather))
 			GameState.storm_intensity = float(r.get("storm_intensity", GameState.storm_intensity))
 			GameState.aurora_intensity = float(r.get("aurora_intensity", GameState.aurora_intensity))
+			if r.has("time_of_day"):
+				GameState.time_of_day = float(r.get("time_of_day", GameState.time_of_day))
 		else:
 			GameState.fuel = maxf(GameState.fuel, float(r.get("fuel", GameState.fuel)))
 			GameState.hull_integrity = maxf(GameState.hull_integrity, float(r.get("hull", GameState.hull_integrity)))
 			GameState.engine_integrity = maxf(GameState.engine_integrity, float(r.get("engine", GameState.engine_integrity)))
 			GameState.tire_integrity = maxf(GameState.tire_integrity, float(r.get("tires", GameState.tire_integrity)))
 
-		GameState.reserve_fuel = float(r.get("reserve_fuel", GameState.reserve_fuel))
-		GameState.food = int(r.get("food", GameState.food))
-		GameState.spare_parts = int(r.get("spare_parts", GameState.spare_parts))
-		GameState.spare_tires = int(r.get("spare_tires", GameState.spare_tires))
-		GameState.medkits = int(r.get("medkits", GameState.medkits))
-		GameState.flares = int(r.get("flares", GameState.flares))
-		GameState.heater_level = int(r.get("heater_level", GameState.heater_level))
-		GameState.headlights_on = int(r.get("headlights_on", 1)) == 1
-		GameState.cruiser_door_open = int(r.get("cruiser_door_open", 0)) == 1
+		if not has_local_override("supplies"):
+			GameState.reserve_fuel = float(r.get("reserve_fuel", GameState.reserve_fuel))
+			GameState.food = int(r.get("food", GameState.food))
+			GameState.spare_parts = int(r.get("spare_parts", GameState.spare_parts))
+			GameState.spare_tires = int(r.get("spare_tires", GameState.spare_tires))
+			GameState.medkits = int(r.get("medkits", GameState.medkits))
+			GameState.flares = int(r.get("flares", GameState.flares))
+		if not has_local_override("heater_level"):
+			GameState.heater_level = int(r.get("heater_level", GameState.heater_level))
+		if not has_local_override("headlights_on"):
+			GameState.headlights_on = int(r.get("headlights_on", 1)) == 1
+		if not has_local_override("door:exterior"):
+			GameState.cruiser_door_open = int(r.get("cruiser_door_open", 0)) == 1
+
+		var dp = JSON.parse_string(str(r.get("doors_json", "{}")))
+		if typeof(dp) == TYPE_DICTIONARY:
+			latest_doors = dp
+
+		var lp = JSON.parse_string(str(r.get("looted_json", "{}")))
+		if typeof(lp) == TYPE_DICTIONARY:
+			latest_looted = lp
+
+		var fjson := str(r.get("last_flare_json", ""))
+		if fjson != "":
+			var fp = JSON.parse_string(fjson)
+			if typeof(fp) == TYPE_DICTIONARY:
+				var fid := int(fp.get("id", 0))
+				if fid > _last_seen_flare_id:
+					var first_init := (_last_seen_flare_id == 0 and last_event_id == 0)
+					_last_seen_flare_id = fid
+					if not first_init and str(fp.get("by", "")) != player_id:
+						var origin := Vector3(float(fp.get("ox", 0.0)), float(fp.get("oy", 7.2)), float(fp.get("oz", 0.0)))
+						var fwd := Vector3(float(fp.get("fx", 0.0)), float(fp.get("fy", 0.0)), float(fp.get("fz", -1.0)))
+						remote_flare_launched.emit(origin, fwd)
 
 	var plist = snap.get("players", [])
 	if typeof(plist) == TYPE_ARRAY:

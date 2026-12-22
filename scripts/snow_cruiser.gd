@@ -1153,7 +1153,9 @@ func toggle_interior_door(door: Dictionary) -> void:
 	door["open"] = not door["open"]
 	AudioManager.play_sfx("click")
 	if NetworkManager.is_multiplayer:
-		NetworkManager.send_action("toggle_door", {"door_id": str(door["id"])})
+		var did := str(door["id"])
+		NetworkManager.mark_local_override("door:" + did)
+		NetworkManager.send_action("toggle_door", {"door_id": did})
 	GameState.notify("%s: %sแล้ว" % [door["name"], "เปิด" if door["open"] else "ปิด"], "info")
 
 func resolve_interior_walk(old_pos: Vector3, new_pos: Vector3) -> Vector3:
@@ -1238,6 +1240,7 @@ func toggle_door() -> void:
 	GameState.cruiser_door_open = not GameState.cruiser_door_open
 	AudioManager.play_sfx("click")
 	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("door:exterior")
 		NetworkManager.send_action("toggle_door", {"door_id": "exterior"})
 	GameState.notify("ประตูรถ Snow Cruiser: " + ("เปิด" if GameState.cruiser_door_open else "ปิด"), "info")
 
@@ -1282,11 +1285,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			cam_pitch_deg = clampf(cam_pitch_deg + event.relative.y * 0.16, 6.0, 42.0)
 
 	if event.is_action_pressed("toggle_lights"):
-		GameState.headlights_on = not GameState.headlights_on
-		AudioManager.play_sfx("click")
-		if NetworkManager.is_multiplayer:
-			NetworkManager.send_action("toggle_lights")
-		GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
+		GameState.toggle_headlights()
 	elif event.is_action_pressed("toggle_heater"):
 		GameState.cycle_heater()
 	elif event.is_action_pressed("launch_flare"):
@@ -1311,9 +1310,17 @@ func _launch_flare() -> void:
 		return
 	GameState.flares -= 1
 	AudioManager.play_sfx("flare")
+	var origin := global_position + Vector3(0, 7.2, 0)
+	var fwd := -visual_root.global_transform.basis.z
+	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
+		NetworkManager.send_action("launch_flare", {
+			"ox": origin.x, "oy": origin.y, "oz": origin.z,
+			"fx": fwd.x, "fy": fwd.y, "fz": fwd.z
+		})
 	GameState.notify("ยิงพลุส่องสว่างขึ้นฟ้าแล้ว!", "good")
 	if world_ref and world_ref.has_method("spawn_flare"):
-		world_ref.spawn_flare(global_position + Vector3(0, 7.2, 0), -visual_root.global_transform.basis.z)
+		world_ref.spawn_flare(origin, fwd)
 
 func _on_touch_exit_seat() -> void:
 	if GameState.phase != GameState.Phase.PLAYING or GameState.player_mode != GameState.PlayerMode.DRIVING:
@@ -1336,9 +1343,7 @@ func _on_touch_flare() -> void:
 
 func _on_touch_lights() -> void:
 	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
-		GameState.headlights_on = not GameState.headlights_on
-		AudioManager.play_sfx("click")
-		GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
+		GameState.toggle_headlights()
 
 func _process(delta: float) -> void:
 	# Animate exterior boarding door!
@@ -1386,12 +1391,11 @@ func _process(delta: float) -> void:
 
 	# Sync interior bulkhead door states from Cloudflare D1 in Multiplayer!
 	if NetworkManager.is_multiplayer and not NetworkManager.latest_room.is_empty():
-		var djson := str(NetworkManager.latest_room.get("doors_json", "{}"))
-		var dp = JSON.parse_string(djson)
-		if typeof(dp) == TYPE_DICTIONARY:
+		var dp: Dictionary = NetworkManager.latest_doors
+		if not dp.is_empty():
 			for d in interior_doors:
 				var did := str(d["id"])
-				if dp.has(did):
+				if dp.has(did) and not NetworkManager.has_local_override("door:" + did):
 					d["open"] = bool(dp[did])
 		if NetworkManager.is_local_driver() or (NetworkManager.driver_id == "" and NetworkManager.is_host):
 			NetworkManager.local_vehicle = {
@@ -1401,7 +1405,8 @@ func _process(delta: float) -> void:
 				"fuel": GameState.fuel, "hull": GameState.hull_integrity,
 				"engine": GameState.engine_integrity, "tires": GameState.tire_integrity,
 				"weather": GameState.weather, "storm_intensity": GameState.storm_intensity,
-				"aurora_intensity": GameState.aurora_intensity
+				"aurora_intensity": GameState.aurora_intensity,
+				"time_of_day": GameState.time_of_day
 			}
 
 	_update_camera(delta)
@@ -1463,13 +1468,17 @@ func _update_driving(delta: float) -> void:
 		var h_ahead: float = world_ref.get_terrain_height(global_position.x + fwd_vec.x * 3.5, global_position.z + fwd_vec.z * 3.5)
 		slope_grad = clampf((h_ahead - h_here) / 3.5, -0.7, 0.7)
 
+	var on_lake := false
+	if world_ref and world_ref.has_method("is_on_frozen_lake"):
+		on_lake = world_ref.is_on_frozen_lake(global_position.x, global_position.z)
+
 	var slope_resistance := slope_grad * (5.0 if GameState.low_gear else 11.5)
-	var snow_drag := 1.45 + GameState.storm_intensity * 0.65
+	var snow_drag := (0.45 if on_lake else 1.45) + GameState.storm_intensity * 0.65
 
 	if braking:
-		velocity_fwd = move_toward(velocity_fwd, 0.0, 18.0 * delta)
+		velocity_fwd = move_toward(velocity_fwd, 0.0, (9.5 if on_lake else 18.0) * delta)
 	elif has_fuel and absf(throttle) > 0.05:
-		velocity_fwd += (throttle * accel - slope_resistance) * delta
+		velocity_fwd += (throttle * accel * (0.86 if on_lake else 1.0) - slope_resistance) * delta
 		var burn := (0.34 + absf(throttle) * 0.42 + maxf(slope_grad, 0.0) * 0.6) * GameState.get_weight_ratio()
 		if GameState.low_gear:
 			burn *= 1.22
@@ -1482,12 +1491,12 @@ func _update_driving(delta: float) -> void:
 
 	velocity_fwd = clampf(velocity_fwd, max_rev, max_fwd)
 
-	steer_angle = lerpf(steer_angle, steer_in * 0.44, delta * 6.5)
+	steer_angle = lerpf(steer_angle, steer_in * 0.44, delta * (3.6 if on_lake else 6.5))
 	if steering_wheel_node:
 		steering_wheel_node.rotation.z = steer_angle * 2.4
 	var turn_authority := clampf(absf(velocity_fwd) / 4.0, 0.0, 1.0)
 	var dir_sign := 1.0 if velocity_fwd >= -0.05 else -1.0
-	heading_rad += steer_angle * 1.12 * turn_authority * dir_sign * delta
+	heading_rad += steer_angle * (0.94 if on_lake else 1.12) * turn_authority * dir_sign * delta
 
 	var step := Vector3(-sin(heading_rad), 0.0, -cos(heading_rad)) * velocity_fwd * delta
 	var next_pos := global_position + step
@@ -1534,6 +1543,9 @@ func _update_driving(delta: float) -> void:
 	GameState.current_speed_kmh = velocity_fwd * 3.6
 	GameState.distance_traveled += speed_abs * delta
 	GameState.distance_remaining = maxf(0.0, global_position.z - GameState.DESTINATION_Z)
+	if world_ref and world_ref.has_method("get_biome_name_at"):
+		var bname: String = world_ref.get_biome_name_at(global_position.x, global_position.z)
+		GameState.current_room_name = "ขับรถ • " + bname
 
 	if speed_abs > 1.5:
 		GameState.tire_integrity = maxf(0.0, GameState.tire_integrity - 0.030 * speed_abs * delta)

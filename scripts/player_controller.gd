@@ -170,9 +170,7 @@ func _on_touch_interact() -> void:
 func _on_touch_lights() -> void:
 	if GameState.phase != GameState.Phase.PLAYING or GameState.player_mode == GameState.PlayerMode.DRIVING:
 		return
-	GameState.headlights_on = not GameState.headlights_on
-	AudioManager.play_sfx("click")
-	GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
+	GameState.toggle_headlights()
 
 func _input(event: InputEvent) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
@@ -224,11 +222,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("toggle_heater"):
 		GameState.cycle_heater()
 	elif event.is_action_pressed("toggle_lights"):
-		GameState.headlights_on = not GameState.headlights_on
-		AudioManager.play_sfx("click")
-		if NetworkManager.is_multiplayer:
-			NetworkManager.send_action("toggle_lights")
-		GameState.notify("ไฟหน้ารถ: " + ("เปิด" if GameState.headlights_on else "ปิด"), "info")
+		GameState.toggle_headlights()
 
 func _process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
@@ -329,7 +323,8 @@ func _process_outside_walk(delta: float) -> void:
 		elif next_pos.length() < 60.0:
 			GameState.current_room_name = "ลานศูนย์วิจัย Alpha"
 		else:
-			GameState.current_room_name = "ทุ่งหิมะแอนตาร์กติกา (ภายนอกรถ — พลังงานลดเร็ว!)"
+			var bname := world_ref.get_biome_name_at(next_pos.x, next_pos.z)
+			GameState.current_room_name = "%s (ภายนอกรถ)" % bname
 
 	global_position = next_pos
 	GameState.player_world_pos = global_position
@@ -625,10 +620,7 @@ func _trigger_current_interact() -> void:
 		"cache":
 			world_ref.try_loot_cache_near(global_position, 7.5)
 		"ab_door":
-			var st: Dictionary = _current_interact["station"]
-			st["door_open"] = not st["door_open"]
-			AudioManager.play_sfx("click")
-			GameState.notify("%s: %sประตูแล้ว" % [st["name"], "เปิด" if st["door_open"] else "ปิด"], "info")
+			world_ref.toggle_abandoned_station_door(_current_interact["station"])
 		"ab_loot":
 			world_ref.loot_abandoned_station_item(_current_interact["station"], _current_interact["slot"])
 		"cruiser_open":

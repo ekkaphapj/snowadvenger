@@ -16,14 +16,20 @@ var snow_particles: GPUParticles3D
 var snow_pm: ParticleProcessMaterial
 var ground_drift_particles: GPUParticles3D
 
-# Terrain & Crevasse Definitions
-# Each crevasse: { z, half_width, bridge_x, bridge_half_width, depth }
+# Terrain, Frozen Lakes & Crevasse Definitions
+# Each crevasse: { z, half_w, bridge_x, bridge_hw, depth }
 var crevasses: Array[Dictionary] = [
-	{"z": -420.0,  "half_w": 9.5,  "bridge_x": 14.0,  "bridge_hw": 11.0, "depth": 18.0},
-	{"z": -820.0,  "half_w": 11.0, "bridge_x": -22.0, "bridge_hw": 11.5, "depth": 22.0},
-	{"z": -1240.0, "half_w": 12.0, "bridge_x": 20.0,  "bridge_hw": 11.0, "depth": 24.0},
-	{"z": -1660.0, "half_w": 11.5, "bridge_x": -16.0, "bridge_hw": 11.0, "depth": 22.0},
-	{"z": -2040.0, "half_w": 10.5, "bridge_x": 8.0,   "bridge_hw": 11.5, "depth": 20.0},
+	{"z": -440.0,  "half_w": 9.5,  "bridge_x": 14.0,  "bridge_hw": 11.0, "depth": 19.0},
+	{"z": -1200.0, "half_w": 11.5, "bridge_x": -18.0, "bridge_hw": 11.5, "depth": 25.0},
+	{"z": -1460.0, "half_w": 12.0, "bridge_x": 20.0,  "bridge_hw": 11.0, "depth": 27.0},
+	{"z": -1680.0, "half_w": 11.0, "bridge_x": -16.0, "bridge_hw": 11.0, "depth": 23.0},
+	{"z": -2090.0, "half_w": 10.5, "bridge_x": 8.0,   "bridge_hw": 11.5, "depth": 21.0},
+]
+
+# 2 Scenic Frozen Glacial Lakes nestled in wide icy basins (x is computed along corridor in _ready!)
+var frozen_lakes: Array[Dictionary] = [
+	{"name": "ทะเลสาบน้ำแข็ง Mirror Lake", "dx": -12.0, "x": 0.0, "z": -910.0, "rx": 70.0, "rz": 108.0, "y": 1.6},
+	{"name": "ทะเลสาบแสงเหนือ Aurora Lake", "dx": 14.0, "x": 0.0, "z": -1845.0, "rx": 74.0, "rz": 98.0, "y": 2.6},
 ]
 
 # Scavengeable Supply Caches & 4 Walkable Abandoned Research Stations along the continent!
@@ -79,6 +85,10 @@ func _ready() -> void:
 	_detail_noise.frequency = 0.038
 	_detail_noise.fractal_octaves = 2
 
+	# Position frozen glacial lakes cleanly along the winding expedition corridor
+	for lk in frozen_lakes:
+		lk["x"] = get_corridor_center_x(float(lk["z"])) + float(lk["dx"])
+
 	_create_materials()
 	_setup_environment()
 	# Build Chunk 0 + Station Alpha immediately so Title Screen appears without freezing Web browsers!
@@ -88,6 +98,8 @@ func _ready() -> void:
 	_sync_radar_static_data()
 
 	GameState.request_sleep_skip.connect(_on_sleep_skip)
+	NetworkManager.state_synced.connect(_on_coop_state_synced)
+	NetworkManager.remote_flare_launched.connect(_on_remote_flare_launched)
 	_build_remaining_world_async()
 
 func _build_remaining_world_async() -> void:
@@ -304,6 +316,55 @@ func _crevasse_factor(x: float, z: float) -> Dictionary:
 				in_chasm = true
 	return {"cut": max_cut, "ice": ice_mask, "in_chasm": in_chasm}
 
+func _lake_factor(x: float, z: float) -> Dictionary:
+	# Returns { mask, blend, y, name } for our 2 organic-shore Frozen Glacial Lakes
+	var best_mask := 0.0
+	var best_blend := 0.0
+	var best_y := 0.0
+	var best_name := ""
+	for lk in frozen_lakes:
+		var lx := float(lk["x"])
+		var lz := float(lk["z"])
+		var rx := float(lk["rx"])
+		var rz := float(lk["rz"])
+		var dx := (x - lx) / rx
+		var dz := (z - lz) / rz
+		var r2 := dx * dx + dz * dz
+		if r2 < 1.85:
+			# Subtle natural organic shoreline wiggle
+			var shore_wave := sin(z * 0.038 + x * 0.026) * 0.08 + cos(x * 0.044 - z * 0.022) * 0.05
+			var d := sqrt(r2) + shore_wave
+			var blend := 1.0 - smoothstep(0.76, 1.24, d)
+			var mask := 1.0 - smoothstep(0.78, 1.02, d)
+			if blend > best_blend:
+				best_blend = blend
+				best_y = float(lk["y"])
+			if mask > best_mask:
+				best_mask = mask
+				best_name = str(lk["name"])
+	return {"mask": best_mask, "blend": best_blend, "y": best_y, "name": best_name}
+
+func is_on_frozen_lake(x: float, z: float) -> bool:
+	var lk := _lake_factor(x, z)
+	return float(lk["mask"]) > 0.35
+
+func get_biome_name_at(x: float, z: float) -> String:
+	var lk := _lake_factor(x, z)
+	if float(lk["mask"]) > 0.35:
+		return str(lk["name"]) + " (พื้นน้ำแข็งลื่น!)"
+	if Vector2(x, z).length() < 60.0:
+		return "ศูนย์วิจัย Station Alpha"
+	if Vector2(x, z - GameState.DESTINATION_Z).length() < 90.0:
+		return "ที่ราบสูง Station Omega"
+	for cr in crevasses:
+		if absf(z - float(cr["z"])) < 42.0:
+			return "แนวเหวน้ำแข็งลึก (ระวังรอยแยก!)"
+	if z < -1120.0 and z > -1690.0:
+		return "เทือกเขาสูงแอนตาร์กติกา (ระวังหิมะถล่ม!)"
+	if (z < -300.0 and z > -770.0) or (z < -1700.0 and z > -2140.0):
+		return "ที่ราบน้ำแข็งกว้าง (Antarctic Plains)"
+	return "ทุ่งหิมะแอนตาร์กติกา"
+
 func get_terrain_height(x: float, z: float) -> float:
 	# Station flat pads around Alpha (0, 0) and Omega (0, -2400)
 	var dist_alpha := Vector2(x, z).length()
@@ -313,19 +374,37 @@ func get_terrain_height(x: float, z: float) -> float:
 	var cx := get_corridor_center_x(z)
 	var dist_from_corridor := absf(x - cx)
 
-	# Rolling polar ice dunes & ridges along the valley floor
-	var base_rolls := (_noise.get_noise_2d(x * 0.7, z * 0.7) * 0.5 + 0.5) * 14.0
-	var detail_snow := _detail_noise.get_noise_2d(x, z) * 1.45
+	# Smooth Multi-Biome Weights along the 2,400 m continent (az = distance south from Alpha):
+	var az := -z
+	# 1. Wide Flat Ice Plains (z in -300..-760 and -1700..-2120)
+	var plains_north := smoothstep(240.0, 370.0, az) * (1.0 - smoothstep(680.0, 820.0, az))
+	var plains_south := smoothstep(1660.0, 1760.0, az) * (1.0 - smoothstep(2040.0, 2170.0, az))
+	var plains_w := clampf(plains_north + plains_south, 0.0, 1.0)
+	# 2. Towering Alpine Mountain Pass (peaks dramatically around z = -1400)
+	var mtn_w := exp(-pow((z + 1400.0) / 340.0, 2.0))
 
-	# Dramatic mid-continent mountain pass ascent (peaks around z = -1350)
-	var pass_elevation := exp(-pow((z + 1350.0) / 560.0, 2.0)) * 26.0
+	# Rolling polar ice dunes (very gentle on wide plains, bolder in foothills & mountain pass!)
+	var roll_amp := lerpf(13.0, 3.6, plains_w)
+	var base_rolls := (_noise.get_noise_2d(x * 0.7, z * 0.7) * 0.5 + 0.5) * roll_amp
+	var detail_snow := _detail_noise.get_noise_2d(x, z) * lerpf(1.45, 0.55, plains_w)
 
-	# Towering jagged Antarctic mountain walls flanking both sides of the valley!
-	var wall_t := clampf((dist_from_corridor - 44.0) / 135.0, 0.0, 1.8)
+	# Dramatic mid-continent mountain pass ascent (peaks around z = -1400)
+	var pass_elevation := mtn_w * 32.0
+
+	# Flanking Antarctic Mountain Walls: push far back on open Plains, tower sharply in Mountain Pass!
+	var corridor_half_w := lerpf(44.0, 108.0, plains_w)
+	corridor_half_w = lerpf(corridor_half_w, 34.0, mtn_w * 0.85)
+	var wall_t := clampf((dist_from_corridor - corridor_half_w) / 132.0, 0.0, 1.85)
 	var ridge_noise := 1.0 - absf(_noise.get_noise_2d(x * 1.45 + 120.0, z * 1.35))
-	var mountains := pow(wall_t, 1.85) * (48.0 + 72.0 * ridge_noise)
+	var mtn_scale := lerpf(1.0, 1.62, mtn_w) * lerpf(1.0, 0.72, plains_w)
+	var mountains := pow(wall_t, 1.82) * (48.0 + 78.0 * ridge_noise) * mtn_scale
 
 	var h := (base_rolls + detail_snow + pass_elevation + mountains) * pad_flat
+
+	# Smoothly flatten into scenic Frozen Glacial Lake basins!
+	var lk := _lake_factor(x, z)
+	if float(lk["blend"]) > 0.001:
+		h = lerpf(h, float(lk["y"]), float(lk["blend"]))
 
 	# Carve deep glacial crevasses!
 	var cr := _crevasse_factor(x, z)
@@ -381,8 +460,10 @@ func _build_single_terrain_chunk(c: int) -> void:
 			var idx := iz * (nx + 1) + ix
 			heights[idx] = get_terrain_height(wx, wz)
 			var cr := _crevasse_factor(wx, wz)
-			var trail := 1.0 - smoothstep(5.0, 18.0, absf(wx - cx))
-			colors[idx] = Color(float(cr["ice"]), trail, 0.0, 1.0)
+			var lk := _lake_factor(wx, wz)
+			var lk_mask := float(lk["mask"])
+			var trail := (1.0 - smoothstep(5.0, 18.0, absf(wx - cx))) * (1.0 - lk_mask)
+			colors[idx] = Color(float(cr["ice"]), trail, lk_mask, 1.0)
 
 	for iz in range(nz):
 		for ix in range(nx):
@@ -529,7 +610,7 @@ func _scatter_alpine_rocks_async() -> void:
 		for side: float in [-1.0, 1.0]:
 			var rx: float = cx + side * rng.randf_range(30.0, 95.0)
 			var rz := z + rng.randf_range(-16.0, 16.0)
-			if is_in_crevasse(rx, rz):
+			if is_in_crevasse(rx, rz) or is_on_frozen_lake(rx, rz):
 				continue
 			var too_close_station := false
 			for st in abandoned_stations:
@@ -563,7 +644,7 @@ func _build_glacial_ice_formations() -> void:
 		for side: float in [-1.0, 1.0]:
 			var ix: float = cx + side * rng.randf_range(22.0, 72.0)
 			var iz := z + rng.randf_range(-14.0, 14.0)
-			if is_in_crevasse(ix, iz):
+			if is_in_crevasse(ix, iz) or is_on_frozen_lake(ix, iz):
 				continue
 			var iy := get_terrain_height(ix, iz) - 0.55
 			var b := Basis.from_euler(Vector3(rng.randf_range(-0.28, 0.28), rng.randf_range(0.0, TAU), rng.randf_range(-0.26, 0.26)))
@@ -583,6 +664,24 @@ func _build_glacial_ice_formations() -> void:
 			var iy := get_terrain_height(ix, iz) - 0.4
 			var b := Basis.from_euler(Vector3(rng.randf_range(-0.35, 0.35), rng.randf_range(0.0, TAU), rng.randf_range(-0.35, 0.35)))
 			var sc := Vector3(rng.randf_range(0.9, 2.4), rng.randf_range(1.8, 5.2), rng.randf_range(0.9, 2.2))
+			transforms.append(Transform3D(b.scaled(sc), Vector3(ix, iy, iz)))
+
+	# Scenic Glacial Icebergs & Shore Spires framing our 2 Frozen Lakes!
+	for lk in frozen_lakes:
+		var lx := float(lk["x"])
+		var lz := float(lk["z"])
+		var rx := float(lk["rx"])
+		var rz := float(lk["rz"])
+		for k in range(14):
+			var ang := float(k) / 14.0 * TAU + rng.randf_range(-0.15, 0.15)
+			var ix := lx + cos(ang) * (rx * rng.randf_range(0.92, 1.12))
+			var iz := lz + sin(ang) * (rz * rng.randf_range(0.92, 1.12))
+			# Keep main expedition corridor clear so vehicle never hits an iceberg on the path
+			if absf(ix - get_corridor_center_x(iz)) < 22.0:
+				continue
+			var iy := get_terrain_height(ix, iz) - 0.35
+			var b := Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf_range(0.0, TAU), rng.randf_range(-0.22, 0.22)))
+			var sc := Vector3(rng.randf_range(1.6, 4.2), rng.randf_range(2.6, 7.5), rng.randf_range(1.4, 3.6))
 			transforms.append(Transform3D(b.scaled(sc), Vector3(ix, iy, iz)))
 
 	var mm := MultiMesh.new()
@@ -762,7 +861,19 @@ func get_warehouse_door_pos() -> Vector3:
 func toggle_warehouse_door() -> void:
 	GameState.warehouse_door_open = not GameState.warehouse_door_open
 	AudioManager.play_sfx("click")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("door:warehouse")
+		NetworkManager.send_action("toggle_door", {"door_id": "warehouse"})
 	GameState.notify("ประตูโรงเก็บเสบียง: " + ("เปิด" if GameState.warehouse_door_open else "ปิด"), "info")
+
+func toggle_abandoned_station_door(st: Dictionary) -> void:
+	st["door_open"] = not bool(st["door_open"])
+	AudioManager.play_sfx("click")
+	if NetworkManager.is_multiplayer:
+		var did := "ab_" + str(st["id"])
+		NetworkManager.mark_local_override("door:" + did)
+		NetworkManager.send_action("toggle_door", {"door_id": did})
+	GameState.notify("%s: %sประตูแล้ว" % [st["name"], "เปิด" if st["door_open"] else "ปิด"], "info")
 
 func is_point_inside_warehouse(p: Vector3) -> bool:
 	return (
@@ -824,10 +935,10 @@ func get_floor_height_for_player(pos: Vector3) -> float:
 func _build_abandoned_stations() -> void:
 	abandoned_stations.clear()
 	var defs := [
-		{"z": -560.0,  "dx": 28.0,  "name": "สถานีวิจัยทิ้งร้าง Bravo",   "fuel": 65.0, "food": 5, "parts": 4, "med": 1, "flares": 1},
-		{"z": -1080.0, "dx": -28.0, "name": "สถานีวิจัยทิ้งร้าง Charlie", "fuel": 70.0, "food": 6, "parts": 4, "med": 1, "flares": 2},
-		{"z": -1560.0, "dx": 28.0,  "name": "สถานีวิจัยทิ้งร้าง Delta",   "fuel": 75.0, "food": 6, "parts": 5, "med": 1, "flares": 1},
-		{"z": -1960.0, "dx": -26.0, "name": "สถานีวิจัยทิ้งร้าง Echo",    "fuel": 65.0, "food": 5, "parts": 4, "med": 1, "flares": 2},
+		{"id": "st_bravo",   "z": -560.0,  "dx": 28.0,  "name": "สถานีวิจัยทิ้งร้าง Bravo",   "fuel": 65.0, "food": 5, "parts": 4, "med": 1, "flares": 1},
+		{"id": "st_charlie", "z": -1080.0, "dx": -28.0, "name": "สถานีวิจัยทิ้งร้าง Charlie", "fuel": 70.0, "food": 6, "parts": 4, "med": 1, "flares": 2},
+		{"id": "st_delta",   "z": -1560.0, "dx": 28.0,  "name": "สถานีวิจัยทิ้งร้าง Delta",   "fuel": 75.0, "food": 6, "parts": 5, "med": 1, "flares": 1},
+		{"id": "st_echo",    "z": -1985.0, "dx": -26.0, "name": "สถานีวิจัยทิ้งร้าง Echo",    "fuel": 65.0, "food": 5, "parts": 4, "med": 1, "flares": 2},
 	]
 
 	var mat_floor := StandardMaterial3D.new()
@@ -928,6 +1039,7 @@ func _build_abandoned_stations() -> void:
 		_add_sign3d(gear_prop, "อะไหล่ (+%d) & ยา (+%d)" % [int(d["parts"]), int(d["med"])], Vector3(0, 1.8, 0), Vector3(0, sign_yaw, 0))
 
 		abandoned_stations.append({
+			"id": str(d["id"]),
 			"name": str(d["name"]),
 			"center": center,
 			"half_w": half_w,
@@ -1007,6 +1119,7 @@ func resolve_abandoned_stations_collision(old_pos: Vector3, new_pos: Vector3) ->
 	return cur
 
 func loot_abandoned_station_item(st: Dictionary, slot: String) -> void:
+	var loot_id := "%s:%s" % [str(st["id"]), slot]
 	match slot:
 		"fuel":
 			if st["fuel_looted"]: return
@@ -1018,6 +1131,9 @@ func loot_abandoned_station_item(st: Dictionary, slot: String) -> void:
 			GameState.fuel += to_main
 			GameState.reserve_fuel += maxf(0.0, amt - to_main)
 			AudioManager.play_sfx("scavenge")
+			if NetworkManager.is_multiplayer:
+				NetworkManager.mark_local_override("supplies")
+				NetworkManager.send_action("loot_world", {"loot_id": loot_id, "fuel": amt, "label": "%s (น้ำมัน +%.0fL)" % [st["name"], amt]})
 			GameState.notify("เก็บน้ำมันดีเซลจาก %s +%.0f ลิตร!" % [st["name"], amt], "good")
 		"food":
 			if st["food_looted"]: return
@@ -1025,6 +1141,9 @@ func loot_abandoned_station_item(st: Dictionary, slot: String) -> void:
 			st["food_node"].visible = false
 			GameState.food += int(st["food_amt"])
 			AudioManager.play_sfx("scavenge")
+			if NetworkManager.is_multiplayer:
+				NetworkManager.mark_local_override("supplies")
+				NetworkManager.send_action("loot_world", {"loot_id": loot_id, "food": int(st["food_amt"]), "label": "%s (อาหาร +%d)" % [st["name"], int(st["food_amt"])]})
 			GameState.notify("เก็บเสบียงอาหารจาก %s +%d ชุด!" % [st["name"], int(st["food_amt"])], "good")
 		"gear":
 			if st["gear_looted"]: return
@@ -1034,6 +1153,15 @@ func loot_abandoned_station_item(st: Dictionary, slot: String) -> void:
 			GameState.medkits += int(st["med_amt"])
 			GameState.flares += int(st["flares_amt"])
 			AudioManager.play_sfx("scavenge")
+			if NetworkManager.is_multiplayer:
+				NetworkManager.mark_local_override("supplies")
+				NetworkManager.send_action("loot_world", {
+					"loot_id": loot_id,
+					"parts": int(st["parts_amt"]),
+					"medkits": int(st["med_amt"]),
+					"flares": int(st["flares_amt"]),
+					"label": "%s (อะไหล่/ยา/พลุ)" % st["name"]
+				})
 			GameState.notify("เก็บอะไหล่ +%d, ยา +%d, พลุ +%d จาก %s!" % [int(st["parts_amt"]), int(st["med_amt"]), int(st["flares_amt"]), st["name"]], "good")
 	if st["fuel_looted"] and st["food_looted"] and st["gear_looted"]:
 		GameState.caches_scavenged += 1
@@ -1045,6 +1173,9 @@ func _sync_radar_static_data() -> void:
 	GameState.radar_crevasses.clear()
 	for cr in crevasses:
 		GameState.radar_crevasses.append({"z": float(cr["z"]), "bridge_x": float(cr["bridge_x"])})
+	GameState.radar_lakes.clear()
+	for lk in frozen_lakes:
+		GameState.radar_lakes.append({"x": float(lk["x"]), "z": float(lk["z"]), "rx": float(lk["rx"]), "rz": float(lk["rz"]), "name": str(lk["name"])})
 	GameState.radar_stations.clear()
 	for st in abandoned_stations:
 		var all_looted: bool = st["fuel_looted"] and st["food_looted"] and st["gear_looted"]
@@ -1143,12 +1274,12 @@ func _place_trail_flag(x: float, z: float, bright: bool = false) -> void:
 func _build_supply_caches() -> void:
 	# 8 rich scavengeable outposts & air-drop supply caches along the continent!
 	var defs := [
-		{"z": -270.0,  "dx": -18.0, "name": "จุดเสบียงหน้าด่าน Alpha", "food": 4, "fuel": 40.0, "parts": 2, "med": 1, "flares": 1},
-		{"z": -610.0,  "dx": 24.0,  "name": "ซากเลื่อนเสบียงร้าง", "food": 5, "fuel": 35.0, "parts": 3, "med": 0, "flares": 1},
-		{"z": -980.0,  "dx": -22.0, "name": "กล่องทิ้งร่มฉุกเฉิน #1", "food": 4, "fuel": 50.0, "parts": 3, "med": 1, "flares": 2},
-		{"z": -1380.0, "dx": 22.0,  "name": "สถานีตรวจอากาศร้าง", "food": 5, "fuel": 55.0, "parts": 4, "med": 1, "flares": 1},
-		{"z": -1790.0, "dx": -20.0, "name": "ซากรถตีนตะขาบสำรวจ", "food": 4, "fuel": 60.0, "parts": 4, "med": 1, "flares": 2},
-		{"z": -2150.0, "dx": 18.0,  "name": "กล่องทิ้งร่มฉุกเฉิน #2", "food": 5, "fuel": 45.0, "parts": 3, "med": 1, "flares": 1},
+		{"id": "cache_0", "z": -270.0,  "dx": -18.0, "name": "จุดเสบียงหน้าด่าน Alpha", "food": 4, "fuel": 40.0, "parts": 2, "med": 1, "flares": 1},
+		{"id": "cache_1", "z": -650.0,  "dx": -24.0, "name": "ซากเลื่อนเสบียงที่ราบน้ำแข็ง", "food": 5, "fuel": 35.0, "parts": 3, "med": 0, "flares": 1},
+		{"id": "cache_2", "z": -915.0,  "dx": 32.0,  "name": "กล่องทิ้งร่มริมทะเลสาบ #1", "food": 4, "fuel": 50.0, "parts": 3, "med": 1, "flares": 2},
+		{"id": "cache_3", "z": -1340.0, "dx": 22.0,  "name": "สถานีตรวจอากาศช่องเขาสูง", "food": 5, "fuel": 55.0, "parts": 4, "med": 1, "flares": 1},
+		{"id": "cache_4", "z": -1835.0, "dx": -30.0, "name": "ซากรถตีนตะขาบริมทะเลสาบแสงเหนือ", "food": 4, "fuel": 60.0, "parts": 4, "med": 1, "flares": 2},
+		{"id": "cache_5", "z": -2210.0, "dx": 18.0,  "name": "กล่องทิ้งร่มฉุกเฉิน #2", "food": 5, "fuel": 45.0, "parts": 3, "med": 1, "flares": 1},
 	]
 
 	for d in defs:
@@ -1284,12 +1415,13 @@ func reset_world() -> void:
 	GameState.active_avalanche = false
 
 func _on_sleep_skip(_hours: float) -> void:
-	# Sleeping lets a raging blizzard calm down into clearer weather or Aurora!
+	# Sleeping lets a raging blizzard calm down into Clear Day or Aurora Night!
 	if GameState.weather == GameState.Weather.BLIZZARD:
 		GameState.storms_survived += 1
-		GameState.weather = GameState.Weather.AURORA
-		_target_storm = 0.08
-		_target_aurora = 0.95
+		var is_night := GameState.is_night_time()
+		GameState.weather = GameState.Weather.AURORA if is_night else GameState.Weather.CLEAR
+		_target_storm = 0.0
+		_target_aurora = 0.95 if is_night else 0.0
 		_weather_timer = 48.0
 
 func _unhandled_input(_event: InputEvent) -> void:
@@ -1325,10 +1457,68 @@ func _loot_cache(idx: int) -> void:
 	GameState.flares += int(c["flares"])
 	GameState.caches_scavenged += 1
 	AudioManager.play_sfx("scavenge")
+	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
+		NetworkManager.send_action("loot_world", {
+			"loot_id": str(c["id"]),
+			"reserve_fuel": float(c["fuel"]),
+			"food": int(c["food"]),
+			"parts": int(c["parts"]),
+			"medkits": int(c["med"]),
+			"flares": int(c["flares"]),
+			"label": str(c["name"])
+		})
+	_sync_radar_static_data()
 	GameState.notify(
 		"เก็บเสบียงจาก %s: อาหาร +%d | น้ำมันสำรอง +%.0fL | อะไหล่ +%d" % [c["name"], int(c["food"]), float(c["fuel"]), int(c["parts"])],
 		"good"
 	)
+
+func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
+	var dp: Dictionary = NetworkManager.latest_doors
+	if not dp.is_empty():
+		if dp.has("warehouse") and not NetworkManager.has_local_override("door:warehouse"):
+			GameState.warehouse_door_open = bool(dp["warehouse"])
+		for st in abandoned_stations:
+			var did := "ab_" + str(st["id"])
+			if dp.has(did) and not NetworkManager.has_local_override("door:" + did):
+				st["door_open"] = bool(dp[did])
+
+	var lp: Dictionary = NetworkManager.latest_looted
+	if not lp.is_empty():
+		var radar_dirty := false
+		for c in caches:
+			var cid := str(c.get("id", ""))
+			if cid != "" and bool(lp.get(cid, false)) and not bool(c["looted"]):
+				c["looted"] = true
+				c["light"].visible = false
+				c["bulb"].visible = false
+				radar_dirty = true
+		for st in abandoned_stations:
+			var sid := str(st.get("id", ""))
+			if sid == "":
+				continue
+			if bool(lp.get(sid + ":fuel", false)) and not bool(st["fuel_looted"]):
+				st["fuel_looted"] = true
+				st["fuel_node"].visible = false
+				radar_dirty = true
+			if bool(lp.get(sid + ":food", false)) and not bool(st["food_looted"]):
+				st["food_looted"] = true
+				st["food_node"].visible = false
+				radar_dirty = true
+			if bool(lp.get(sid + ":gear", false)) and not bool(st["gear_looted"]):
+				st["gear_looted"] = true
+				st["gear_node"].visible = false
+				radar_dirty = true
+			if st["fuel_looted"] and st["food_looted"] and st["gear_looted"]:
+				st["beacon_light"].visible = false
+				st["beacon_bulb"].visible = false
+		if radar_dirty:
+			_sync_radar_static_data()
+
+func _on_remote_flare_launched(origin: Vector3, fwd: Vector3) -> void:
+	AudioManager.play_sfx("flare")
+	spawn_flare(origin, fwd)
 
 func spawn_flare(origin: Vector3, fwd: Vector3) -> void:
 	var node := Node3D.new()
@@ -1400,66 +1590,108 @@ func _process(delta: float) -> void:
 
 func _update_weather(delta: float) -> void:
 	if GameState.phase == GameState.Phase.TITLE:
-		# Hauntingly beautiful Polar Night with glowing emerald/violet Aurora Borealis at Station Alpha!
-		GameState.storm_intensity = lerpf(GameState.storm_intensity, 0.08, delta)
+		# Showcase dramatic twilight/polar night with shimmering Aurora Borealis on the Title Screen!
+		GameState.time_of_day = 21.6
+		GameState.storm_intensity = lerpf(GameState.storm_intensity, 0.04, delta)
 		GameState.aurora_intensity = lerpf(GameState.aurora_intensity, 1.0, delta)
-		GameState.outside_temp = -28.0
+		GameState.outside_temp = -24.0
 		_apply_atmosphere_visuals(delta)
 		return
 
-	# Calm, eerie starlit & aurora night while preparing at Station Alpha
+	var is_night := GameState.is_night_time()
+	var controls_weather := (not NetworkManager.is_multiplayer) or NetworkManager.is_local_driver() or (NetworkManager.driver_id == "" and NetworkManager.is_host)
+
+	# Calm, peaceful skies while preparing at Station Alpha (Daytime sun or Nighttime Aurora!)
 	if cruiser and cruiser.global_position.z > -45.0:
-		GameState.weather = GameState.Weather.AURORA
-		GameState.storm_intensity = lerpf(GameState.storm_intensity, 0.06, delta)
-		GameState.aurora_intensity = lerpf(GameState.aurora_intensity, 0.92, delta)
-		GameState.outside_temp = -26.0
+		if controls_weather:
+			GameState.weather = GameState.Weather.AURORA if is_night else GameState.Weather.CLEAR
+			_target_storm = 0.0
+			_target_aurora = 0.95 if is_night else 0.0
+			GameState.storm_intensity = lerpf(GameState.storm_intensity, _target_storm, delta * 0.4)
+			GameState.aurora_intensity = lerpf(GameState.aurora_intensity, _target_aurora, delta * 0.4)
+		var base_alpha_t := -26.0 if is_night else -12.0
+		GameState.outside_temp = lerpf(GameState.outside_temp, base_alpha_t, delta * 0.4)
 		_apply_atmosphere_visuals(delta)
 		return
 
-	_weather_timer -= delta
-	if _weather_timer <= 0.0:
-		var was_bliz := (GameState.weather == GameState.Weather.BLIZZARD)
-		if was_bliz:
-			GameState.storms_survived += 1
-			GameState.notify("พายุหิมะกลางคืนเริ่มซาลง แสงจันทร์และแสงเหนือกลับมาส่องสว่างอีกครั้ง", "good")
-
-		var roll := randf()
-		if was_bliz:
-			if roll < 0.62:
-				GameState.weather = GameState.Weather.AURORA
-				_target_storm = 0.06
-				_target_aurora = 1.0
-				_weather_timer = 46.0
-				GameState.notify("แสงเหนือสีมรกต-ม่วงพาดผ่านท้องฟ้าราตรีอันเงียบสงัด...", "info")
-			else:
-				GameState.weather = GameState.Weather.CLEAR
-				_target_storm = 0.0
-				_target_aurora = 0.45
-				_weather_timer = 44.0
-		elif roll < 0.38:
-			GameState.weather = GameState.Weather.BLIZZARD
-			_target_storm = 0.95
+	if controls_weather:
+		# Automatically switch calm AURORA -> CLEAR at sunrise, or CLEAR -> AURORA when deep night falls!
+		if GameState.weather == GameState.Weather.AURORA and not is_night:
+			GameState.weather = GameState.Weather.CLEAR
+			_target_storm = 0.0
 			_target_aurora = 0.0
-			_weather_timer = 38.0
-			GameState.notify("⚠️ พายุหิมะมืดมิดกำลังพัดถล่ม! เปิดไฟหน้ารถ [L] ยิงพลุ [F] และเร่งฮีตเตอร์ [H]", "danger")
-		elif roll < 0.70:
-			GameState.weather = GameState.Weather.SNOWING
-			_target_storm = 0.45
-			_target_aurora = 0.35
-			_weather_timer = 36.0
-			GameState.notify("หิมะเริ่มโปรยหนักในความมืด อุณหภูมิภายนอกดิ่งลง", "warn")
-		else:
-			GameState.weather = GameState.Weather.AURORA
-			_target_storm = 0.08
-			_target_aurora = 1.0
-			_weather_timer = 45.0
+			GameState.notify("ดวงอาทิตย์ยามเช้าโผล่พ้นขอบฟ้า — เข้าสู่ช่วงอากาศสงบแจ่มใส", "info")
+		elif GameState.weather == GameState.Weather.CLEAR and is_night and _target_aurora < 0.5:
+			_target_aurora = 0.72
 
-	GameState.storm_intensity = lerpf(GameState.storm_intensity, _target_storm, delta * 0.25)
-	GameState.aurora_intensity = lerpf(GameState.aurora_intensity, _target_aurora, delta * 0.3)
+		_weather_timer -= delta
+		if _weather_timer <= 0.0:
+			var was_bliz := (GameState.weather == GameState.Weather.BLIZZARD)
+			var was_calm := (GameState.weather == GameState.Weather.CLEAR or GameState.weather == GameState.Weather.AURORA)
+			if was_bliz:
+				GameState.storms_survived += 1
+				if is_night:
+					GameState.notify("พายุหิมะสงบลงแล้ว! ท้องฟ้ายามค่ำคืนเปิดโล่งพร้อมแสงเหนือ Aurora", "good")
+				else:
+					GameState.notify("พายุหิมะสงบลงแล้ว! แสงแดดและท้องฟ้าแจ่มใสกลับมาอีกครั้ง", "good")
 
-	var target_temp := lerpf(-26.0, -60.0, GameState.storm_intensity)
-	if GameState.weather == GameState.Weather.AURORA:
-		target_temp -= 6.0
+			var roll := randf()
+			if was_bliz:
+				# Always reward surviving a blizzard with a true Calm period!
+				if is_night:
+					GameState.weather = GameState.Weather.AURORA
+					_target_storm = 0.0
+					_target_aurora = 1.0
+					_weather_timer = randf_range(46.0, 58.0)
+				else:
+					GameState.weather = GameState.Weather.CLEAR
+					_target_storm = 0.0
+					_target_aurora = 0.0
+					_weather_timer = randf_range(46.0, 58.0)
+			elif was_calm:
+				# Transition from Calm period into Snowing or a fierce Storm!
+				if roll < 0.50:
+					GameState.weather = GameState.Weather.SNOWING
+					_target_storm = 0.42
+					_target_aurora = 0.25 if is_night else 0.0
+					_weather_timer = randf_range(30.0, 38.0)
+					GameState.notify("หิมะเริ่มโปรยปรายและลมหนาวพัดแรงขึ้น อุณหภูมิลดลง", "warn")
+				else:
+					GameState.weather = GameState.Weather.BLIZZARD
+					_target_storm = 0.96
+					_target_aurora = 0.0
+					_weather_timer = randf_range(34.0, 42.0)
+					GameState.notify("⚠️ พายุหิมะรุนแรงกำลังพัดถล่ม! เปิดไฟ [L] ยิงพลุ [F] และเร่งฮีตเตอร์ [H]", "danger")
+			else:
+				# From SNOWING -> either escalate to BLIZZARD or clear into a Calm period
+				if roll < 0.55:
+					GameState.weather = GameState.Weather.BLIZZARD
+					_target_storm = 0.96
+					_target_aurora = 0.0
+					_weather_timer = randf_range(34.0, 42.0)
+					GameState.notify("⚠️ หิมะทวีความรุนแรงเป็นพายุหิมะ! ทัศนวิสัยต่ำมาก!", "danger")
+				elif is_night:
+					GameState.weather = GameState.Weather.AURORA
+					_target_storm = 0.0
+					_target_aurora = 1.0
+					_weather_timer = randf_range(44.0, 56.0)
+					GameState.notify("ลมสงบลงแล้ว — แสงเหนือ Aurora Borealis ส่องประกายเหนือทวีปแอนตาร์กติกา", "good")
+				else:
+					GameState.weather = GameState.Weather.CLEAR
+					_target_storm = 0.0
+					_target_aurora = 0.0
+					_weather_timer = randf_range(44.0, 56.0)
+					GameState.notify("หิมะหยุดตกแล้ว เข้าสู่ช่วงอากาศสงบและทัศนวิสัยแจ่มใส", "good")
+
+		GameState.storm_intensity = lerpf(GameState.storm_intensity, _target_storm, delta * 0.28)
+		GameState.aurora_intensity = lerpf(GameState.aurora_intensity, _target_aurora, delta * 0.32)
+
+	# Dynamic temperature based on Day/Night AND Calm/Storm state!
+	var calm_temp := -30.0 if is_night else -12.0
+	var storm_temp := -62.0 if is_night else -44.0
+	var target_temp := lerpf(calm_temp, storm_temp, GameState.storm_intensity)
+	if GameState.weather == GameState.Weather.AURORA and is_night:
+		target_temp -= 4.0
 	GameState.outside_temp = lerpf(GameState.outside_temp, target_temp, delta * 0.4)
 
 	_apply_atmosphere_visuals(delta)
@@ -1467,39 +1699,91 @@ func _update_weather(delta: float) -> void:
 func _apply_atmosphere_visuals(_delta: float) -> void:
 	var s := GameState.storm_intensity
 	var a := GameState.aurora_intensity
+	var is_web := OS.has_feature("web")
 
-	# Permanent Polar Night palette: Abyssal Indigo -> Ghostly Slate-Teal Horizon
+	# Continuous 24-hour Polar Day / Dawn / Dusk / Night solar arc!
+	var sun_angle := (GameState.time_of_day - 6.0) / 24.0 * TAU
+	var sun_elev := sin(sun_angle) # +1 at 12:00 noon, 0 at 06:00 & 18:00, -1 at 00:00
+	var day_f := smoothstep(-0.18, 0.24, sun_elev)
+	var twilight_f := exp(-pow(sun_elev / 0.22, 2.0))
+	var night_f := 1.0 - smoothstep(-0.20, 0.14, sun_elev)
+
+	# Sky palette smoothly blending Polar Day <-> Golden Alpenglow Twilight <-> Aurora Polar Night!
+	var top_day := Color(0.11, 0.30, 0.58)
+	var hor_day := Color(0.62, 0.79, 0.93)
+	var gnd_day := Color(0.45, 0.56, 0.68)
+
 	var top_moon := Color(0.010, 0.018, 0.045)
-	var top_aur := Color(0.006, 0.016, 0.032)
+	var top_aur := Color(0.006, 0.018, 0.036)
 	var hor_moon := Color(0.055, 0.105, 0.175)
-	var hor_aur := Color(0.038, 0.115, 0.145)
+	var hor_aur := Color(0.038, 0.125, 0.155)
+	var gnd_night := Color(0.015, 0.028, 0.052)
 
-	var top_col := top_moon.lerp(top_aur, a * 0.8)
-	var hor_col := hor_moon.lerp(hor_aur, a * 0.75)
+	var top_night := top_moon.lerp(top_aur, a * 0.8)
+	var hor_night := hor_moon.lerp(hor_aur, a * 0.75)
+
+	var top_col := top_night.lerp(top_day, day_f)
+	var hor_col := hor_night.lerp(hor_day, day_f).lerp(Color(0.86, 0.48, 0.32), twilight_f * 0.42 * (1.0 - s * 0.7))
+	var gnd_col := gnd_night.lerp(gnd_day, day_f)
 
 	sky_mat.set_shader_parameter("sky_top_color", top_col)
 	sky_mat.set_shader_parameter("sky_horizon_color", hor_col)
+	sky_mat.set_shader_parameter("ground_color", gnd_col)
+	sky_mat.set_shader_parameter("day_factor", day_f)
+	sky_mat.set_shader_parameter("twilight_factor", twilight_f)
 	sky_mat.set_shader_parameter("storm_intensity", s)
 	sky_mat.set_shader_parameter("aurora_intensity", a)
 	sky_mat.set_shader_parameter("star_intensity", 0.95)
 
-	# Crisp sculpting Polar Moonlight casting long shadows across snow dunes & glaciers!
-	sun_light.light_energy = lerpf(0.62, 0.14, s)
-	sun_light.light_color = Color(0.62, 0.82, 1.0).lerp(Color(0.32, 0.48, 0.72), s)
+	# Directional Celestial Light: Low Polar Sun arc by Day, Eerie Polar Moonlight by Night!
+	if day_f >= 0.32:
+		var pitch_deg := lerpf(-9.0, -42.0, clampf(sun_elev, 0.0, 1.0))
+		var yaw_deg := lerpf(-78.0, 78.0, clampf((GameState.time_of_day - 6.0) / 12.0, 0.0, 1.0))
+		sun_light.rotation_degrees = Vector3(pitch_deg, yaw_deg, 0.0)
+	else:
+		sun_light.rotation_degrees = Vector3(-19.0, -38.0, 0.0)
+
+	var day_sun_col := Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.62, 0.36), twilight_f * 0.78)
+	var night_moon_col := Color(0.62, 0.82, 1.0)
+	var calm_col := night_moon_col.lerp(day_sun_col, day_f)
+	var storm_col := Color(0.32, 0.48, 0.72).lerp(Color(0.76, 0.84, 0.94), day_f)
+	sun_light.light_color = calm_col.lerp(storm_col, s)
+
+	var calm_energy := lerpf(0.62 if is_web else 0.56, 1.62, day_f)
+	var storm_energy := lerpf(0.14, 0.52, day_f)
+	sun_light.light_energy = lerpf(calm_energy, storm_energy, s)
+
+	# Ambient sky energy & Opposite-Side Fill Light (Icy sky bounce by Day, Emerald Aurora glow by Night!)
+	env_res.ambient_light_energy = lerpf(0.42 if is_web else 0.34, 0.92, day_f) * lerpf(1.0, 0.78, s)
 	if aurora_fill_light:
-		aurora_fill_light.light_energy = lerpf(0.14, 0.34, a) * (1.0 - s * 0.75)
+		var day_fill_col := Color(0.55, 0.76, 1.0)
+		var night_aur_col := Color(0.20, 0.88, 0.78)
+		aurora_fill_light.light_color = night_aur_col.lerp(day_fill_col, day_f)
+		var night_fill_e := lerpf(0.14, 0.38, a) * (1.0 - s * 0.75)
+		var day_fill_e := lerpf(0.28, 0.16, s)
+		aurora_fill_light.light_energy = lerpf(night_fill_e, day_fill_e, day_f)
+
 	if _mat_terrain:
-		_mat_terrain.set_shader_parameter("aurora_bounce", a * (1.0 - s * 0.7))
+		_mat_terrain.set_shader_parameter("day_factor", day_f)
+		_mat_terrain.set_shader_parameter("aurora_bounce", a * night_f * (1.0 - s * 0.7))
 
-	# Eerie midnight fog thickens dramatically during blizzards!
-	env_res.fog_density = lerpf(0.0044, 0.0185, s * s)
-	env_res.fog_light_color = hor_col.lerp(Color(0.045, 0.072, 0.115), s)
-	env_res.volumetric_fog_density = lerpf(0.0095, 0.029, s)
+	# Dynamic Fog & Volumetric Mist (Crystal clear calm day -> Eerie night mist -> Whiteout/Midnight Blizzard!)
+	var calm_fog := lerpf(0.0042, 0.0017, day_f)
+	var storm_fog := lerpf(0.0195, 0.0172, day_f)
+	env_res.fog_density = lerpf(calm_fog, storm_fog, s * s)
+	var storm_fog_col := Color(0.045, 0.072, 0.115).lerp(Color(0.62, 0.72, 0.82), day_f)
+	env_res.fog_light_color = hor_col.lerp(storm_fog_col, s)
 
-	snow_pm.direction = Vector3(lerpf(-0.25, -2.4, s), -1.0, lerpf(0.1, 0.65, s)).normalized()
-	snow_pm.initial_velocity_min = lerpf(3.5, 16.0, s)
-	snow_pm.initial_velocity_max = lerpf(6.5, 26.0, s)
-	snow_particles.amount_ratio = clampf(0.28 + s * 0.72, 0.25, 1.0)
+	env_res.volumetric_fog_density = lerpf(lerpf(0.0092, 0.0032, day_f), lerpf(0.029, 0.024, day_f), s)
+	env_res.volumetric_fog_albedo = Color(0.16, 0.25, 0.38).lerp(Color(0.74, 0.84, 0.94), day_f)
+
+	# Snowfall & Ground Drift intensify smoothly from Calm -> Snowing -> Raging Blizzard!
+	snow_pm.direction = Vector3(lerpf(-0.18, -2.5, s), -1.0, lerpf(0.08, 0.65, s)).normalized()
+	snow_pm.initial_velocity_min = lerpf(2.2, 16.5, s)
+	snow_pm.initial_velocity_max = lerpf(4.4, 27.0, s)
+	snow_particles.amount_ratio = clampf(0.04 + s * 0.96, 0.04, 1.0)
+	if ground_drift_particles:
+		ground_drift_particles.amount_ratio = clampf(0.12 + s * 0.88, 0.12, 1.0)
 
 func _update_avalanches(delta: float) -> void:
 	# Update active tumbling snow/ice boulders
@@ -1537,10 +1821,10 @@ func _update_avalanches(delta: float) -> void:
 				GameState.avalanches_dodged += 1
 				GameState.notify("หลบหิมะถล่มได้สำเร็จ! ขับต่อไปอย่างระมัดระวัง", "good")
 
-	# Trigger avalanches in the dramatic Mountain Pass zones (z between -520 and -2120)
+	# Trigger avalanches in the dramatic Alpine Mountain Pass canyon (z between -1050 and -1730)
 	if GameState.phase != GameState.Phase.PLAYING or not cruiser:
 		return
-	if cruiser.global_position.z < -520.0 and cruiser.global_position.z > -2120.0:
+	if cruiser.global_position.z < -1050.0 and cruiser.global_position.z > -1730.0 and not is_on_frozen_lake(cruiser.global_position.x, cruiser.global_position.z):
 		_avalanche_cooldown -= delta
 		if _avalanche_cooldown <= 0.0 and _avalanche_active_timer <= 0.0:
 			_trigger_avalanche()

@@ -912,9 +912,17 @@ func _update_hud() -> void:
 	]
 	_progress_bar.value = absf(GameState.DESTINATION_Z) - GameState.distance_remaining
 
-	var w_names: Array[String] = ["คืนแสงจันทร์", "หิมะตกกลางคืน", "พายุหิมะมืดมิด!!", "คืนแสงเหนือ Aurora"]
-	var w_cols: Array[Color] = [Color(0.72, 0.86, 1.0), Color(0.76, 0.84, 0.96), Color(1.0, 0.42, 0.35), Color(0.36, 1.0, 0.74)]
-	_lbl_weather.text = w_names[GameState.weather]
+	var hr := int(floor(GameState.time_of_day)) % 24
+	var mn := int(floor((GameState.time_of_day - floor(GameState.time_of_day)) * 60.0)) % 60
+	var dn_lbl := GameState.get_day_night_label()
+	var w_names: Array[String] = ["ช่วงสงบ • ฟ้าโปร่ง", "หิมะโปรย", "พายุหิมะรุนแรง!!", "ช่วงสงบ • แสงเหนือ Aurora"]
+	var w_cols: Array[Color] = [
+		Color(1.0, 0.94, 0.68) if not GameState.is_night_time() else Color(0.72, 0.86, 1.0),
+		Color(0.76, 0.86, 0.98),
+		Color(1.0, 0.42, 0.35),
+		Color(0.36, 1.0, 0.74)
+	]
+	_lbl_weather.text = "%02d:%02d (%s) • %s" % [hr, mn, dn_lbl, w_names[GameState.weather]]
 	_lbl_weather.add_theme_color_override("font_color", w_cols[GameState.weather])
 	_lbl_temps.text = "นอก %.0f°C | ในรถ %+.0f°C" % [GameState.outside_temp, GameState.cabin_temp]
 
