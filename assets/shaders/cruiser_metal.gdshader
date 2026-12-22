@@ -32,11 +32,10 @@ void fragment() {
 	// Chipped paint and rust streaks below seams, road grime near the bottom.
 	float chip = smoothstep(0.90, 0.98, fine.r * 0.6 + big.b * 0.5);
 	col = mix(col, vec3(0.20, 0.12, 0.08), chip * 0.7);
-	float low = 1.0 - smoothstep(0.9, 2.6, obj_pos.y);
-	col = mix(col, vec3(0.62, 0.68, 0.75), low * smoothstep(0.35, 0.8, fine.r + low * 0.35) * 0.65);
+	float low = 1.0 - smoothstep(0.9, 1.7, obj_pos.y);
+	col = mix(col, vec3(0.74, 0.79, 0.86), low * smoothstep(0.62, 0.95, fine.r + low * 0.25) * 0.55);
 
 	float snow = smoothstep(0.55, 0.80, up_facing + (big.r - 0.5) * 0.7) * frost_amount * 1.5;
-	snow = max(snow, smoothstep(0.62, 0.95, fine.r * 0.5 + big.b * 0.6) * frost_amount * 0.22);
 	snow = clamp(snow, 0.0, 0.96);
 
 	ALBEDO = mix(col, vec3(0.90, 0.93, 0.97), snow);

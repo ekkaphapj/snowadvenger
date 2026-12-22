@@ -414,7 +414,10 @@ func _add_hull_rib(deck: int, rz: float) -> void:
 	var ceil_y := 3.66 if deck == 1 else 6.26
 	var h := ceil_y - fy
 	_add_box(visual_root, Vector3(0.14, h, 0.16), Vector3(-2.30, fy + h * 0.5, rz), _mat_rib_steel)
-	_add_box(visual_root, Vector3(0.14, h, 0.16), Vector3(2.30, fy + h * 0.5, rz), _mat_rib_steel)
+	# The boarding doorway is on the right side of deck 1 (z -0.7 to 0.9): no post there.
+	var in_doorway := deck == 1 and rz > -0.8 and rz < 1.0
+	if not in_doorway:
+		_add_box(visual_root, Vector3(0.14, h, 0.16), Vector3(2.30, fy + h * 0.5, rz), _mat_rib_steel)
 	_add_box(visual_root, Vector3(4.68, 0.14, 0.18), Vector3(0.0, ceil_y - 0.05, rz), _mat_rib_steel)
 	# Diagonal corner gusset braces
 	_add_box(visual_root, Vector3(0.42, 0.12, 0.14), Vector3(-2.12, ceil_y - 0.24, rz), _mat_rib_steel, Vector3(0, 0, 42))
