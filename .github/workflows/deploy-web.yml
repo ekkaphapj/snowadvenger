@@ -102,7 +102,10 @@ jobs:
           mkdir -p web_build
           "$GODOT" --headless --path . --import
           "$GODOT" --headless --path . --export-release "Web" web_build/index.html
-          sed -i "s/__BUILD__/${GITHUB_SHA}/" web_build/index.html
+          WASM_HASH=$(sha256sum web_build/index.wasm | cut -c1-16)
+          PCK_HASH=$(sha256sum web_build/index.pck | cut -c1-16)
+          sed -i "s/__WASM_HASH__/${WASM_HASH}/; s/__PCK_HASH__/${PCK_HASH}/" web_build/index.html
+          echo "<!-- build ${GITHUB_SHA} -->" >> web_build/index.html
           touch web_build/.nojekyll
           ls -lh web_build/
           test -s web_build/index.html

@@ -57,6 +57,7 @@ var _mouse_dragging: bool = false
 
 # Snow tracks system
 var _track_mesh: ImmediateMesh
+var warm_up_interior: bool = false # see Main._warm_up_rest()
 var _track_inst: MeshInstance3D
 var _track_points_l: Array[Vector3] = []
 var _track_points_r: Array[Vector3] = []
@@ -341,7 +342,8 @@ func _add_cyl(parent: Node3D, radius: float, height: float, pos: Vector3, mat: M
 	cm.top_radius = radius
 	cm.bottom_radius = radius
 	cm.height = height
-	cm.radial_segments = 20
+	cm.radial_segments = 10 if radius < 0.05 else 20
+	cm.rings = 0
 	mi.mesh = cm
 	mi.material_override = mat
 	mi.position = pos
@@ -1136,6 +1138,7 @@ func _update_interior_visibility() -> void:
 			show = GameState.cruiser_door_open and GameState.player_world_pos.distance_to(global_position) < 13.0
 	if GameState.phase == GameState.Phase.TITLE:
 		show = false
+	show = show or warm_up_interior
 	if _interior_root.visible == show and _glass_ready:
 		return
 	_glass_ready = true
@@ -1143,6 +1146,9 @@ func _update_interior_visibility() -> void:
 	for g in _glass_root.get_children():
 		g.material_override = _mat_glass if show else _mat_glass_ext
 	_display_timer = 0.0
+
+func get_track_material() -> Material:
+	return _track_inst.material_override
 
 func set_exterior_light(day_factor: float, sky_tint: Color) -> void:
 	_mat_glass_ext.set_shader_parameter("lamp_glow", lerpf(1.05, 0.22, day_factor))

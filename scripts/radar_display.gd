@@ -2,6 +2,7 @@ extends Control
 class_name RadarDisplay
 
 var _sweep_angle: float = 0.0
+var _redraw_in: float = 0.0
 var _font: Font
 @export var radar_range_m: float = 480.0
 
@@ -10,7 +11,10 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_sweep_angle = fmod(_sweep_angle + delta * 1.85, TAU)
-	queue_redraw()
+	_redraw_in -= delta
+	if _redraw_in <= 0.0 and is_visible_in_tree():
+		_redraw_in = 0.03
+		queue_redraw()
 
 func _draw() -> void:
 	var sz := size

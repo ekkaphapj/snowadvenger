@@ -358,5 +358,31 @@ renderer/rendering_method="forward_plus"
 renderer/rendering_method.web="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality.web=2
+lights_and_shadows/directional_shadow/size.web=2048
 anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/msaa_3d.web=1
 environment/defaults/default_clear_color=Color(0.08, 0.14, 0.22, 1)
+
+[shader_globals]
+
+sky_time={
+"type": "float",
+"value": 0.0
+}
+sky_top_color={
+"type": "vec3",
+"value": Vector3(0.001, 0.001, 0.004)
+}
+sky_horizon_color={
+"type": "vec3",
+"value": Vector3(0.004, 0.011, 0.03)
+}
+sky_ground_color={
+"type": "vec3",
+"value": Vector3(0.002, 0.004, 0.009)
+}
+sky_state={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0.85)
+}

@@ -57,8 +57,66 @@ func _ready() -> void:
 	NetworkManager.room_left.connect(_clear_remote_avatars)
 	NetworkManager.state_synced.connect(_on_coop_state_synced)
 	await _boot_stage(4)
+	while not world.is_world_ready:
+		await get_tree().process_frame
+	var governor := QualityGovernor.new()
+	add_child(governor) # first: the shaders depend on whether the 3D view is scaled
 	get_viewport().disable_3d = false
+	# The first picture takes the longest: draw it while the loading page still covers the screen.
+	await get_tree().process_frame
+	await get_tree().process_frame
 	await _boot_stage(5)
+	governor.start()
+	_warm_up_rest()
+
+func _warm_up_rest() -> void:
+	# The graphics driver prepares a shader the first time something is drawn, which used to freeze
+	# the game when play started and whenever something new came into view. While the player is on
+	# the menu, look at every kind of place once through a tiny hidden camera.
+	var vp := SubViewport.new()
+	vp.size = Vector2i(160, 90)
+	vp.scaling_3d_scale = 0.5 # scaled views use the same shaders as the main one
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(vp)
+	var cam := Camera3D.new()
+	cam.far = 1100.0
+	vp.add_child(cam)
+	cam.current = true
+	var samples := world.make_warm_up_samples(cruiser.get_track_material())
+	var om := GameState.DESTINATION_Z
+	var ab: Vector3 = world.abandoned_stations[0]["center"]
+	var wh := world.warehouse_center
+	var pass_x := world.get_corridor_center_x(-1400.0)
+	# camera, look-at, show the cruiser interior
+	var views := [
+		[Vector3(3, 4, -32), Vector3(0, 2, -52), false],
+		[Vector3(9, 3, 12), Vector3(0, 2, -4), false],
+		[Vector3(0.6, 2.8, 8.6), Vector3(0, 2.4, 0), true],
+		[Vector3(0.2, 5.4, 7.6), Vector3(0, 5.2, -7), true],
+		[Vector3(0, 5.3, -5.7), Vector3(0, 4.6, -12), true],
+		[wh + Vector3(5, 2.6, 6), wh + Vector3(-1, 1, -2), false],
+		[Vector3(pass_x, 60, -1395), Vector3(world.get_corridor_center_x(-1500.0), 30, -1500), false],
+		[Vector3(pass_x, 60, -1500), Vector3(world.get_corridor_center_x(-1441.0), 20, -1441), false],
+		[ab + Vector3(9, 4, 9), ab, false],
+		[Vector3(world.get_corridor_center_x(-850.0), 14, -790), Vector3(world.get_corridor_center_x(-880.0), 2, -880), false],
+		[Vector3(20, 14, om + 55.0), Vector3(0, 4, om), false],
+	]
+	for i in range(views.size()):
+		# Unhurried on the menu; if the player has already pressed start, get it over with.
+		if GameState.phase == GameState.Phase.TITLE:
+			await get_tree().create_timer(0.35).timeout
+		var v: Array = views[i]
+		cam.global_position = v[0]
+		cam.look_at(v[1])
+		if not v[2] and i != 1: # not where the title camera could see them
+			samples.global_position = v[0] + (v[1] - v[0]).normalized() * 6.0
+		cruiser.warm_up_interior = v[2]
+		await get_tree().process_frame
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		await RenderingServer.frame_post_draw
+	cruiser.warm_up_interior = false
+	samples.queue_free()
+	vp.queue_free()
 
 func _reset_entities_to_alpha() -> void:
 	var start_y := world.get_terrain_height(0.0, 0.0)

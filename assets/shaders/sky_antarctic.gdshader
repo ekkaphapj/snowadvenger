@@ -1,13 +1,14 @@
 shader_type sky;
 
 uniform sampler2D fx_noise : filter_linear_mipmap, repeat_enable;
-uniform vec3 sky_top_color : source_color = vec3(0.008, 0.014, 0.038);
-uniform vec3 sky_horizon_color : source_color = vec3(0.045, 0.088, 0.145);
-uniform vec3 ground_color : source_color = vec3(0.015, 0.028, 0.052);
-uniform float day_factor : hint_range(0.0, 1.0) = 0.0;
-uniform float twilight_factor : hint_range(0.0, 1.0) = 0.0;
-uniform float storm_intensity : hint_range(0.0, 1.0) = 0.0;
-uniform float aurora_intensity : hint_range(0.0, 1.0) = 0.85;
+// Global uniforms on purpose: a change to one of the sky's own parameters, or any use of TIME, makes
+// the engine redraw the whole reflection map. AntarcticWorld asks for that only when the light has moved.
+global uniform float sky_time;
+global uniform vec3 sky_top_color;
+global uniform vec3 sky_horizon_color;
+global uniform vec3 sky_ground_color;
+global uniform vec4 sky_state; // day, twilight, storm, aurora
+uniform float refresh = 0.0; // set to redraw the reflection map
 uniform int aurora_steps = 14;
 
 float hash21(vec2 p) {
@@ -17,6 +18,10 @@ float hash21(vec2 p) {
 }
 
 void sky() {
+	float day_factor = sky_state.x;
+	float twilight_factor = sky_state.y;
+	float storm_intensity = sky_state.z;
+	float aurora_intensity = sky_state.w;
 	vec3 dir = EYEDIR;
 	float up = max(dir.y, 0.0);
 	float clear_sky = 1.0 - storm_intensity;
@@ -52,7 +57,7 @@ void sky() {
 					vec2 c = vec2(hash21(id + 3.1), hash21(id + 8.7)) * 0.6 + 0.2;
 					float d = length(fract(g) - c);
 					float mag = pow((h - 0.80) * 5.0, 5.0);
-					float tw = 0.75 + 0.25 * sin(TIME * 2.0 + h * 90.0);
+					float tw = 0.75 + 0.25 * sin(sky_time * 2.0 + h * 90.0);
 					col += mix(vec3(0.7, 0.82, 1.0), vec3(1.0, 0.86, 0.7), fract(h * 57.0)) * smoothstep(0.17, 0.0, d) * (0.10 + 1.5 * mag) * tw * star_vis * smoothstep(0.0, 0.18, dir.y);
 				}
 			}
@@ -68,11 +73,11 @@ void sky() {
 			for (int i = 0; i < aurora_steps; i++) {
 				float t = float(i) / float(aurora_steps) + jitter;
 				vec2 p = dir.xz / (dir.y + 0.12) * (0.55 + t * 0.32);
-				vec2 warp = textureLod(fx_noise, p * 0.05 + TIME * 0.0016, 2.0).rb - 0.5;
-				float curtain = textureLod(fx_noise, p * vec2(0.050, 0.120) + warp * 0.20 + vec2(TIME * 0.0022, 0.17), 1.0).b;
+				vec2 warp = textureLod(fx_noise, p * 0.05 + sky_time * 0.0016, 2.0).rb - 0.5;
+				float curtain = textureLod(fx_noise, p * vec2(0.050, 0.120) + warp * 0.20 + vec2(sky_time * 0.0022, 0.17), 1.0).b;
 				curtain = smoothstep(0.74, 0.97, curtain) * 0.7;
 				// Two folded arcs that are always up, one ahead along the route and one behind it.
-				float fold = sin(p.x * 1.1 + TIME * 0.035) * 0.28 + (warp.x + warp.y * 0.6) * 1.5;
+				float fold = sin(p.x * 1.1 + sky_time * 0.035) * 0.28 + (warp.x + warp.y * 0.6) * 1.5;
 				float d1 = abs(p.y + 1.45 + fold);
 				float d2 = abs(p.y - 1.75 + fold * 1.3);
 				curtain += exp(-d1 * d1 * 38.0) * 0.95 + exp(-d2 * d2 * 26.0) * 0.8;
@@ -87,15 +92,15 @@ void sky() {
 	// High, wind-drawn cirrus and a low cloud deck in bad weather.
 	if (dir.y > 0.0) {
 		vec2 cuv = dir.xz / (dir.y + 0.16);
-		float c1 = texture(fx_noise, cuv * vec2(0.055, 0.15) + vec2(TIME * 0.0009, 0.0)).r;
-		float c2 = texture(fx_noise, cuv * vec2(0.17, 0.33) + c1 * 0.12 + vec2(TIME * 0.0018, 0.3)).r;
+		float c1 = texture(fx_noise, cuv * vec2(0.055, 0.15) + vec2(sky_time * 0.0009, 0.0)).r;
+		float c2 = texture(fx_noise, cuv * vec2(0.17, 0.33) + c1 * 0.12 + vec2(sky_time * 0.0018, 0.3)).r;
 		float cloud = smoothstep(mix(0.50, 0.20, storm_intensity), 0.88, c1 * 0.68 + c2 * 0.42) * smoothstep(0.0, 0.16, dir.y);
 		vec3 lit = mix(vec3(0.05, 0.08, 0.13), vec3(0.95, 0.97, 1.0), day_factor);
 		lit = mix(lit, vec3(1.0, 0.56, 0.38), twilight_factor * 0.7 * clear_sky);
 		lit += vec3(1.0, 0.85, 0.65) * pow(sd, 10.0) * 0.5 * max(day_factor, twilight_factor);
 		col = mix(col, lit, cloud * mix(0.62, 0.9, storm_intensity));
 	} else {
-		col = mix(sky_horizon_color, ground_color, clamp(-dir.y * 4.0, 0.0, 1.0));
+		col = mix(sky_horizon_color, sky_ground_color, clamp(-dir.y * 4.0, 0.0, 1.0));
 	}
 
 	vec3 haze = mix(vec3(0.045, 0.065, 0.10), vec3(0.66, 0.73, 0.82), day_factor);

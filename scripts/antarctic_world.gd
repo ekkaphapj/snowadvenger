@@ -58,6 +58,7 @@ var _flags_root: Node3D
 var _lamp_strength: float = 1.0
 var _night_lights: Array = [] # [light, full energy]; dimmed by day
 var _last_sky_state: Vector4 = Vector4(-1.0, 0.0, 0.0, 0.0)
+var _last_reflection_state: Vector4 = Vector4(-1.0, 0.0, 0.0, 0.0)
 
 # Dynamic Avalanches
 var _avalanche_cooldown: float = 22.0
@@ -265,13 +266,12 @@ func _setup_environment() -> void:
 
 	# Reflections come from a small sky map that is refreshed only when the light changes.
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
-	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL if not GameState.is_web else Sky.PROCESS_MODE_QUALITY
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL # one small step per frame
 	sky_mat.set_shader_parameter("fx_noise", Scenery.fx_noise())
 	sky_mat.set_shader_parameter("aurora_steps", 7 if GameState.is_mobile else (12 if GameState.is_web else 18))
 
 	var is_web := GameState.is_web
 	if GameState.is_mobile:
-		get_viewport().scaling_3d_scale = 0.85
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env_res.ambient_light_sky_contribution = 0.0
@@ -308,7 +308,7 @@ func _setup_environment() -> void:
 	sun_light.shadow_normal_bias = 2.0
 	sun_light.shadow_blur = 1.4
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if is_web else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 130.0 if is_web else 240.0
+	sun_light.directional_shadow_max_distance = 95.0 if GameState.is_mobile else (130.0 if is_web else 240.0)
 	add_child(sun_light)
 
 	# Subtle Opposite-Side Aurora Rim Fill Light (no shadows = zero perf cost, turns dark snow hollows rich polar teal-blue!)
@@ -520,6 +520,9 @@ func _add_cyl(parent: Node3D, r: float, h: float, pos: Vector3, mat: Material, r
 	cm.top_radius = r
 	cm.bottom_radius = r
 	cm.height = h
+	# The default is 64 sides and 4 rings: 768 triangles for every thin pole.
+	cm.radial_segments = 8 if r < 0.09 else (16 if r < 0.5 else 32)
+	cm.rings = 0
 	mi.mesh = cm
 	mi.material_override = mat
 	mi.position = pos
@@ -1354,6 +1357,9 @@ func _build_trail_flags_and_bridges() -> void:
 	_flags_root = Node3D.new()
 	_flags_root.name = "TrailFlags"
 	add_child(_flags_root)
+	# One group per ~240 m, so only the flags in view are drawn.
+	for g in range(int(-GameState.DESTINATION_Z / 240.0) + 1):
+		_flags_root.add_child(Node3D.new())
 	var z := -65.0
 	while z > GameState.DESTINATION_Z + 80.0:
 		var cx := get_corridor_center_x(z)
@@ -1373,14 +1379,15 @@ func _build_trail_flags_and_bridges() -> void:
 		_place_trail_flag(bx + bhw, cz + hw, true)
 		_place_trail_flag(bx - bhw, cz - hw, true)
 		_place_trail_flag(bx + bhw, cz - hw, true)
-	Scenery.merge_below(_flags_root)
+	for g in _flags_root.get_children():
+		Scenery.merge_below(g)
 
 func _place_trail_flag(x: float, z: float, bright: bool = false) -> void:
 	var y := get_terrain_height(x, z)
 	var pole := Node3D.new()
 	pole.position = Vector3(x, y, z)
 	pole.rotation.z = sin(x * 3.1 + z) * 0.06
-	_flags_root.add_child(pole)
+	_flags_root.get_child(clampi(int(-z / 240.0), 0, _flags_root.get_child_count() - 1)).add_child(pole)
 	_add_cyl(pole, 0.045, 4.2, Vector3(0, 2.0, 0), _mat_dark_steel)
 	_add_box(pole, Vector3(1.15, 0.65, 0.06), Vector3(0.58, 3.65, 0), _mat_beacon_orange if bright else _mat_flag_red)
 
@@ -1642,6 +1649,14 @@ func _on_remote_flare_launched(origin: Vector3, fwd: Vector3) -> void:
 	AudioManager.play_sfx("flare")
 	spawn_flare(origin, fwd)
 
+func _make_flare_material() -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.35, 0.15)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.28, 0.12)
+	mat.emission_energy_multiplier = 8.0
+	return mat
+
 func spawn_flare(origin: Vector3, fwd: Vector3) -> void:
 	var node := Node3D.new()
 	node.position = origin
@@ -1651,12 +1666,7 @@ func spawn_flare(origin: Vector3, fwd: Vector3) -> void:
 	var sm := SphereMesh.new()
 	sm.radius = 0.42
 	orb.mesh = sm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.35, 0.15)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.28, 0.12)
-	mat.emission_energy_multiplier = 8.0
-	orb.material_override = mat
+	orb.material_override = _make_flare_material()
 	node.add_child(orb)
 
 	var light := OmniLight3D.new()
@@ -1818,6 +1828,11 @@ func _update_weather(delta: float) -> void:
 
 	_apply_atmosphere_visuals(delta)
 
+func _sky_rgb(c: Color) -> Vector3:
+	# The web renderer hands sky colours to the shader unconverted.
+	var l := c if RenderingServer.get_current_rendering_method() == "gl_compatibility" else c.srgb_to_linear()
+	return Vector3(l.r, l.g, l.b)
+
 func _apply_atmosphere_visuals(_delta: float) -> void:
 	var s := GameState.storm_intensity
 	var a := GameState.aurora_intensity
@@ -1834,17 +1849,18 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	hor_col = hor_col.lerp(Color(0.80, 0.50, 0.42), twilight_f * 0.55 * (1.0 - s))
 	var gnd_col := Color(0.03, 0.05, 0.09).lerp(Color(0.62, 0.72, 0.84), day_f)
 
-	# The sky shader animates by itself; its colours only need an update when the light has moved.
+	RenderingServer.global_shader_parameter_set(&"sky_time", fmod(Time.get_ticks_msec() * 0.001, 3600.0))
+	# The colours only need an update when the light has moved.
 	var sky_state := Vector4(day_f, twilight_f, s, a)
 	if (sky_state - _last_sky_state).length() > 0.004:
 		_last_sky_state = sky_state
-		sky_mat.set_shader_parameter("sky_top_color", top_col)
-		sky_mat.set_shader_parameter("sky_horizon_color", hor_col)
-		sky_mat.set_shader_parameter("ground_color", gnd_col)
-		sky_mat.set_shader_parameter("day_factor", day_f)
-		sky_mat.set_shader_parameter("twilight_factor", twilight_f)
-		sky_mat.set_shader_parameter("storm_intensity", s)
-		sky_mat.set_shader_parameter("aurora_intensity", a)
+		RenderingServer.global_shader_parameter_set(&"sky_top_color", _sky_rgb(top_col))
+		RenderingServer.global_shader_parameter_set(&"sky_horizon_color", _sky_rgb(hor_col))
+		RenderingServer.global_shader_parameter_set(&"sky_ground_color", _sky_rgb(gnd_col))
+		RenderingServer.global_shader_parameter_set(&"sky_state", sky_state)
+		if (sky_state - _last_reflection_state).length() > 0.05:
+			_last_reflection_state = sky_state
+			sky_mat.set_shader_parameter("refresh", Time.get_ticks_msec() * 0.001)
 		_mat_terrain.set_shader_parameter("day_factor", day_f)
 		_mat_terrain.set_shader_parameter("sky_tint", hor_col.lerp(top_col, 0.35))
 		_mat_terrain.set_shader_parameter("aurora_bounce", a * night_f * (1.0 - s))
@@ -1872,11 +1888,14 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	env_res.ambient_light_energy = lerpf(0.50, 0.40, day_f) * lerpf(1.0, 1.4, s * day_f)
 	aurora_fill_light.light_color = Color(0.25, 1.0, 0.62)
 	aurora_fill_light.light_energy = 0.20 * a * night_f * (1.0 - s)
-	aurora_fill_light.visible = aurora_fill_light.light_energy > 0.01
+	# On the web it stays on at zero energy: hiding it by day would need a second set of shaders,
+	# which costs far more loading time than the light itself costs to draw.
+	aurora_fill_light.visible = GameState.is_web or aurora_fill_light.light_energy > 0.01
 
 	env_res.fog_density = lerpf(lerpf(0.0016, 0.00085, day_f), lerpf(0.020, 0.017, day_f), s * s)
 	env_res.fog_light_color = hor_col.lerp(Color(0.045, 0.065, 0.10).lerp(Color(0.66, 0.73, 0.82), day_f), s)
-	env_res.fog_sun_scatter = 0.18 * day_f * (1.0 - s)
+	# Never exactly zero: that switches every material to another shader and stalls the game at dusk.
+	env_res.fog_sun_scatter = maxf(0.002, 0.18 * day_f * (1.0 - s))
 	env_res.volumetric_fog_density = lerpf(lerpf(0.004, 0.0006, day_f), lerpf(0.020, 0.014, day_f), s)
 	env_res.volumetric_fog_albedo = Color(0.20, 0.30, 0.45).lerp(Color(0.80, 0.86, 0.94), day_f)
 
@@ -2023,3 +2042,29 @@ func _update_flares(delta: float) -> void:
 		node.global_position += vel * delta
 		# Gentle flicker
 		f["light"].light_energy = 20.0 + sin(Time.get_ticks_msec() * 0.03) * 4.5 * minf(f["life"] / 3.0, 1.0)
+
+func make_warm_up_samples(track_material: Material) -> Node3D:
+	# One of everything that normally appears for the first time in the middle of play.
+	# See Main._warm_up_rest().
+	var root := Node3D.new()
+	add_child(root)
+	var ice := MeshInstance3D.new()
+	ice.mesh = _boulder_mesh
+	ice.material_override = _mat_ice_boulder
+	root.add_child(ice)
+	var cloud := GPUParticles3D.new()
+	cloud.amount = 4
+	cloud.lifetime = 0.9
+	cloud.preprocess = 0.5
+	cloud.process_material = _boulder_cloud_process
+	cloud.draw_pass_1 = _boulder_cloud_quad
+	root.add_child(cloud)
+	var orb := MeshInstance3D.new()
+	orb.mesh = _boulder_mesh
+	orb.material_override = _make_flare_material()
+	root.add_child(orb)
+	var track := MeshInstance3D.new()
+	track.mesh = _boulder_mesh
+	track.material_override = track_material
+	root.add_child(track)
+	return root

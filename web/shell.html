@@ -105,29 +105,44 @@ $GODOT_HEAD_INCLUDE
 </div>
 <noscript>เกมนี้ต้องเปิดใช้ JavaScript</noscript>
 <script>
-// The engine and game data are kept on the device under the build number, so returning players
-// skip the download. A new build uses a new cache and removes the old one.
+// The engine and the game data start downloading at once, side by side, and are kept on the device
+// under a fingerprint of their contents. An update then only downloads the part that changed.
 (function () {
-	const BUILD = '__BUILD__';
-	if (BUILD.startsWith('__') || !('caches' in window)) return;
-	const NAME = 'snow-cruiser-' + BUILD;
+	const FILES = { 'index.wasm': '__WASM_HASH__', 'index.pck': '__PCK_HASH__' };
+	const known = !FILES['index.wasm'].startsWith('__');
 	const plainFetch = window.fetch.bind(window);
-	caches.keys().then((keys) => keys.forEach((k) => {
-		if (k.startsWith('snow-cruiser-') && k !== NAME) caches.delete(k);
-	})).catch(() => {});
-	window.fetch = async function (input, init) {
-		const url = typeof input === 'string' ? input : (input.url || String(input));
-		if (!/\.(wasm|pck)(\?|$)/.test(url)) return plainFetch(input, init);
-		let cache = null;
-		try {
-			cache = await caches.open(NAME);
-			const hit = await cache.match(url);
+	const NAME = 'snow-cruiser-files';
+	const url = (file) => file + (known ? '?h=' + FILES[file] : '');
+	const store = known && 'caches' in window ? caches.open(NAME).catch(() => null) : Promise.resolve(null);
+	async function get(file) {
+		const cache = await store;
+		if (cache) {
+			const hit = await cache.match(url(file)).catch(() => null);
 			if (hit) return hit;
-		} catch (e) { /* private mode or storage full: just download */ }
-		const res = await plainFetch(input, init);
-		if (cache && res.ok) cache.put(url, res.clone()).catch(() => {});
+		}
+		const res = await plainFetch(url(file));
+		if (cache && res.ok) cache.put(url(file), res.clone()).catch(() => { /* storage full */ });
 		return res;
+	}
+	const early = {};
+	for (const file in FILES) {
+		early[file] = get(file);
+		early[file].catch(() => {}); // reported when the engine asks for it
+	}
+	window.fetch = function (input, init) {
+		const u = typeof input === 'string' ? input : (input.url || String(input));
+		const file = u.split('?')[0].split('/').pop();
+		if (!(file in FILES)) return plainFetch(input, init);
+		const ready = early[file];
+		delete early[file];
+		return ready ? ready.catch(() => get(file)) : get(file);
 	};
+	store.then(async (cache) => {
+		if (!cache) return;
+		for (const k of await caches.keys()) if (k.startsWith('snow-cruiser-') && k !== NAME) caches.delete(k);
+		const keep = Object.keys(FILES).map((f) => new URL(url(f), location.href).href);
+		for (const r of await cache.keys()) if (!keep.includes(r.url)) cache.delete(r);
+	}).catch(() => {});
 })();
 </script>
 <script>
