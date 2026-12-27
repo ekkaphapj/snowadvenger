@@ -1,0 +1,242 @@
+extends Control
+class_name CrewUI
+## Conversation panel, subtitles, companions' condition, ammunition and the sights.
+
+var crew: CrewManager
+var player: PlayerController
+var host: GameUI
+
+var _panel: PanelContainer
+var _title: Label
+var _text: Label
+var _scroll: ScrollContainer
+var _grid: GridContainer
+var _options: Array = []
+var _sub: PanelContainer
+var _sub_lbl: RichTextLabel
+var _sub_left: float = 0.0
+var _hurt: float = 0.0
+var _font: Font
+var _opened: float = 0.0
+
+func _ready() -> void:
+	_font = load("res://assets/fonts/ui_bold.ttf")
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	_sub = PanelContainer.new()
+	_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sub.add_theme_stylebox_override("panel", host._panel_style(Color(0.02, 0.05, 0.09, 0.78), Color(0.55, 0.80, 0.95, 0.35), 10, 12))
+	_sub_lbl = RichTextLabel.new()
+	_sub_lbl.bbcode_enabled = true
+	_sub_lbl.fit_content = true
+	_sub_lbl.scroll_active = false
+	_sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sub_lbl.add_theme_font_override("normal_font", load("res://assets/fonts/ui_regular.ttf"))
+	_sub_lbl.add_theme_font_override("bold_font", _font)
+	_sub.add_child(_sub_lbl)
+	_sub.visible = false
+	add_child(_sub)
+
+	_panel = PanelContainer.new()
+	_panel.add_theme_stylebox_override("panel", host._panel_style(Color(0.04, 0.09, 0.15, 0.95), Color(0.95, 0.78, 0.30, 0.8), 14, 18))
+	_panel.visible = false
+	add_child(_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	_panel.add_child(vb)
+	_title = host._make_label("", 22, Color(1.0, 0.88, 0.45), true)
+	_text = host._make_label("", 18, Color(0.93, 0.96, 1.0))
+	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_title)
+	vb.add_child(_text)
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(_scroll)
+	_grid = GridContainer.new()
+	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_grid.add_theme_constant_override("h_separation", 8)
+	_grid.add_theme_constant_override("v_separation", 8)
+	_scroll.add_child(_grid)
+
+	GameState.panel_requested.connect(open)
+	GameState.chat_line.connect(_on_line)
+	GameState.player_hurt.connect(func(a: float): _hurt = clampf(_hurt + 0.35 + a * 0.012, 0.0, 0.9))
+	GameState.phase_changed.connect(func(_p):
+		close()
+		_sub.visible = false
+		_hurt = 0.0)
+
+func open(title: String, text: String, options: Array) -> void:
+	if GameState.phase != GameState.Phase.PLAYING:
+		return
+	var mob := GameState.mobile_controls_enabled
+	_options = options
+	_title.text = title
+	_text.text = text
+	for c in _grid.get_children():
+		_grid.remove_child(c)
+		c.queue_free()
+	var vs := size
+	var w := minf(vs.x - 28.0, 760.0 if mob else 700.0)
+	_grid.columns = 2 if options.size() > 3 and w > 520.0 else 1
+	var row_h := 54.0 if mob else 44.0
+	for i in range(options.size()):
+		var last := i == options.size() - 1
+		var b := host._make_button(("" if mob else "%d. " % (i + 1)) + str(options[i][0]), Color(0.30, 0.34, 0.40) if last else Color(0.12, 0.38, 0.58), 19 if mob else 16)
+		b.custom_minimum_size = Vector2(0, row_h)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(_pick.bind(i))
+		_grid.add_child(b)
+	var rows := ceili(float(options.size()) / _grid.columns)
+	var room := vs.y - 24.0 - 130.0
+	_scroll.custom_minimum_size = Vector2(0, minf(rows * (row_h + 8.0), room))
+	_text.custom_minimum_size = Vector2(w - 40.0, 0) # a wrapped label needs to know its width
+	_panel.custom_minimum_size = Vector2(w, 0)
+	_panel.size = Vector2(w, 0)
+	_panel.visible = true
+	_opened = Time.get_ticks_msec() * 0.001
+	GameState.ui_modal = true
+	GameState.fire_held = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_place_panel()
+
+func _place_panel() -> void:
+	_panel.size.y = 0.0 # shrink to the contents
+	_panel.position = Vector2((size.x - _panel.size.x) * 0.5, (size.y - _panel.size.y) * (0.5 if GameState.mobile_controls_enabled else 0.72))
+
+func close() -> void:
+	_panel.visible = false
+	GameState.ui_modal = false
+
+func _pick(i: int) -> void:
+	# The tap that opened the panel must not also choose something.
+	if i >= _options.size() or Time.get_ticks_msec() * 0.001 - _opened < 0.18:
+		return
+	var act: Callable = _options[i][1]
+	AudioManager.play_sfx("click")
+	close()
+	act.call()
+	if not GameState.ui_modal and not GameState.mobile_controls_enabled and GameState.phase == GameState.Phase.PLAYING and GameState.player_mode != GameState.PlayerMode.DRIVING:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _input(event: InputEvent) -> void:
+	if not _panel.visible or not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	if event.keycode == KEY_ESCAPE or event.physical_keycode == KEY_T:
+		_pick(_options.size() - 1)
+		get_viewport().set_input_as_handled()
+	elif event.keycode >= KEY_1 and event.keycode <= KEY_9:
+		_pick(event.keycode - KEY_1)
+		get_viewport().set_input_as_handled()
+
+func _on_line(who: String, txt: String, female: bool) -> void:
+	var mob := GameState.mobile_controls_enabled
+	var fs := 20 if mob else 18
+	_sub_lbl.add_theme_font_size_override("normal_font_size", fs)
+	_sub_lbl.add_theme_font_size_override("bold_font_size", fs)
+	_sub_lbl.text = "[b][color=%s]%s:[/color][/b] %s" % ["#ffb3c7" if female else "#9fd8ff", who, txt]
+	_sub_left = clampf(2.6 + txt.length() * 0.065, 3.5, 9.0)
+
+func _process(delta: float) -> void:
+	if GameState.phase != GameState.Phase.PLAYING:
+		if visible:
+			queue_redraw()
+		return
+	_hurt = maxf(0.0, _hurt - delta * 0.9)
+	_sub_left -= delta
+	_sub.visible = _sub_left > 0.0 and not _panel.visible
+	if _sub.visible:
+		var mob := GameState.mobile_controls_enabled
+		var w := minf(size.x - 40.0, 470.0 if mob else 720.0)
+		_sub.custom_minimum_size = Vector2(w, 0)
+		_sub.size = Vector2(w, 0)
+		_sub.position = Vector2((size.x - w) * 0.5, size.y * 0.36 if mob else size.y - 206.0 - _sub.size.y)
+		if mob and size.x < size.y:
+			_sub.position.y = size.y * 0.46
+	if _panel.visible:
+		_place_panel()
+	queue_redraw()
+
+static func chips_rect(i: int) -> Rect2:
+	return Rect2(12.0 + i * 130.0, 152.0, 126.0, 44.0)
+
+func _draw() -> void:
+	if GameState.phase != GameState.Phase.PLAYING or crew == null:
+		return
+	if _hurt > 0.01:
+		# Red creeping in from the edges
+		var c := Color(0.75, 0.02, 0.02, minf(0.8, _hurt))
+		var n := Color(0.75, 0.02, 0.02, _hurt * 0.12)
+		var e := minf(size.x, size.y) * 0.32
+		var a := [Vector2.ZERO, Vector2(size.x, 0), size, Vector2(0, size.y)]
+		var b := [Vector2(e, e), Vector2(size.x - e, e), size - Vector2(e, e), Vector2(e, size.y - e)]
+		for i in 4:
+			var j := (i + 1) % 4
+			draw_polygon(PackedVector2Array([a[i], a[j], b[j], b[i]]), PackedColorArray([c, c, n, n]))
+		draw_rect(Rect2(b[0], b[2] - b[0]), n)
+	var team := crew.team()
+	var mob := GameState.mobile_controls_enabled
+	for i in range(team.size()):
+		_draw_member(team[i], i, mob)
+	if GameState.is_aiming:
+		var m := size * 0.5
+		var col := Color(1.0, 0.25, 0.2) if player.aim_target else Color(1, 1, 1, 0.85)
+		var gap := 9.0 + player._kick * 260.0
+		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+			draw_line(m + d * gap, m + d * (gap + 11.0), col, 3.0)
+		if player.aim_target:
+			var c: Creature = player.aim_target
+			var w := 150.0
+			var p := Vector2(m.x - w * 0.5, m.y - 62.0)
+			draw_string(_font, p + Vector2(0, -6), c.info["name"], HORIZONTAL_ALIGNMENT_CENTER, w, 17, Color(1, 0.9, 0.85))
+			draw_rect(Rect2(p, Vector2(w, 7)), Color(0, 0, 0, 0.6))
+			draw_rect(Rect2(p, Vector2(w * clampf(c.hp / float(c.info["hp"]), 0.0, 1.0), 7)), Color(0.95, 0.25, 0.2))
+	if not mob and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and not GameState.loadout.is_empty():
+		var o := Vector2(size.x - 362.0, size.y - 262.0)
+		for i in range(GameState.loadout.size()):
+			var w: Dictionary = GameState.loadout[i]
+			var on := i == GameState.weapon_slot
+			var r := Rect2(o + Vector2(i * 174.0, 0), Vector2(170, 54))
+			draw_style_box(host._panel_style(Color(0.45, 0.25, 0.05, 0.88) if on else Color(0.05, 0.10, 0.17, 0.80), Color(1.0, 0.8, 0.3) if on else Color(0.35, 0.62, 0.85, 0.4), 10, 8), r)
+			draw_string(_font, r.position + Vector2(12, 21), "%d  %s" % [i + 1, Weapons.DEF[w["id"]]["short"]], HORIZONTAL_ALIGNMENT_LEFT, 150, 15, Color(1, 0.95, 0.8))
+			draw_string(_font, r.position + Vector2(12, 44), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]], HORIZONTAL_ALIGNMENT_LEFT, 150, 18)
+
+func _worst(m: CrewMember) -> String:
+	if m.health < 40.0: return "บาดเจ็บ!"
+	if m.warmth < 32.0: return "หนาวมาก!"
+	if m.hunger < 28.0: return "หิว!"
+	if m.stamina < 24.0: return "เหนื่อยมาก!"
+	return m.activity()
+
+func _draw_member(m: CrewMember, i: int, mob: bool) -> void:
+	var r: Rect2
+	if mob:
+		r = chips_rect(i)
+		if size.x < size.y:
+			r.position.y = 372.0
+	else:
+		r = Rect2(16, 62.0 + i * 88.0, 262, 80)
+		if NetworkManager.is_multiplayer:
+			return
+	var bad := m.health < 40.0 or m.warmth < 32.0
+	draw_style_box(host._panel_style(Color(0.30, 0.05, 0.05, 0.85) if bad else Color(0.05, 0.10, 0.17, 0.80), Color(1.0, 0.4, 0.3) if bad else Color(0.42, 0.74, 0.94, 0.45), 10, 8), r)
+	var bars := [[m.health, Color(0.28, 0.86, 0.48)], [m.warmth, Color(0.32, 0.78, 0.98)], [m.hunger, Color(0.94, 0.58, 0.24)], [m.stamina, Color(0.95, 0.85, 0.22)]]
+	if mob:
+		draw_string(_font, r.position + Vector2(8, 17), "%s  %s" % [str(m.data["name"]).replace("ดร.", ""), _worst(m)], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 14.0, 13)
+		for k in 4:
+			var b := Rect2(r.position + Vector2(8 + k * 28.0, 26), Vector2(25, 9))
+			draw_rect(b, Color(0, 0, 0, 0.55))
+			draw_rect(Rect2(b.position, Vector2(b.size.x * bars[k][0] * 0.01, b.size.y)), bars[k][1])
+	else:
+		draw_string(_font, r.position + Vector2(12, 22), m.data["name"], HORIZONTAL_ALIGNMENT_LEFT, 110, 16, Color(1.0, 0.88, 0.5))
+		draw_string(_font, r.position + Vector2(118, 22), _worst(m), HORIZONTAL_ALIGNMENT_RIGHT, 134, 13, Color(1.0, 0.6, 0.5) if bad else Color(0.75, 0.9, 1.0))
+		var names := ["เลือด", "อุ่น", "อิ่ม", "แรง"]
+		for k in 4:
+			var b := Rect2(r.position + Vector2(48 + (k % 2) * 122.0, 34 + floorf(k / 2.0) * 20.0), Vector2(76, 9))
+			draw_string(_font, b.position + Vector2(-36, 9), names[k], HORIZONTAL_ALIGNMENT_LEFT, 36, 12, Color(0.85, 0.93, 1.0))
+			draw_rect(b, Color(0, 0, 0, 0.55))
+			draw_rect(Rect2(b.position, Vector2(b.size.x * bars[k][0] * 0.01, b.size.y)), bars[k][1])

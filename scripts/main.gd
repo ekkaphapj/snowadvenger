@@ -4,6 +4,8 @@ var world: AntarcticWorld
 var cruiser: SnowCruiser
 var player: PlayerController
 var ui: GameUI
+var crew: CrewManager
+var wildlife: Wildlife
 
 # Live 3D Remote Crewmate Avatars for Co-op Multiplayer (Cloudflare D1!)
 var _remote_avatars: Dictionary = {} # player_id -> { root, anim_player, label, mode, target_pos, target_yaw, in_cruiser }
@@ -42,9 +44,39 @@ func _ready() -> void:
 	player.cruiser_ref = cruiser
 	add_child(player)
 
+	await get_tree().process_frame
+	wildlife = Wildlife.new()
+	wildlife.name = "Wildlife"
+	wildlife.world = world
+	wildlife.cruiser = cruiser
+	wildlife.player = player
+	add_child(wildlife)
+	wildlife.build()
+	await get_tree().process_frame
+	crew = CrewManager.new()
+	crew.name = "Crew"
+	crew.world = world
+	crew.cruiser = cruiser
+	crew.player = player
+	crew.wildlife = wildlife
+	add_child(crew)
+	crew.build()
+	player.crew = crew
+	var combat := Combat.new()
+	combat.name = "Combat"
+	combat.world = world
+	combat.cruiser = cruiser
+	combat.player = player
+	combat.wildlife = wildlife
+	combat.crew = crew
+	add_child(combat)
+	await get_tree().process_frame
+
 	ui = GameUI.new()
 	ui.name = "GameUI"
 	add_child(ui)
+	ui.crew_ui.crew = crew
+	ui.crew_ui.player = player
 
 	world.world_load_progress.connect(ui.set_world_load_progress)
 	ui.set_world_load_progress(1.0 if world.is_world_ready else 0.10, world.is_world_ready)
@@ -86,11 +118,31 @@ func _warm_up_rest() -> void:
 	var om := GameState.DESTINATION_Z
 	var ab: Vector3 = world.abandoned_stations[0]["center"]
 	var wh := world.warehouse_center
+	# People, animals and guns, standing in for the real ones
+	var cast := Node3D.new()
+	add_child(cast)
+	var models: Array[Node] = []
+	for m in crew.members:
+		models.append(m.get_child(0))
+	for k in Wildlife.POOL:
+		for c in wildlife.pool:
+			if c.kind == k:
+				models.append(c.get_child(0))
+				break
+	for i in range(models.size()):
+		var d: Node3D = models[i].duplicate(0)
+		d.position = Vector3(i * 1.5 - 6.8, 0, 0 if i < 6 else -4)
+		cast.add_child(d)
+	var hq := world.hq.global_position
+	var ruin := world.ruins[0].global_position
 	var pass_x := world.get_corridor_center_x(-1400.0)
 	# camera, look-at, show the cruiser interior
 	var views := [
 		[Vector3(3, 4, -32), Vector3(0, 2, -52), false],
 		[Vector3(9, 3, 12), Vector3(0, 2, -4), false],
+		[hq + Vector3(9, 2, 0), hq + Vector3(0, 1.4, 0), false, world.hq],
+		[hq + Vector3(1.6, 2.2, -2.6), hq + Vector3(5, 1, -8), false, world.hq],
+		[hq + Vector3(6, 5.6, 2.4), hq + Vector3(6, 4.6, 9), false, world.hq],
 		[Vector3(0.6, 2.8, 8.6), Vector3(0, 2.4, 0), true],
 		[Vector3(0.2, 5.4, 7.6), Vector3(0, 5.2, -7), true],
 		[Vector3(0, 5.3, -5.7), Vector3(0, 4.6, -12), true],
@@ -100,25 +152,40 @@ func _warm_up_rest() -> void:
 		[ab + Vector3(9, 4, 9), ab, false],
 		[Vector3(world.get_corridor_center_x(-850.0), 14, -790), Vector3(world.get_corridor_center_x(-880.0), 2, -880), false],
 		[Vector3(20, 14, om + 55.0), Vector3(0, 4, om), false],
+		[ruin + Vector3(-24, 5, -6), ruin + Vector3(-6, 4, 0), false],
+		[ruin + Vector3(-7, 5, 0), ruin + Vector3(4, 4.6, 0), false, world.ruins[0]],
+		[ruin + Vector3(-4.5, 1.9, -2.4), ruin + Vector3(-5, 1, -8), false, world.ruins[0]],
 	]
 	for i in range(views.size()):
-		# Unhurried on the menu; if the player has already pressed start, get it over with.
-		if GameState.phase == GameState.Phase.TITLE:
-			await get_tree().create_timer(0.35).timeout
+		# Unhurried on the menu and, if play has already begun, still one at a time.
+		# (The research centre comes early in the list: it is the first place anyone walks into.)
+		await get_tree().create_timer(0.35).timeout
 		var v: Array = views[i]
 		cam.global_position = v[0]
 		cam.look_at(v[1])
 		if not v[2] and i != 1: # not where the title camera could see them
 			samples.global_position = v[0] + (v[1] - v[0]).normalized() * 6.0
 		cruiser.warm_up_interior = v[2]
+		world.warm_up_building = v[3] if v.size() > 3 else null
+		cast.visible = i in [0, 2, 15]
+		if cast.visible:
+			cast.global_position = v[0] + (v[1] - v[0]).normalized() * 9.0 - Vector3(0, 1.4, 0)
 		await get_tree().process_frame
+		if v.size() > 3: # the lamps come on a moment later
+			await get_tree().process_frame
+			await get_tree().process_frame
 		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		await RenderingServer.frame_post_draw
 	cruiser.warm_up_interior = false
+	world.warm_up_building = null
+	cast.queue_free()
 	samples.queue_free()
 	vp.queue_free()
 
 func _reset_entities_to_alpha() -> void:
+	if world.is_world_ready:
+		wildlife.reset()
+		crew.reset()
 	var start_y := world.get_terrain_height(0.0, 0.0)
 	cruiser.reset_to_start(Vector3(0.0, start_y, 0.0))
 	player.reset_to_station_alpha()

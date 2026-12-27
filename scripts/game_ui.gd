@@ -63,6 +63,7 @@ var _lbl_interact_main: Label
 var _lbl_interact_sub: Label
 var _js_ui: JavaScriptObject   # HTML forms in web/shell.html (real inputs, so phone keyboards open)
 var _js_action: JavaScriptObject
+var crew_ui: CrewUI
 var _title_card: PanelContainer
 var _top_panel: PanelContainer
 var _carry_banner: PanelContainer
@@ -789,6 +790,9 @@ func _build_hud() -> void:
 	_mobile_controls.name = "MobileControls"
 	_mobile_controls.prompt_banner = _interact_banner
 	add_child(_mobile_controls)
+	crew_ui = CrewUI.new()
+	crew_ui.host = self
+	add_child(crew_ui)
 	_apply_mobile_layout()
 
 func _refresh_coop_hud() -> void:
@@ -931,11 +935,13 @@ func _update_end_stats() -> void:
 	_end_stats.text = (
 		"ระยะทางขับขี่รวม: %.0f เมตร  |  เวลาเดินทาง: %02d:%02d\n" +
 		"ฝ่าพายุหิมะ: %d ครั้ง  |  หลบหิมะถล่ม: %d ครั้ง\n" +
-		"เก็บจุดเสบียง: %d จุด  |  ซ่อมแซมรถ: %d ครั้ง"
+		"เก็บจุดเสบียง: %d จุด  |  ซ่อมแซมรถ: %d ครั้ง\n" +
+		"จัดการสัตว์ร้าย: %d ตัว  |  เพื่อนร่วมทีมที่สูญเสีย: %d คน"
 	) % [
 		GameState.distance_traveled, mins, secs,
 		GameState.storms_survived, GameState.avalanches_dodged,
-		GameState.caches_scavenged, GameState.repairs_made
+		GameState.caches_scavenged, GameState.repairs_made,
+		GameState.creatures_killed, GameState.crew_lost
 	]
 
 func _on_avalanche_warning(active: bool) -> void:
@@ -1008,6 +1014,11 @@ func _process(delta: float) -> void:
 
 func _update_hud() -> void:
 	_crosshair.visible = (GameState.player_mode != GameState.PlayerMode.DRIVING)
+	if GameState.mobile_controls_enabled and get_viewport().get_visible_rect().size.x > get_viewport().get_visible_rect().size.y:
+		# Leave room for the companions above the small radar.
+		var crowded := crew_ui.crew != null and not crew_ui.crew.team().is_empty()
+		_hud_radar_panel.position.y = 200.0 if crowded else 152.0
+		_hud_radar_panel.scale = Vector2.ONE * (0.42 if crowded else 0.58)
 	_lbl_location.text = "ตำแหน่ง: " + GameState.current_room_name
 	_lbl_distance.text = "Station Omega อีก %.0f ม. (%.0f%%)" % [
 		GameState.distance_remaining,
@@ -1056,7 +1067,7 @@ func _update_hud() -> void:
 
 	_carry_banner.visible = (GameState.carrying_type != "")
 	if _carry_banner.visible:
-		_lbl_carry.text = "กำลังถือ: %s — เดินขึ้นรถไปวางที่ 'ห้องเก็บเสบียง' ท้ายรถ" % GameState.carrying_label
+		_lbl_carry.text = "กำลังถือ: %s — เดินขึ้นรถไปวางที่ 'ห้องเก็บเสบียง' ท้ายรถ (G วางลงพื้น)" % GameState.carrying_label
 
 	var cam_str := "มุมมองบุคคลที่ 1 (1st-Person)" if GameState.camera_view == GameState.CameraView.FIRST_PERSON else "มุมมองบุคคลที่ 3 (3rd-Person)"
 	if GameState.player_mode == GameState.PlayerMode.DRIVING:
@@ -1069,11 +1080,11 @@ func _update_hud() -> void:
 	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
 		_lbl_mode_title.text = "เดินสำรวจรถ Snow Cruiser (2 ชั้น)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดินขึ้นลงบันได | E: เปิด-ปิดประตูทุกห้อง/โต้ตอบ\nชั้น 1: เครื่อง/ครัว/แล็บ/เสบียง+ยาง | ชั้น 2: ขับรถ/แผนที่/นั่งเล่น/นอน"
+		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: เปิด-ปิดประตูรถ | T: สั่งงานทีม\nชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/นั่งเล่น/นอน"
 	else:
 		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดิน | Shift: วิ่ง | E: เปิดประตู/หยิบเสบียง/ขึ้นรถ\nคลิกซ้ายเพื่อหมุนกล้องด้วยเมาส์ | Esc ปลดล็อกเมาส์"
+		_lbl_controls_hint.text = "WASD: เดิน | Shift: วิ่ง | E: โต้ตอบ/คุย/หยิบ | C: ประตูรถ | T: ทีม\nคลิกซ้าย: ยิง | Q: สลับปืน | R: บรรจุกระสุน | G: วางของ"
 
 	if _avalanche_banner.visible:
 		_avalanche_banner.modulate.a = 0.7 + 0.3 * sin(Time.get_ticks_msec() * 0.015)

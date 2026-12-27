@@ -19,6 +19,15 @@ signal touch_lights_pressed
 signal mobile_controls_toggled(enabled: bool)
 signal request_restart
 signal request_sleep_skip(hours: float)
+signal panel_requested(title: String, text: String, options: Array) # options: [label, Callable, enabled]
+signal chat_line(speaker: String, text: String, female: bool)
+signal player_hurt(amount: float)
+signal shot_fired(at: Vector3)
+signal touch_door_pressed
+signal touch_team_pressed
+signal touch_drop_pressed
+signal touch_reload_pressed
+signal touch_weapon_pressed
 
 const DESTINATION_Z: float = -2400.0
 const MAX_CARGO_KG: float = 2500.0
@@ -40,6 +49,25 @@ var spare_parts: int = 3
 var spare_tires: int = 1
 var medkits: int = 1
 var flares: int = 2
+
+# Weapons. The player carries up to two; the rest hang in the cruiser's gun locker.
+const MAX_LOADOUT := 2
+var loadout: Array[Dictionary] = []      # {id, mag}
+var weapon_slot: int = -1                # -1 = holstered
+var ammo_carried: Dictionary = {}
+var locker_weapons: Array[Dictionary] = []
+var locker_ammo: Dictionary = {}
+var armory: Dictionary = {}             # what is left on the racks at the research centre
+var fire_held: bool = false              # touch fire button
+var is_aiming: bool = false
+var creatures_killed: int = 0
+var crew_lost: int = 0
+var npc_driving: bool = false
+var in_hq: bool = false                  # warm and safe
+var in_ruin: bool = false                # out of the wind, but cold and dark
+var ui_modal: bool = false               # a dialogue or menu is open
+var hurt_by: String = ""
+var _hurt_recent: float = 0.0
 
 # Carried item in hands
 var carrying_type: String = ""
@@ -147,7 +175,8 @@ func get_current_weight_kg() -> float:
 		spare_parts * 30.0 +
 		spare_tires * 190.0 +
 		medkits * 25.0 +
-		flares * 15.0
+		flares * 15.0 +
+		locker_weapons.size() * 5.0
 	)
 
 func get_weight_ratio() -> float:
@@ -187,6 +216,8 @@ func start_new_expedition() -> void:
 	carrying_type = ""
 	carrying_label = ""
 	carrying_amount = 0.0
+	npc_driving = false
+	ui_modal = false
 
 	hull_integrity = 100.0
 	engine_integrity = 100.0
@@ -199,6 +230,22 @@ func start_new_expedition() -> void:
 	_warn_stamina_cd = 0.0
 	_warn_hunger_cd = 0.0
 	_warn_warmth_cd = 0.0
+
+	loadout.clear()
+	weapon_slot = -1
+	ammo_carried = {"9mm": 0, "12g": 0, "308": 0, "556": 0}
+	locker_weapons.clear()
+	locker_ammo = {"9mm": 24, "12g": 0, "308": 0, "556": 0}
+	locker_weapons.append({"id": "pistol", "mag": 12})
+	armory = {"pistol": 3, "shotgun": 2, "rifle": 2, "carbine": 2}
+	fire_held = false
+	is_aiming = false
+	creatures_killed = 0
+	crew_lost = 0
+	in_hq = false
+	in_ruin = false
+	hurt_by = ""
+	_hurt_recent = 0.0
 
 	heater_level = 1
 	headlights_on = true
@@ -229,7 +276,7 @@ func start_new_expedition() -> void:
 	mode_switch_lock_until_ms = 0
 	set_player_mode(PlayerMode.ON_FOOT_OUTSIDE)
 	set_phase(Phase.PLAYING)
-	notify("ยินดีต้อนรับสู่ศูนย์วิจัย Alpha! ขนเสบียงจากโรงเก็บเสบียงแล้วขึ้นรถขับสู่ Station Omega (ดูทิศบนจอเรดาร์)", "info")
+	notify("ยินดีต้อนรับสู่ศูนย์วิจัย Alpha! เข้าไปในตึกศูนย์วิจัยเพื่อชวนเพื่อนร่วมทีมและหยิบอาวุธ แล้วขนเสบียงขึ้นรถไป Station Omega", "info")
 
 func notify(text: String, kind: String = "info") -> void:
 	notification_added.emit(text, kind)
@@ -261,49 +308,42 @@ func pickup_supply(item_type: String, label: String, amount: float) -> bool:
 	notify("หยิบ %s แล้ว! เดินเปิดประตูขึ้นรถ Snow Cruiser แล้ววางที่ 'ห้องเก็บเสบียง'" % label, "good")
 	return true
 
-func deposit_carried_supply() -> bool:
-	if carrying_type == "":
+func store_supply(type: String, amount: float) -> bool:
+	# Puts something into the cruiser's hold. Also used by the crew.
+	var per_kg := {"fuel": 3.5, "food": 22.0, "parts": 30.0, "tire": 190.0, "medkit": 25.0, "flare": 15.0, "weapon": 5.0, "ammo": 0.0}
+	var kind := type.get_slice(":", 0)
+	var id := type.get_slice(":", 1)
+	if get_current_weight_kg() + amount * float(per_kg[kind]) > MAX_CARGO_KG:
+		notify("รถบรรทุกหนักเกินพิกัด 2,500 กก. แล้ว!", "warn")
 		return false
-	var added_w := 0.0
-	match carrying_type:
-		"fuel": added_w = carrying_amount * 3.5
-		"food": added_w = carrying_amount * 22.0
-		"parts": added_w = carrying_amount * 30.0
-		"tire": added_w = 190.0
-		"medkit": added_w = carrying_amount * 25.0
-		"flare": added_w = carrying_amount * 15.0
-
-	if get_current_weight_kg() + added_w > MAX_CARGO_KG:
-		notify("รถบรรทุกหนักเกินพิกัด 2,500 กก. แล้ว! ไม่สามารถเพิ่ม %s ได้" % carrying_label, "warn")
-		return false
-
-	match carrying_type:
+	match kind:
 		"fuel":
-			var space_main := MAX_FUEL_TANK - fuel
-			var to_main := minf(space_main, carrying_amount)
+			var to_main := minf(MAX_FUEL_TANK - fuel, amount)
 			fuel += to_main
-			reserve_fuel += maxf(0.0, carrying_amount - to_main)
-		"food":
-			food += int(carrying_amount)
-		"parts":
-			spare_parts += int(carrying_amount)
+			reserve_fuel += maxf(0.0, amount - to_main)
+		"food": food += int(amount)
+		"parts": spare_parts += int(amount)
+		"medkit": medkits += int(amount)
+		"flare": flares += int(amount)
+		"weapon": locker_weapons.append({"id": id, "mag": int(Weapons.DEF[id]["mag"])})
+		"ammo": locker_ammo[id] = int(locker_ammo.get(id, 0)) + int(amount)
 		"tire":
 			if spare_tires >= 2:
 				notify("ช่องเก็บยางอะไหล่ท้ายรถเต็มแล้ว (สูงสุด 2 เส้น)", "warn")
 				return false
 			spare_tires += 1
-		"medkit":
-			medkits += int(carrying_amount)
-		"flare":
-			flares += int(carrying_amount)
+	AudioManager.play_sfx("scavenge")
+	return true
 
+func deposit_carried_supply() -> bool:
+	if carrying_type == "" or not store_supply(carrying_type, carrying_amount):
+		return false
 	var deposited := carrying_label
 	var dep_type := carrying_type
 	var dep_amt := carrying_amount
 	carrying_type = ""
 	carrying_label = ""
 	carrying_amount = 0.0
-	AudioManager.play_sfx("scavenge")
 	if NetworkManager.is_multiplayer:
 		NetworkManager.mark_local_override("supplies")
 		var pl: Dictionary = {"label": deposited}
@@ -359,13 +399,18 @@ func update_survival(delta: float) -> void:
 	cabin_temp = lerpf(cabin_temp, target_cabin_temp, delta * 0.35)
 
 	var near_alpha := player_world_pos.length() < 55.0
-	var outdoors_exposed := (player_mode == PlayerMode.ON_FOOT_OUTSIDE and not is_in_warehouse and not is_in_abandoned_station)
+	var outdoors_exposed := (player_mode == PlayerMode.ON_FOOT_OUTSIDE and not is_in_warehouse and not is_in_abandoned_station and not in_hq and not in_ruin)
+	_hurt_recent = maxf(0.0, _hurt_recent - delta)
 
 	# Ambient temperature felt by explorer
 	var felt_temp := cabin_temp
 	if player_mode == PlayerMode.ON_FOOT_OUTSIDE:
-		if is_in_warehouse:
+		if in_hq:
+			felt_temp = 21.0
+		elif is_in_warehouse:
 			felt_temp = 15.0
+		elif in_ruin:
+			felt_temp = maxf(outside_temp + 24.0, 1.0)
 		elif is_in_abandoned_station:
 			felt_temp = maxf(outside_temp + 18.0, -4.0) # Sheltered out of the freezing wind
 		elif near_alpha:
@@ -388,9 +433,11 @@ func update_survival(delta: float) -> void:
 		if near_alpha:
 			energy_drain = 0.85
 		else:
-			energy_drain = 3.2 + storm_intensity * 4.2
-	elif is_in_abandoned_station:
-		energy_drain = 0.55
+			energy_drain = 1.3 + storm_intensity * 2.6
+	elif is_in_abandoned_station or in_ruin:
+		energy_drain = 0.55 if not in_ruin else 0.30
+	elif in_hq:
+		energy_drain = 0.03
 	elif player_mode == PlayerMode.DRIVING:
 		energy_drain = 0.32 if absf(current_speed_kmh) > 3.0 else 0.10
 	elif player_mode == PlayerMode.ON_FOOT_IN_CRUISER:
@@ -432,10 +479,12 @@ func update_survival(delta: float) -> void:
 
 	if hp_drain > 0.0:
 		crew_health = maxf(0.0, crew_health - hp_drain * delta)
-	elif crew_warmth > 60.0 and crew_hunger > 50.0 and crew_stamina > 30.0:
+	elif crew_health > 0.0 and crew_warmth > 60.0 and crew_hunger > 50.0 and crew_stamina > 30.0:
 		crew_health = minf(100.0, crew_health + 0.22 * delta)
 
-	if crew_health <= 0.0:
+	if crew_health <= 0.0 and _hurt_recent > 0.0:
+		trigger_game_over("คุณถูก%sทำร้ายจนเสียชีวิต (พกปืนและชวนเพื่อนไปด้วยจะปลอดภัยกว่า)" % hurt_by)
+	elif crew_health <= 0.0:
 		if crew_stamina <= 1.0 and outdoors_exposed:
 			trigger_game_over("คุณอยู่ด้านนอกรถนานเกินไปจนพลังงานหมดและหนาวแข็งเสียชีวิตกลางหิมะ!")
 		elif crew_stamina <= 1.0:
@@ -571,7 +620,7 @@ func use_medkit() -> bool:
 
 func sleep_in_quarters() -> bool:
 	# In Co-op Multiplayer, crewmates can sleep in bunks WHILE another player keeps driving!
-	if not NetworkManager.is_multiplayer and absf(current_speed_kmh) > 3.0:
+	if not NetworkManager.is_multiplayer and not npc_driving and absf(current_speed_kmh) > 3.0:
 		notify("กรุณาจอดรถให้สนิทก่อนนอนพักผ่อน!", "warn")
 		return false
 	var sleep_fuel := float(max(heater_level, 1)) * (1.5 if NetworkManager.is_multiplayer else 4.0)
@@ -595,6 +644,42 @@ func sleep_in_quarters() -> bool:
 		notify("นอนหลับพักผ่อนในห้องนอน 3 ชั่วโมงแล้ว! (+68% พลังงาน, +22% สุขภาพ)", "good")
 	interior_action_performed.emit("sleep")
 	return true
+
+func hurt(amount: float, by: String) -> void:
+	if phase != Phase.PLAYING:
+		return
+	hurt_by = by
+	_hurt_recent = 6.0
+	crew_health = maxf(0.0, crew_health - amount)
+	AudioManager.play_sfx("hurt")
+	player_hurt.emit(amount)
+
+# === WEAPONS ===
+func active_weapon() -> Dictionary:
+	return loadout[weapon_slot] if weapon_slot >= 0 and weapon_slot < loadout.size() else {}
+
+func give_weapon(id: String, mag: int) -> bool:
+	if loadout.size() >= MAX_LOADOUT:
+		notify("พกปืนได้สูงสุด 2 กระบอก เก็บกระบอกเดิมที่ตู้ปืนก่อน", "warn")
+		return false
+	loadout.append({"id": id, "mag": mag})
+	weapon_slot = loadout.size() - 1
+	AudioManager.play_sfx("reload")
+	return true
+
+func add_ammo(id: String, amount: int) -> int:
+	# Returns what did not fit in the pouches.
+	var room: int = int(Weapons.AMMO[id]["carry"]) - int(ammo_carried.get(id, 0))
+	var take := clampi(amount, 0, maxi(room, 0))
+	ammo_carried[id] = int(ammo_carried.get(id, 0)) + take
+	return amount - take
+
+func next_weapon() -> void:
+	if loadout.is_empty():
+		notify("ยังไม่มีปืนติดตัว หยิบได้จากห้องเก็บอาวุธในศูนย์วิจัย หรือตู้ปืนท้ายรถ", "info")
+		return
+	weapon_slot = weapon_slot + 1 if weapon_slot + 1 < loadout.size() else -1
+	AudioManager.play_sfx("click")
 
 func cycle_heater() -> void:
 	heater_level = (heater_level + 1) % 4

@@ -26,6 +26,19 @@ var _lmb_held: bool = false
 var _rmb_held: bool = false
 var _current_interact: Dictionary = {}
 
+# Weapons
+var crew: CrewManager
+var _pose: ArmPose
+var _guns: Dictionary = {}       # id -> model in the hands
+var _view_guns: Dictionary = {}  # id -> model in front of the first-person camera
+var _view_root: Node3D
+var _cool: float = 0.0
+var _reload_left: float = 0.0
+var _trigger_ready: bool = true
+var _kick: float = 0.0
+var _combat_time: float = 0.0    # keeps the body turned towards the aim for a moment
+var aim_target: Creature = null
+
 func _ready() -> void:
 	_build_realistic_human()
 	_build_camera()
@@ -34,6 +47,12 @@ func _ready() -> void:
 	GameState.phase_changed.connect(_on_phase_changed)
 	GameState.touch_interact_pressed.connect(_on_touch_interact)
 	GameState.touch_lights_pressed.connect(_on_touch_lights)
+	GameState.touch_door_pressed.connect(toggle_cruiser_door)
+	GameState.touch_team_pressed.connect(func():
+		if crew: crew.team_menu())
+	GameState.touch_reload_pressed.connect(reload)
+	GameState.touch_drop_pressed.connect(drop_carried)
+	GameState.touch_weapon_pressed.connect(GameState.next_weapon)
 
 func _find_anim_player(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
@@ -96,6 +115,33 @@ func _build_realistic_human() -> void:
 		inst.visible = false
 		carried_root.add_child(inst)
 		carried_props[k] = inst
+	for k in [["flare", "ammo_box", 1.2], ["ammo", "ammo_box", 1.5], ["weapon", "ammo_box", 1.9]]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = load("res://assets/props/%s.res" % k[1])
+		mi.scale = Vector3.ONE * float(k[2])
+		mi.visible = false
+		carried_root.add_child(mi)
+		carried_props[k[0]] = mi
+
+	var sks := body_root.find_children("*", "Skeleton3D", true, false)
+	if not sks.is_empty():
+		_pose = ArmPose.new()
+		sks[0].add_child(_pose)
+		var names: Array = []
+		for side in ["Right", "Left"]:
+			var row: Array = []
+			for part in ["Arm", "ForeArm", "Hand"]:
+				for i in range(sks[0].get_bone_count()):
+					if str(sks[0].get_bone_name(i)).ends_with(side + part):
+						row.append(sks[0].get_bone_name(i))
+						break
+			names.append(row)
+		_pose.setup(names, body_root)
+		_pose.poles = [Vector3(0.55, -1.0, 0.25), Vector3(-0.55, -1.0, 0.25)] # this model looks towards -z
+	for id in Weapons.ORDER:
+		_guns[id] = Weapons.make_model(id)
+		_guns[id].visible = false
+		body_root.add_child(_guns[id])
 
 func _build_camera() -> void:
 	camera = Camera3D.new()
@@ -114,13 +160,24 @@ func _build_camera() -> void:
 	headlamp.light_volumetric_fog_energy = 2.0
 	camera.add_child(headlamp)
 
+	_view_root = Node3D.new()
+	camera.add_child(_view_root)
+	_view_root.scale = Vector3.ONE * 0.72
+	for id in Weapons.ORDER:
+		_view_guns[id] = Weapons.make_model(id)
+		_view_guns[id].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_view_guns[id].visible = false
+		_view_root.add_child(_view_guns[id])
+
 func reset_to_station_alpha() -> void:
-	var sx := 7.4
-	var sz := 1.0
+	var sx := -7.1 # between the cruiser and the research centre
+	var sz := 3.4
 	var sy := world_ref.get_terrain_height(sx, sz) if world_ref else 0.0
 	global_position = Vector3(sx, sy, sz)
-	yaw = -PI * 0.5
-	pitch = -0.05
+	yaw = PI * 0.5
+	pitch = -0.02
+	_reload_left = 0.0
+	_cool = 0.0
 	cruiser_local_pos = cruiser_ref.get_interior_entry_local_pos() if cruiser_ref else Vector3(0.5, 1.28, 0.1)
 	_update_visibility()
 
@@ -177,7 +234,8 @@ func _on_touch_lights() -> void:
 	GameState.toggle_headlights()
 
 func _input(event: InputEvent) -> void:
-	if GameState.phase != GameState.Phase.PLAYING:
+	if GameState.phase != GameState.Phase.PLAYING or GameState.ui_modal:
+		_lmb_held = false
 		return
 	if GameState.player_mode == GameState.PlayerMode.DRIVING:
 		_lmb_held = false
@@ -193,6 +251,7 @@ func _input(event: InputEvent) -> void:
 				# Ignore clicks on top-left touch toggle button
 				if not (mb.position.x < 210.0 and mb.position.y < 62.0):
 					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+					_trigger_ready = false # this click only grabs the mouse
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			_rmb_held = mb.pressed
 	elif event is InputEventMouseMotion:
@@ -202,8 +261,21 @@ func _input(event: InputEvent) -> void:
 			pitch = clampf(pitch - mm.relative.y * 0.0036, deg_to_rad(-65.0), deg_to_rad(58.0))
 
 func _unhandled_input(event: InputEvent) -> void:
-	if GameState.phase != GameState.Phase.PLAYING:
+	if GameState.phase != GameState.Phase.PLAYING or GameState.ui_modal:
 		return
+
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_C: toggle_cruiser_door()
+			KEY_T: crew.team_menu()
+			KEY_R: reload()
+			KEY_Q: GameState.next_weapon()
+			KEY_1, KEY_2:
+				var slot: int = 0 if event.physical_keycode == KEY_1 else 1
+				if slot < GameState.loadout.size():
+					GameState.weapon_slot = -1 if GameState.weapon_slot == slot else slot
+					AudioManager.play_sfx("click")
+			KEY_G: drop_carried()
 
 	if event.is_action_pressed("toggle_view"):
 		GameState.toggle_camera_view()
@@ -238,12 +310,14 @@ func _process(delta: float) -> void:
 			GameState.phase == GameState.Phase.PLAYING and
 			GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and
 			not GameState.is_in_warehouse and
+			not GameState.in_hq and
 			GameState.headlights_on and
-			need_headlamp
+			(need_headlamp or GameState.in_ruin)
 		)
 
 	for k in carried_props:
-		carried_props[k].visible = (k == GameState.carrying_type)
+		carried_props[k].visible = (k == GameState.carrying_type.get_slice(":", 0))
+	_update_weapon(delta)
 
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		var tlook := GameState.consume_touch_look()
@@ -277,7 +351,257 @@ func _process(delta: float) -> void:
 			"is_sleeping": NetworkManager.is_local_sleeping
 		}
 
+func toggle_cruiser_door() -> void:
+	if GameState.phase != GameState.Phase.PLAYING:
+		return
+	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and global_position.distance_to(cruiser_ref.get_exterior_door_world_pos()) > 7.0:
+		GameState.notify("อยู่ไกลจากประตูรถเกินไป", "warn")
+		return
+	if not GameState.cruiser_door_open and absf(GameState.current_speed_kmh) > 6.0:
+		GameState.notify("จอดรถก่อนจึงเปิดประตูได้", "warn")
+		return
+	if GameState.cruiser_door_open:
+		AudioManager.play_sfx("door_slam", -6.0)
+	if crew:
+		crew.door_by_crew = false
+	cruiser_ref.toggle_door()
+
+# ------------------------------------------------------------------ weapons
+func _can_fight() -> bool:
+	return GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and not GameState.ui_modal
+
+func reload() -> void:
+	var w := GameState.active_weapon()
+	if w.is_empty() or _reload_left > 0.0 or not _can_fight():
+		return
+	var d: Dictionary = Weapons.DEF[w["id"]]
+	if int(w["mag"]) >= int(d["mag"]):
+		return
+	if int(GameState.ammo_carried.get(d["ammo"], 0)) <= 0:
+		GameState.notify("%sหมดแล้ว! เติมได้ที่ตู้ปืนในรถหรือห้องเก็บอาวุธ" % Weapons.AMMO[d["ammo"]]["name"], "warn")
+		return
+	_reload_left = d["reload"]
+	AudioManager.play_sfx("reload")
+
+func _update_weapon(delta: float) -> void:
+	_cool = maxf(0.0, _cool - delta)
+	_kick = lerpf(_kick, 0.0, minf(1.0, delta * 9.0))
+	_combat_time = maxf(0.0, _combat_time - delta)
+	var w := GameState.active_weapon()
+	var ready := _can_fight() and not w.is_empty() and GameState.carrying_type == ""
+	var first := GameState.camera_view == GameState.CameraView.FIRST_PERSON
+	GameState.is_aiming = ready
+	for id in Weapons.ORDER:
+		_view_guns[id].visible = ready and first and w.get("id", "") == id
+		_guns[id].visible = ready and not first and w.get("id", "") == id
+	var trigger := (_lmb_held and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) or GameState.fire_held
+	if not trigger:
+		_trigger_ready = true
+	if _pose:
+		_pose.want = 1.0 if GameState.carrying_type != "" or (ready and not first) else 0.0
+	if GameState.carrying_type != "":
+		if _pose:
+			_pose.right = Vector3(0.24, 1.08, -0.42)
+			_pose.left = Vector3(-0.24, 1.08, -0.42)
+		if trigger and _trigger_ready and _can_fight() and not GameState.loadout.is_empty() and combat_near():
+			_trigger_ready = false
+			drop_carried()
+			if GameState.weapon_slot < 0:
+				GameState.weapon_slot = 0
+	if not ready:
+		_reload_left = 0.0
+		aim_target = null
+		return
+
+	var d: Dictionary = Weapons.DEF[w["id"]]
+	if _reload_left > 0.0:
+		_reload_left -= delta
+		if _reload_left <= 0.0:
+			var need: int = int(d["mag"]) - int(w["mag"])
+			var take := mini(need, int(GameState.ammo_carried[d["ammo"]]))
+			GameState.ammo_carried[d["ammo"]] -= take
+			w["mag"] = int(w["mag"]) + take
+	# Raised when shooting, held low otherwise
+	var dip := 0.0
+	if _reload_left > 0.0:
+		dip = sin(clampf(1.0 - _reload_left / float(d["reload"]), 0.0, 1.0) * PI)
+	_view_root.position = Vector3(0.19, -0.20 - dip * 0.16, -0.36 + _kick * 1.6)
+	_view_root.rotation = Vector3(_kick * 1.4 - dip * 0.7, 0.02, dip * 0.4)
+	if _pose and not first:
+		var up := _combat_time > 0.0 or _reload_left > 0.0
+		var dir := Vector3(0, sin(pitch), -cos(pitch)) if up else Vector3(-0.60, -0.40, -0.70).normalized()
+		var grip := (Vector3(0.12, 1.38, -0.36) if d["two"] else Vector3(0.05, 1.42, -0.50)) if up else Vector3(0.20, 1.08, -0.28)
+		grip.z += _kick * 1.2
+		_pose.right = grip
+		_pose.left = grip + dir * (0.34 if d["two"] else 0.02) + (Vector3.ZERO if d["two"] else Vector3(-0.05, -0.03, 0))
+		_guns[w["id"]].transform = Transform3D(Basis.looking_at(dir, Vector3.UP), grip)
+
+	var fwd := -camera.global_basis.z
+	var head := global_position + Vector3(0, 1.55, 0)
+	var eye := camera.global_position + fwd * maxf(0.0, (head - camera.global_position).dot(fwd))
+	aim_target = _find_target(eye, fwd, float(d["range"]))
+	if trigger and _reload_left <= 0.0 and _cool <= 0.0 and (_trigger_ready or d["auto"]):
+		_trigger_ready = false
+		_combat_time = 2.0
+		if int(w["mag"]) <= 0:
+			AudioManager.play_sfx("dry")
+			_cool = 0.35
+			reload()
+			return
+		w["mag"] = int(w["mag"]) - 1
+		_cool = d["rate"]
+		var aim := fwd
+		if aim_target and GameState.mobile_controls_enabled:
+			aim = (aim_target.centre() - eye).normalized()
+		var gun: Node3D = _view_guns[w["id"]] if first else _guns[w["id"]]
+		var muzzle := gun.global_transform * (d["muzzle"] as Vector3)
+		if first:
+			muzzle = camera.global_transform * (_view_root.position + (d["muzzle"] as Vector3) * 0.72)
+		Combat.I.fire(w["id"], eye, aim, muzzle, self)
+		_kick = float(d["kick"])
+		pitch = clampf(pitch + float(d["kick"]) * 0.7, deg_to_rad(-65.0), deg_to_rad(58.0))
+		yaw += randf_range(-0.3, 0.3) * float(d["kick"])
+		if int(w["mag"]) <= 0:
+			reload()
+
+func combat_near() -> bool:
+	for c in Combat.I.wildlife.alive():
+		if c.global_position.distance_to(global_position) < 30.0:
+			return true
+	return false
+
+func _find_target(eye: Vector3, fwd: Vector3, far: float) -> Creature:
+	# On a touch screen shots bend towards an animal near the middle of the view.
+	var best: Creature = null
+	var limit := deg_to_rad(11.0 if GameState.mobile_controls_enabled else 2.0)
+	for c in Combat.I.wildlife.alive():
+		var to := c.centre() - eye
+		var dist := to.length()
+		if dist > far:
+			continue
+		var off := maxf(0.0, fwd.angle_to(to) - atan2(0.6, dist))
+		if off < limit and world_ref.trace(eye, c.centre()) > 0.93:
+			limit = off
+			best = c
+	return best
+
+func drop_carried() -> void:
+	if GameState.carrying_type == "" or GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		return
+	var at := global_position + Vector3(-sin(yaw), 0, -cos(yaw)) * 0.7
+	at = world_ref.resolve_people(global_position, at)
+	at.y = world_ref.get_floor_height_for_player(at)
+	world_ref.drop_item(GameState.carrying_type, GameState.carrying_label, GameState.carrying_amount, at)
+	GameState.carrying_type = ""
+	GameState.carrying_label = ""
+	GameState.carrying_amount = 0.0
+	AudioManager.play_sfx("impact", -14.0)
+
+func _pick_loot(type: String, label: String, amount: float) -> bool:
+	# Ammunition goes into the pouches and a gun over the shoulder; everything else is carried in the hands.
+	var kind := type.get_slice(":", 0)
+	var id := type.get_slice(":", 1)
+	if kind == "ammo":
+		var left := GameState.add_ammo(id, int(amount))
+		if left < int(amount):
+			AudioManager.play_sfx("reload", -4.0)
+			GameState.notify("เก็บ %s +%d" % [label, int(amount) - left], "good")
+			if left > 0 and GameState.carrying_type == "":
+				GameState.pickup_supply(type, label, left)
+			return true
+	elif kind == "weapon" and GameState.loadout.size() < GameState.MAX_LOADOUT:
+		GameState.notify("ได้ %s แล้ว! [คลิกซ้าย] ยิง  [R] บรรจุกระสุน  [Q] สลับปืน" % label, "good")
+		return GameState.give_weapon(id, int(Weapons.DEF[id]["mag"]))
+	return GameState.pickup_supply(type, label, amount)
+
+func armory_menu() -> void:
+	var opt: Array = []
+	for id in Weapons.ORDER:
+		if int(GameState.armory[id]) > 0:
+			opt.append(["พก %s (เหลือ %d)" % [Weapons.DEF[id]["name"], GameState.armory[id]], func():
+				if GameState.give_weapon(id, int(Weapons.DEF[id]["mag"])):
+					GameState.armory[id] -= 1
+					var a: String = Weapons.DEF[id]["ammo"]
+					GameState.add_ammo(a, int(Weapons.AMMO[a]["box"]))
+					GameState.notify("พก %s แล้ว! [คลิกซ้าย] ยิง  [R] บรรจุกระสุน  [Q] สลับปืน" % Weapons.DEF[id]["name"], "good")
+				armory_menu()])
+	if not GameState.loadout.is_empty():
+		opt.append(["เติมกระสุนให้เต็มกระเป๋า", func():
+			for w in GameState.loadout:
+				GameState.add_ammo(Weapons.DEF[w["id"]]["ammo"], 999)
+			AudioManager.play_sfx("reload")
+			armory_menu()])
+	opt.append(["ยกปืนหรือลังกระสุนไปไว้ในรถ", _armory_carry_menu])
+	opt.append(["ปิด", func(): pass])
+	GameState.panel_requested.emit("ห้องเก็บอาวุธ", "พกติดตัวได้ 2 กระบอก ที่เหลือยกไปเก็บในตู้ปืนของรถ เพื่อนจะหยิบไปใช้เองตอนลงจากรถ
+" + _loadout_text(), opt)
+
+func _armory_carry_menu() -> void:
+	var opt: Array = []
+	for id in ["shotgun", "rifle", "carbine"]:
+		if int(GameState.armory[id]) > 0:
+			opt.append(["ยก %s" % Weapons.DEF[id]["name"], func():
+				if GameState.pickup_supply("weapon:" + id, Weapons.DEF[id]["name"], 1.0):
+					GameState.armory[id] -= 1])
+	for a in Weapons.AMMO:
+		opt.append(["ยกลัง%s (%d นัด)" % [Weapons.AMMO[a]["name"], int(Weapons.AMMO[a]["box"]) * 2], func():
+			GameState.pickup_supply("ammo:" + a, "ลัง" + Weapons.AMMO[a]["name"], float(Weapons.AMMO[a]["box"]) * 2.0)])
+	opt.append(["กลับ", armory_menu])
+	GameState.panel_requested.emit("ยกของไปไว้ในรถ", "วางได้ที่ห้องเก็บเสบียงหรือตู้ปืนในรถ", opt)
+
+func _loadout_text() -> String:
+	var bits: Array[String] = []
+	for w in GameState.loadout:
+		var a: String = Weapons.DEF[w["id"]]["ammo"]
+		bits.append("%s %d+%d" % [Weapons.DEF[w["id"]]["short"], w["mag"], GameState.ammo_carried[a]])
+	return "ติดตัว: " + (", ".join(bits) if not bits.is_empty() else "ไม่มีปืน")
+
+func locker_menu() -> void:
+	var opt: Array = []
+	var shown: Dictionary = {}
+	for w in GameState.locker_weapons:
+		if shown.has(w["id"]):
+			continue
+		shown[w["id"]] = true
+		opt.append(["หยิบ %s" % Weapons.DEF[w["id"]]["name"], func():
+			if GameState.give_weapon(w["id"], int(w["mag"])):
+				GameState.locker_weapons.erase(w)
+				_fill_from_locker()
+			locker_menu()])
+	if not GameState.loadout.is_empty():
+		opt.append(["เติมกระสุนจากตู้", func():
+			_fill_from_locker()
+			locker_menu()])
+		for w in GameState.loadout:
+			opt.append(["เก็บ %s เข้าตู้" % Weapons.DEF[w["id"]]["name"], func():
+				var a: String = Weapons.DEF[w["id"]]["ammo"]
+				GameState.loadout.erase(w)
+				GameState.weapon_slot = GameState.loadout.size() - 1
+				GameState.locker_weapons.append(w)
+				if not GameState.loadout.any(func(o): return Weapons.DEF[o["id"]]["ammo"] == a):
+					GameState.locker_ammo[a] = int(GameState.locker_ammo.get(a, 0)) + int(GameState.ammo_carried[a])
+					GameState.ammo_carried[a] = 0
+				AudioManager.play_sfx("click")
+				locker_menu()])
+	opt.append(["ปิด", func(): pass])
+	var guns: Array[String] = []
+	for w in GameState.locker_weapons:
+		guns.append(Weapons.DEF[w["id"]]["short"])
+	var shells: Array[String] = []
+	for a in Weapons.AMMO:
+		if int(GameState.locker_ammo.get(a, 0)) > 0:
+			shells.append("%s %d" % [Weapons.AMMO[a]["name"], GameState.locker_ammo[a]])
+	GameState.panel_requested.emit("ตู้ปืนในรถ", "ในตู้: %s\nกระสุน: %s\n%s" % [", ".join(guns) if not guns.is_empty() else "ว่าง", ", ".join(shells) if not shells.is_empty() else "ไม่มี", _loadout_text()], opt)
+
+func _fill_from_locker() -> void:
+	for w in GameState.loadout:
+		var a: String = Weapons.DEF[w["id"]]["ammo"]
+		GameState.locker_ammo[a] = GameState.add_ammo(a, int(GameState.locker_ammo.get(a, 0)))
+	AudioManager.play_sfx("reload")
+
 func _get_walk_input() -> Vector2:
+	if GameState.ui_modal:
+		return Vector2.ZERO
 	var fwd := Input.get_axis("move_backward", "move_forward") + GameState.touch_move.y
 	var strafe := Input.get_axis("turn_left", "turn_right") + GameState.touch_move.x
 	var v := Vector2(strafe, fwd)
@@ -312,8 +636,7 @@ func _process_outside_walk(delta: float) -> void:
 	var next_pos := old_pos + move
 
 	if world_ref:
-		next_pos = world_ref.resolve_warehouse_collision(old_pos, next_pos)
-		next_pos = world_ref.resolve_abandoned_stations_collision(old_pos, next_pos)
+		next_pos = world_ref.resolve_people(old_pos, next_pos)
 	if cruiser_ref:
 		next_pos = cruiser_ref.push_outside_hull(next_pos)
 
@@ -322,7 +645,13 @@ func _process_outside_walk(delta: float) -> void:
 		GameState.is_in_warehouse = world_ref.is_point_inside_warehouse(next_pos)
 		var ab_st := world_ref.get_abandoned_station_containing(next_pos)
 		GameState.is_in_abandoned_station = not ab_st.is_empty()
-		if GameState.is_in_warehouse:
+		var bd := world_ref.building_at(next_pos)
+		var room := bd.room_at(next_pos) if bd and bd.covers(next_pos) else ""
+		GameState.in_hq = room != "" and bd == world_ref.hq
+		GameState.in_ruin = room != "" and bd != world_ref.hq
+		if room != "":
+			GameState.current_room_name = room
+		elif GameState.is_in_warehouse:
 			GameState.current_room_name = "โรงเก็บเสบียง (Station Alpha Warehouse)"
 		elif GameState.is_in_abandoned_station:
 			GameState.current_room_name = str(ab_st["name"])
@@ -336,7 +665,9 @@ func _process_outside_walk(delta: float) -> void:
 	GameState.player_world_pos = global_position
 
 	var is_moving := move.length() > 0.002
-	if is_moving:
+	if _combat_time > 0.0:
+		body_root.rotation.y = lerp_angle(body_root.rotation.y, yaw, delta * 16.0)
+	elif is_moving:
 		var target_body_yaw := atan2(-move.x, -move.z)
 		body_root.rotation.y = lerp_angle(body_root.rotation.y, target_body_yaw, delta * 11.0)
 	else:
@@ -348,9 +679,15 @@ func _process_outside_walk(delta: float) -> void:
 		camera.global_position = head_pos
 		camera.rotation = Vector3(pitch, yaw, 0.0)
 	else:
-		var dist := 2.75 if GameState.is_in_warehouse else 3.4
+		var indoors := GameState.in_hq or GameState.in_ruin
+		var dist := 2.75 if GameState.is_in_warehouse else (2.3 if indoors else 3.4)
 		var cam_dir := Vector3(sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
-		var desired := head_pos + cam_dir * dist + Vector3(0.0, 0.30, 0.0)
+		var desired := head_pos + cam_dir * dist + Vector3(0.0, 0.30 if not indoors else 0.12, 0.0)
+		var look_at_pt := head_pos + Vector3(0, 0.05, 0)
+		if GameState.is_aiming: # over the right shoulder, so the sights are clear of the body
+			var shoulder := right_vec * 0.55
+			desired += shoulder
+			look_at_pt += shoulder
 		if world_ref and GameState.is_in_warehouse:
 			var wc := world_ref.warehouse_center
 			desired.x = clampf(desired.x, wc.x - 6.4, wc.x + 6.4)
@@ -359,11 +696,20 @@ func _process_outside_walk(delta: float) -> void:
 		else:
 			if cruiser_ref and cruiser_ref.is_point_inside_exterior_box(desired):
 				# Pull camera closer to explorer's shoulder instead of clipping into Snow Cruiser hull!
-				desired = head_pos + cam_dir * 1.65 + Vector3(0.0, 0.25, 0.0)
+				for near in [1.65, 1.1, 0.6]:
+					desired = head_pos + cam_dir * near + Vector3(0.0, 0.25, 0.0)
+					if not cruiser_ref.is_point_inside_exterior_box(desired):
+						break
 			if world_ref:
-				desired.y = maxf(desired.y, world_ref.get_terrain_height(desired.x, desired.z) + 0.55)
-		camera.global_position = camera.global_position.lerp(desired, minf(1.0, delta * 14.0))
-		camera.look_at(head_pos + Vector3(0, 0.05, 0), Vector3.UP)
+				if indoors or world_ref.building_at(desired, 1.0):
+					var free := world_ref.trace(head_pos, desired)
+					if free < 1.0:
+						desired = head_pos.lerp(desired, maxf(0.12, free - 0.16 / maxf(0.2, head_pos.distance_to(desired))))
+				if not indoors and world_ref.building_at(desired) == null:
+					desired.y = maxf(desired.y, world_ref.get_terrain_height(desired.x, desired.z) + 0.55)
+		camera.global_position = camera.global_position.lerp(desired, minf(1.0, delta * (24.0 if GameState.is_aiming or indoors else 14.0)))
+		if camera.global_position.distance_squared_to(look_at_pt) > 0.01:
+			camera.look_at(look_at_pt, Vector3.UP)
 
 func _process_cruiser_interior_walk(delta: float) -> void:
 	if not cruiser_ref:
@@ -379,6 +725,9 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 	cruiser_local_pos = cruiser_ref.resolve_interior_walk(cruiser_local_pos, cruiser_local_pos + move_local)
 	GameState.current_room_name = cruiser_ref.get_room_name_at_local_pos(cruiser_local_pos)
 	GameState.is_in_warehouse = false
+	GameState.is_in_abandoned_station = false
+	GameState.in_hq = false
+	GameState.in_ruin = false
 
 	var vr := cruiser_ref.visual_root
 	global_position = vr.to_global(cruiser_local_pos)
@@ -500,6 +849,43 @@ func _scan_outside_interactables() -> void:
 							"sub": str(st["name"])
 						}
 
+	# Research centre, derelict laboratories, things dropped on the ground, and people
+	var bd := world_ref.building_at(global_position, 1.0)
+	if bd:
+		var o := bd.global_position
+		for s in bd.stations:
+			var at: Vector3 = o + s["pos"] + Vector3(0, 1.0, 0)
+			var d := p.distance_to(at)
+			if d < float(s["r"]) and d < best_d + 0.6:
+				best_d = d
+				best = _station_prompt(s["id"])
+		for l in bd.loot:
+			if l["taken"]:
+				continue
+			var at: Vector3 = o + l["pos"]
+			var d := Vector2(at.x - p.x, at.z - p.z).length()
+			if d < 1.9 and absf(at.y - global_position.y) < 1.6 and d < best_d:
+				best_d = d
+				best = {"kind": "ruin_loot", "loot": l, "prompt": "[E] หยิบ %s%s" % [l["label"], "" if float(l["amount"]) <= 1.0 else " (x%d)" % int(l["amount"])], "sub": bd.title + " — ขนกลับไปที่รถ หรือสั่งเพื่อนให้ช่วยขน"}
+		if bd != world_ref.hq:
+			var door: Dictionary = bd.doors[0]
+			var d := p.distance_to(o + door["pos"])
+			if d < 2.6 and d < best_d:
+				best_d = d
+				best = {"kind": "ruin_door", "door": door, "prompt": ("[E] ปิด" if door["open"] else "[E] เปิด") + str(door["name"]), "sub": "ข้างในมืดและอาจมีสัตว์กลายพันธุ์ พกปืนและไฟฉายไปด้วย"}
+	for it in world_ref.dropped:
+		var d := global_position.distance_to(it["pos"])
+		if d < 1.8 and d < best_d:
+			best_d = d
+			best = {"kind": "dropped", "item": it, "prompt": "[E] หยิบ %s" % it["label"], "sub": "ของที่วางไว้"}
+	if crew:
+		var who := crew.nearest_to_talk()
+		if who:
+			var d := global_position.distance_to(who.global_position)
+			if d < best_d + 0.5:
+				best_d = d
+				best = {"kind": "talk", "who": who, "prompt": "[E] คุยกับ %s" % who.data["name"], "sub": who.data["job"] if not who.recruited else who.activity()}
+
 	if cruiser_ref:
 		var cd_pos := cruiser_ref.get_exterior_door_world_pos()
 		var cdist := p.distance_to(cd_pos)
@@ -515,7 +901,7 @@ func _scan_outside_interactables() -> void:
 				best = {
 					"kind": "cruiser_enter",
 					"prompt": "[E] เดินขึ้นรถ Snow Cruiser",
-					"sub": "เข้าสู่ห้องนั่งเล่น ห้องอาหาร ห้องนอน ห้องขับรถ และห้องเก็บเสบียง"
+					"sub": "กด [C] หรือปุ่ม ปิดประตูรถ เพื่อปิดประตู"
 				}
 
 	_apply_interact_prompt(best)
@@ -572,7 +958,7 @@ func _scan_interior_interactables() -> void:
 				"cruiser_door_in":
 					if GameState.cruiser_door_open:
 						pr = "[E] เดินลงจากรถ Snow Cruiser"
-						sub = "ออกสู่ภายนอก (โรงเก็บเสบียง หรือทุ่งหิมะแอนตาร์กติกา)"
+						sub = "หรือกด [C] / ปุ่ม ปิดประตูรถ เพื่อปิดประตูกันหนาว"
 					else:
 						pr = "[E] เปิดประตูรถ Snow Cruiser"
 						sub = "เปิดประตูข้างรถก่อนเดินลงไปด้านนอก"
@@ -592,12 +978,49 @@ func _scan_interior_interactables() -> void:
 				"workbench":
 					pr = "[E] ซ่อมบำรุงรถด้วยอะไหล่ (เหลือ %d ชุด)" % GameState.spare_parts
 					sub = "เครื่องยนต์ %.0f%% | ตัวถัง %.0f%% | ยางล้อ %.0f%%" % [GameState.engine_integrity, GameState.hull_integrity, GameState.tire_integrity]
+				"gun_locker":
+					pr = "[E] เปิดตู้ปืน (%d กระบอก)" % GameState.locker_weapons.size()
+					sub = _loadout_text()
 				"spare_tire":
 					pr = "[E] เปลี่ยนยางอะไหล่ยักษ์ใหม่ (เหลือ %d เส้น)" % GameState.spare_tires
 					sub = "สภาพยางปัจจุบัน %.0f%% -> ฟื้นเป็น 100%% ทันที" % GameState.tire_integrity
 			best = {"kind": "interior", "id": id, "prompt": pr, "sub": sub}
+	if crew:
+		var who := crew.nearest_to_talk()
+		if who and global_position.distance_to(who.global_position) < best_d + 0.2:
+			best = {"kind": "talk", "who": who, "prompt": "[E] คุยกับ %s" % who.data["name"], "sub": who.activity()}
 
 	_apply_interact_prompt(best)
+
+func _station_prompt(id: String) -> Dictionary:
+	match id:
+		"canteen": return {"kind": "hq", "id": id, "prompt": "[E] กินข้าวร้อน ๆ ที่โรงอาหาร", "sub": "ฟรี! อิ่มเต็ม อุ่นขึ้น ก่อนออกเดินทาง"}
+		"supply": return {"kind": "hq", "id": id, "prompt": "[E] หยิบลังอาหาร (+3 ชุด)", "sub": "ห้องเก็บเสบียง — ขนไปไว้ในรถ"}
+		"clinic": return {"kind": "hq", "id": id, "prompt": "[E] ทำแผลและตรวจร่างกาย", "sub": "ห้องพยาบาล — สุขภาพเต็ม 100%"}
+		"armory": return {"kind": "hq", "id": id, "prompt": "[E] เลือกปืนและกระสุน", "sub": "ห้องเก็บอาวุธ — " + _loadout_text()}
+	return {"kind": "hq", "id": id, "prompt": "[E] นอนพักที่ศูนย์วิจัย", "sub": "ฟื้นแรงเต็มที่ก่อนออกเดินทาง"}
+
+func _use_station(id: String) -> void:
+	match id:
+		"canteen":
+			GameState.crew_hunger = 100.0
+			GameState.crew_warmth = 100.0
+			GameState.crew_stamina = minf(100.0, GameState.crew_stamina + 25.0)
+			AudioManager.play_sfx("eat")
+			GameState.notify("อิ่มท้องแล้ว! พร้อมออกเดินทาง", "good")
+		"supply":
+			GameState.pickup_supply("food", "ลังอาหาร", 3.0)
+		"clinic":
+			GameState.crew_health = 100.0
+			AudioManager.play_sfx("scavenge")
+			GameState.notify("ตรวจร่างกายเรียบร้อย สุขภาพเต็ม 100%", "good")
+		"armory":
+			armory_menu()
+		_:
+			var f := GameState.fuel # the building has its own heating
+			GameState.fuel = maxf(f, 20.0)
+			GameState.sleep_in_quarters()
+			GameState.fuel = f
 
 func _apply_interact_prompt(best: Dictionary) -> void:
 	_current_interact = best
@@ -615,6 +1038,24 @@ func _trigger_current_interact() -> void:
 		return
 	var kind: String = _current_interact["kind"]
 	match kind:
+		"hq":
+			_use_station(_current_interact["id"])
+		"ruin_door":
+			_current_interact["door"]["open"] = not _current_interact["door"]["open"]
+			AudioManager.play_sfx("door_slam", -8.0)
+		"ruin_loot":
+			var l: Dictionary = _current_interact["loot"]
+			if _pick_loot(l["type"], l["label"], l["amount"]):
+				l["taken"] = true
+				l["node"].visible = false
+				world_ref._sync_radar_static_data()
+		"dropped":
+			var it: Dictionary = _current_interact["item"]
+			if _pick_loot(it["type"], it["label"], it["amount"]):
+				world_ref.dropped.erase(it)
+				it["node"].queue_free()
+		"talk":
+			crew.talk_to(_current_interact["who"])
 		"wh_door":
 			world_ref.toggle_warehouse_door()
 		"wh_item":
@@ -690,3 +1131,8 @@ func _trigger_current_interact() -> void:
 					GameState.repair_smart()
 				"spare_tire":
 					GameState.swap_spare_tire()
+				"gun_locker":
+					if GameState.carrying_type.get_slice(":", 0) in ["weapon", "ammo"]:
+						GameState.deposit_carried_supply()
+					else:
+						locker_menu()

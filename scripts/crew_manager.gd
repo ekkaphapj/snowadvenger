@@ -1,0 +1,859 @@
+extends Node3D
+class_name CrewManager
+## Everyone at the research centre, the two who may come along, and what they notice on the way.
+
+const MAX_TEAM := 2
+const D1 := SnowCruiser.DECK1_Y
+const D2 := SnowCruiser.DECK2_Y
+const CABIN_SPOTS := [
+	{"pos": Vector3(0.75, D2, 2.65), "yaw": PI * 0.5, "anim": "idle"},
+	{"pos": Vector3(0.55, D2, -1.65), "yaw": PI * 0.5, "anim": "work"},
+	{"pos": Vector3(-1.0, D2, 3.6), "yaw": -PI * 0.5, "anim": "idle"},
+	{"pos": Vector3(1.15, D2, -4.45), "yaw": PI, "anim": "idle"},
+	{"pos": Vector3(-0.25, D1, 2.65), "yaw": -PI * 0.5, "anim": "idle"},
+]
+const CABIN_WALLS := {1: [[-2.38, 0.35], [1.25, 0.10], [4.10, 0.0], [6.85, 0.0]], 2: [[-3.85, 0.0], [1.25, 0.20], [4.85, 0.0]]}
+
+var world: AntarcticWorld
+var cruiser: SnowCruiser
+var player: PlayerController
+var wildlife: Wildlife
+var members: Array[CrewMember] = []
+var crumbs: Array[Dictionary] = []
+var door_by_crew: bool = false
+var found_something: bool = false
+var wake_all: bool = false
+var voice_on: bool = true
+
+var _said: Dictionary = {}
+var _notice_in: float = 4.0
+var _chat_in: float = 40.0
+var _banter: Array = []
+var _door_time: float = 0.0
+var _was_outside: bool = true
+var _seen_kinds: Dictionary = {}
+var _site_said: Dictionary = {}
+var _was_night: bool = false
+var _player_room: String = ""
+var _medic_in: float = 0.0
+var _last_storm: float = 0.0
+
+func build() -> void:
+	for d in CrewData.PEOPLE:
+		var m := CrewMember.new()
+		add_child(m)
+		m.setup(d, self)
+		members.append(m)
+	GameState.player_mode_changed.connect(_on_player_mode)
+	GameState.avalanche_warning.connect(func(on: bool):
+		if on: _anyone("avalanche", 10.0))
+	GameState.request_sleep_skip.connect(func(_h):
+		for m in team():
+			if m.task != "drive": m.stamina = minf(100.0, m.stamina + 55.0)
+			m.hunger = maxf(5.0, m.hunger - 8.0)
+			m.health = minf(100.0, m.health + 15.0))
+
+func reset() -> void:
+	crumbs.clear()
+	_said.clear()
+	_seen_kinds.clear()
+	_site_said.clear()
+	_banter.clear()
+	_was_outside = true
+	for s in world.hq.spots:
+		s["by"] = ""
+	for m in members:
+		m.reset()
+	for m in members:
+		m.place_at_random_spot()
+
+func team() -> Array:
+	return members.filter(func(m): return m.recruited and m.alive)
+
+func guards() -> Array:
+	return team().filter(func(m): return m.aboard or m.order == "guard" or m.global_position.distance_to(cruiser.global_position) < 14.0)
+
+func has_medic() -> bool:
+	return team().any(func(m): return m.data["medic"])
+
+func has_other_guard(me: CrewMember) -> bool:
+	return team().any(func(m): return m != me and m.order in ["guard", "drive"])
+
+func can_arm() -> bool:
+	return GameState.locker_weapons.any(func(w): return int(w["mag"]) + int(GameState.locker_ammo.get(Weapons.DEF[w["id"]]["ammo"], 0)) > 0)
+
+func danger_outside() -> bool:
+	return wildlife.alive().any(func(c): return c.state in ["hunt", "raid"] and c.global_position.distance_to(cruiser.global_position) < 26.0)
+
+func away_from_base() -> bool:
+	return cruiser.global_position.z < -150.0
+
+# ------------------------------------------------------------------ every frame
+func _process(delta: float) -> void:
+	if GameState.phase != GameState.Phase.PLAYING:
+		return
+	var in_hq := world.hq.interior.visible
+	for m in members:
+		if m.recruited or not m.alive:
+			m.visible = true
+			if not m.aboard and world.building_at(m.global_position, 1.0):
+				world.building_at(m.global_position, 1.0).visitors.append(m.global_position)
+		else:
+			m.visible = in_hq
+			if not in_hq:
+				continue
+			world.hq.visitors.append(m.global_position)
+		m.tick(delta)
+	_drop_crumbs()
+	_mind_the_door(delta)
+	_medic_in -= delta
+	_notice_in -= delta
+	if _notice_in <= 0.0:
+		_notice_in = 0.6
+		if not team().is_empty():
+			_notice()
+	_chat_in -= delta
+	if _chat_in <= 0.0:
+		_chat_in = randf_range(45.0, 95.0)
+		_small_talk()
+	for i in range(_banter.size() - 1, -1, -1):
+		_banter[i][0] -= delta
+		if _banter[i][0] <= 0.0:
+			var b: Array = _banter[i]
+			_banter.remove_at(i)
+			if b[1].alive:
+				b[1].speak(b[2])
+
+func _drop_crumbs() -> void:
+	if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		crumbs.clear()
+		return
+	var p := player.global_position
+	if crumbs.is_empty() or p.distance_to(crumbs[-1]["pos"]) > 0.55:
+		if not crumbs.is_empty() and p.distance_to(crumbs[-1]["pos"]) > 6.0:
+			crumbs.clear()
+		crumbs.append({"pos": p})
+		if crumbs.size() > 200:
+			crumbs.pop_front()
+
+func next_crumb(from: Vector3, cur: int) -> int:
+	if crumbs.is_empty():
+		return -1
+	if cur < 0 or cur >= crumbs.size():
+		for i in range(crumbs.size() - 1, -1, -2):
+			var c: Vector3 = crumbs[i]["pos"]
+			if c.distance_to(from) < 7.0 and absf(c.y - from.y) < 0.7 and clear_walk(from, c):
+				return i
+		return -1
+	var at: Vector3 = crumbs[cur]["pos"]
+	if Vector2(at.x - from.x, at.z - from.z).length() < 0.4:
+		return mini(cur + 1, crumbs.size() - 1)
+	return cur
+
+func _mind_the_door(delta: float) -> void:
+	# Whoever opened the cruiser door closes it again, and nobody lets the heat out for long.
+	if not GameState.cruiser_door_open or NetworkManager.is_multiplayer:
+		_door_time = 0.0
+		return
+	_door_time += delta
+	if GameState.npc_driving and absf(GameState.current_speed_kmh) > 2.0:
+		_close_door()
+		return
+	var at := cruiser.get_exterior_door_world_pos()
+	var busy := team().any(func(m): return (m.global_position.distance_to(at) < 3.2) and m._moving > 0.2)
+	if busy or (GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and player.global_position.distance_to(at) < 3.4):
+		_door_time = minf(_door_time, 1.0)
+		return
+	if door_by_crew and _door_time > 2.2:
+		_close_door()
+	elif _door_time > 16.0:
+		var inside := team().filter(func(m): return m.aboard)
+		if not inside.is_empty():
+			inside[0].say("door")
+			_close_door()
+
+func _close_door() -> void:
+	GameState.cruiser_door_open = false
+	door_by_crew = false
+	AudioManager.play_sfx("door_slam", -10.0)
+
+func _on_player_mode(mode: int) -> void:
+	var outside := mode == GameState.PlayerMode.ON_FOOT_OUTSIDE
+	if GameState.phase == GameState.Phase.PLAYING:
+		if mode == GameState.PlayerMode.DRIVING:
+			for m in team():
+				if m.order == "drive":
+					cruiser.stop_autopilot()
+					m.stop_driving()
+				elif m.order in ["wait", "guard", "scavenge", "load"]:
+					m.order = "follow"
+		if outside and not _was_outside:
+			_assign_watch()
+		elif not outside and _was_outside:
+			for m in team():
+				if m.order in ["guard", "wait"]:
+					m.order = "follow"
+	_was_outside = outside
+
+func _assign_watch() -> void:
+	# Away from the base one companion always stays with the cruiser.
+	var t := team().filter(func(m): return m.order == "follow" and m._need == "")
+	if not away_from_base() or t.is_empty() or guards().any(func(m): return m.order == "guard"):
+		return
+	t.sort_custom(func(a, b): return a.stamina + a.warmth < b.stamina + b.warmth)
+	t[0].order = "guard"
+	t[0].say("guard")
+	if t.size() > 1:
+		_banter.append([3.0, t[1], CrewData.LINES["follow"][0]])
+
+# ------------------------------------------------------------------ routes
+func _hull_blocks(a: Vector3, b: Vector3) -> bool:
+	var la := cruiser.visual_root.to_local(a)
+	var lb := cruiser.visual_root.to_local(b)
+	la.y = 0.0
+	lb.y = 0.0
+	return AABB(Vector3(-3.15, -1, -9.0), Vector3(6.3, 2, 20.2)).intersects_segment(la, lb) != null
+
+func clear_walk(a: Vector3, b: Vector3) -> bool:
+	if a.distance_to(b) > 20.0 or _hull_blocks(a, b):
+		return false
+	var up := Vector3(0, 0.8, 0)
+	if world.trace(a + up, b + up) < 0.97:
+		return false
+	for bl in world.buildings:
+		if bl.near(a, 0.5) or bl.near(b, 0.5):
+			if not bl._walkable(a - bl.global_position, b - bl.global_position):
+				return false
+	var mid := (a + b) * 0.5
+	return not world.is_in_crevasse(mid.x, mid.z)
+
+func _hut_at(p: Vector3) -> Dictionary:
+	# Warehouse and small stations: one room, one door.
+	if world.is_point_inside_warehouse(p):
+		return {"c": world.warehouse_center, "side": -1.0, "hw": world.warehouse_half.x}
+	for st in world.abandoned_stations:
+		if world.is_point_inside_abandoned_station(p, st):
+			return {"c": st["center"], "side": st["door_side"], "hw": st["half_w"]}
+	return {}
+
+func _around(a: Vector3, b: Vector3) -> PackedVector3Array:
+	# Straight across the snow, round the cruiser if it is in the way.
+	var out := PackedVector3Array()
+	if _hull_blocks(a, b):
+		var corner: Array[Vector3] = []
+		for c in [Vector3(-4.0, 0, -9.9), Vector3(4.0, 0, -9.9), Vector3(4.0, 0, 12.0), Vector3(-4.0, 0, 12.0)]:
+			corner.append(cruiser.visual_root.to_global(c))
+		var best := INF
+		var pick: Array = []
+		for i in range(4):
+			if _hull_blocks(a, corner[i]):
+				continue
+			if not _hull_blocks(corner[i], b):
+				var l := a.distance_to(corner[i]) + corner[i].distance_to(b)
+				if l < best:
+					best = l
+					pick = [corner[i]]
+			for j in [(i + 1) % 4, (i + 3) % 4]:
+				if not _hull_blocks(corner[j], b):
+					var l := a.distance_to(corner[i]) + corner[i].distance_to(corner[j]) + corner[j].distance_to(b)
+					if l < best:
+						best = l
+						pick = [corner[i], corner[j]]
+		for c in pick:
+			out.append(c)
+	out.append(b)
+	return out
+
+func plan(from: Vector3, to: Vector3) -> PackedVector3Array:
+	var a := world.building_at(from, 0.3)
+	var b := world.building_at(to, 0.3)
+	if a and a == b:
+		return a.path(from, to)
+	var ha := _hut_at(from)
+	var hb := _hut_at(to)
+	var out := PackedVector3Array()
+	if not ha.is_empty() and not hb.is_empty() and ha["c"] == hb["c"]:
+		out.append(to)
+		return out
+	var cur := from
+	if a:
+		out.append_array(a.path(from, a.global_position + a.gate_out))
+		cur = a.global_position + a.gate_out
+	elif not ha.is_empty():
+		var door: Vector3 = ha["c"] + Vector3(float(ha["side"]) * float(ha["hw"]), 0, 0)
+		out.append(door - Vector3(float(ha["side"]) * 1.2, 0, 0))
+		cur = door + Vector3(float(ha["side"]) * 1.4, 0, 0)
+		out.append(cur)
+	var tail := PackedVector3Array()
+	var entry := to
+	if b:
+		entry = b.global_position + b.gate_out
+		tail = b.path(entry, to)
+	elif not hb.is_empty():
+		var door: Vector3 = hb["c"] + Vector3(float(hb["side"]) * float(hb["hw"]), 0, 0)
+		entry = door + Vector3(float(hb["side"]) * 1.4, 0, 0)
+		tail = PackedVector3Array([door - Vector3(float(hb["side"]) * 1.2, 0, 0), to])
+	out.append_array(_around(cur, entry))
+	out.append_array(tail)
+	return out
+
+func open_doors(p: Vector3, _who: CrewMember) -> void:
+	if not GameState.warehouse_door_open and p.distance_to(world.get_warehouse_door_pos()) < 2.4:
+		GameState.warehouse_door_open = true
+	for st in world.abandoned_stations:
+		if not st["door_open"] and p.distance_to(st["door_pos"]) < 2.4:
+			st["door_open"] = true
+	for b in world.ruins:
+		var d: Dictionary = b.doors[0]
+		if not d["open"] and p.distance_to(b.global_position + d["pos"]) < 2.2:
+			d["open"] = true
+
+func plan_inside(from: Vector3, to: Vector3) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var da := 2 if from.y > 2.65 else 1
+	var db := 2 if to.y > 2.65 else 1
+	var cur := from
+	if da != db:
+		var up := db == 2
+		_through(out, cur, Vector3(0.0, D1 if da == 1 else D2, 0.8 if up else -2.9), da)
+		if up:
+			out.append_array([Vector3(-0.3, D1, 0.75), Vector3(-1.15, D1, 0.72), Vector3(-1.15, D1, 0.25), Vector3(-1.15, D2, -2.25), Vector3(-1.15, D2, -2.75), Vector3(0.0, D2, -2.9)])
+		else:
+			out.append_array([Vector3(-1.15, D2, -2.75), Vector3(-1.15, D2, -2.25), Vector3(-1.15, D1, 0.25), Vector3(-1.15, D1, 0.72), Vector3(0.0, D1, 0.75)])
+		cur = out[-1]
+	_through(out, cur, to, db)
+	return out
+
+func _through(out: PackedVector3Array, a: Vector3, b: Vector3, deck: int) -> void:
+	var walls: Array = CABIN_WALLS[deck].duplicate()
+	var south := b.z > a.z
+	if not south:
+		walls.reverse()
+	var y := D1 if deck == 1 else D2
+	for w in walls:
+		if (w[0] > a.z and w[0] < b.z) or (w[0] < a.z and w[0] > b.z):
+			var s := 0.42 if south else -0.42
+			out.append(Vector3(w[1], y, w[0] - s))
+			out.append(Vector3(w[1], y, w[0] + s))
+	out.append(b)
+
+func cabin_floor(q: Vector3, y: float) -> float:
+	if q.x > SnowCruiser.STAIR_X_MIN and q.x < SnowCruiser.STAIR_X_MAX and q.z < 0.25 and q.z > -2.25:
+		return lerpf(D1, D2, clampf((0.25 - q.z) / 2.5, 0.0, 1.0))
+	return D2 if y > 2.65 else D1
+
+func open_cabin_doors(p: Vector3, to: Vector3) -> void:
+	var deck := 2 if p.y > 2.65 else 1
+	for d in cruiser.interior_doors:
+		if int(d["deck"]) == deck and not d["open"] and absf(float(d["z"]) - p.z) < 1.0 and (to.z - p.z) * (float(d["z"]) - p.z) >= 0.0:
+			d["open"] = true
+
+# ------------------------------------------------------------------ jobs
+func next_warehouse_load() -> Dictionary:
+	var gs := GameState
+	if gs.get_current_weight_kg() > gs.MAX_CARGO_KG - 160.0:
+		return {}
+	var want := ""
+	if gs.food < 14: want = "food"
+	elif gs.fuel + gs.reserve_fuel < 255.0: want = "fuel"
+	elif gs.medkits < 3: want = "medkit"
+	elif gs.spare_parts < 8: want = "parts"
+	if want != "":
+		for it in world.warehouse_interactables:
+			if it["type"] == want:
+				return {"type": want, "label": it["label"], "amount": float(it["amount"]), "pos": Vector3(it["pos"].x - 0.6, world.warehouse_center.y + 0.26, it["pos"].z)}
+	# Then guns and ammunition from the armoury.
+	var at := world.hq.global_position + Vector3(-2.4, 0.3, 6.6)
+	for id in ["rifle", "shotgun"]:
+		if gs.armory[id] > 0 and not gs.locker_weapons.any(func(w): return w["id"] == id) and not team().any(func(m): return m.weapon.get("id", "") == id):
+			gs.armory[id] -= 1
+			return {"type": "weapon:" + id, "label": Weapons.DEF[id]["name"], "amount": 1.0, "pos": at}
+	for a in ["308", "12g"]:
+		if int(gs.locker_ammo.get(a, 0)) < int(Weapons.AMMO[a]["box"]) * 2:
+			return {"type": "ammo:" + a, "label": Weapons.AMMO[a]["name"], "amount": float(Weapons.AMMO[a]["box"]) * 2.0, "pos": at}
+	return {}
+
+func site_near_cruiser(radius: float = 95.0) -> Dictionary:
+	var c := cruiser.global_position
+	var best := {}
+	var bd := radius
+	for b in world.ruins:
+		var d := Vector2(b.global_position.x - c.x, b.global_position.z - c.z).length()
+		if d < bd and b.loot.any(func(l): return not l["taken"]):
+			bd = d
+			best = {"name": b.title, "pos": b.global_position, "ruin": b}
+	for st in world.abandoned_stations:
+		var d := Vector2(st["center"].x - c.x, st["center"].z - c.z).length()
+		if d < bd and not (st["fuel_looted"] and st["food_looted"] and st["gear_looted"]):
+			bd = d
+			best = {"name": st["name"], "pos": st["center"], "station": st}
+	var ca := world.get_nearest_cache_near(c, bd)
+	if not ca.is_empty():
+		best = {"name": ca["name"], "pos": ca["pos"], "cache": ca}
+	return best
+
+func next_loot(who: CrewMember) -> Dictionary:
+	var s := site_near_cruiser()
+	if s.is_empty():
+		return {}
+	if s.has("ruin"):
+		var b: Building = s["ruin"]
+		for l in b.loot:
+			if not l["taken"] and not l["claimed"]:
+				l["claimed"] = true
+				var at: Vector3 = b.global_position + l["pos"]
+				at.y = b.floor_at(at + Vector3(0, 0.2, 0))
+				return {"pos": at, "loot": l, "ruin": true}
+		return {}
+	if s.has("station"):
+		var st: Dictionary = s["station"]
+		for k in ["food", "fuel", "gear"]:
+			if not st[k + "_looted"]:
+				var p: Vector3 = st[k + "_pos"]
+				return {"pos": Vector3(p.x + float(st["door_side"]) * 1.2, st["center"].y + 0.26, p.z), "take": func(): world.loot_abandoned_station_item(st, k)}
+		return {}
+	var cp: Vector3 = s["pos"]
+	return {"pos": Vector3(cp.x, world.get_terrain_height(cp.x, cp.z), cp.z) + (who.global_position - cp).normalized() * 1.6, "take": func(): world.try_loot_cache_near(cp, 4.0)}
+
+func wants_repair(m: CrewMember) -> bool:
+	var gs := GameState
+	if gs.spare_parts <= 0 or m.stamina < 30.0 or team().any(func(o): return o.task == "repair"):
+		return false
+	if minf(minf(gs.engine_integrity, gs.hull_integrity), gs.tire_integrity) > (68.0 if float(m.data["fix"]) > 1.2 else 50.0):
+		return false
+	m.task = "repair"
+	m._job = {}
+	m.say("repair")
+	return true
+
+func finish_repair(m: CrewMember) -> bool:
+	var gs := GameState
+	if gs.spare_parts <= 0:
+		m.say("no_parts")
+		return false
+	gs.spare_parts -= 1
+	gs.repairs_made += 1
+	var add := 30.0 * float(m.data["fix"])
+	var what := "ยางล้อ"
+	if gs.engine_integrity <= gs.hull_integrity and gs.engine_integrity <= gs.tire_integrity:
+		gs.engine_integrity = minf(100.0, gs.engine_integrity + add)
+		what = "เครื่องยนต์"
+	elif gs.hull_integrity <= gs.tire_integrity:
+		gs.hull_integrity = minf(100.0, gs.hull_integrity + add)
+		what = "ตัวถัง"
+	else:
+		gs.tire_integrity = minf(100.0, gs.tire_integrity + add)
+	gs.notify("%s ซ่อม%sแล้ว (+%.0f%%)" % [m.data["name"], what, add], "good")
+	return true
+
+func finish_cooking(m: CrewMember) -> void:
+	var gs := GameState
+	for who in team() + [null]:
+		if gs.food <= 0:
+			break
+		if who == null:
+			if gs.player_mode != gs.PlayerMode.ON_FOOT_OUTSIDE and gs.crew_hunger < 85.0:
+				gs.food -= 1
+				gs.crew_hunger = minf(100.0, gs.crew_hunger + 48.0)
+				gs.crew_stamina = minf(100.0, gs.crew_stamina + 20.0)
+				gs.crew_warmth = minf(100.0, gs.crew_warmth + 20.0)
+				gs.notify("%s ทำอาหารร้อนให้คุณแล้ว (+48%% ความอิ่ม)" % m.data["name"], "good")
+		elif who.aboard and who.hunger < 75.0:
+			gs.food -= 1
+			who.hunger = minf(100.0, who.hunger + 50.0)
+			who.warmth = minf(100.0, who.warmth + 15.0)
+	AudioManager.play_sfx("eat")
+	m.say("cooked")
+
+func driver_tired(m: CrewMember) -> void:
+	cruiser.stop_autopilot()
+	m.stop_driving()
+	for o in team():
+		if o != m and o.aboard and o.stamina > 45.0 and o._need == "":
+			o.order = "drive"
+			o.say("drive")
+			return
+	GameState.notify("ไม่มีคนขับแล้ว รถจอดอยู่ ไปขับต่อหรือรอเพื่อนตื่นก่อน", "warn")
+
+# ------------------------------------------------------------------ danger
+func threat_for(m: CrewMember) -> Creature:
+	var best: Creature = null
+	var bd := 42.0
+	for c in wildlife.alive():
+		var d := c.global_position.distance_to(m.global_position)
+		if d >= bd or absf(c.global_position.y - m.global_position.y) > 2.6:
+			continue
+		var angry := c.state in ["hunt", "raid"]
+		if not angry and not (c.info["mutant"] and d < 15.0) and not (c.kind == "polar_bear" and c.state == "warn" and d < 16.0):
+			continue
+		if (d > 7.0 or not angry) and world.trace(m.global_position + Vector3(0, 1.4, 0), c.centre()) < 0.94:
+			continue
+		best = c
+		bd = d
+	return best
+
+func on_creature_killed(_c: Creature, by: Node) -> void:
+	if by is CrewMember:
+		if may_say(by, "kill", 6.0): by.say("kill")
+	elif by is PlayerController:
+		_anyone("kill_you", 6.0)
+
+func on_death(m: CrewMember) -> void:
+	GameState.crew_lost += 1
+	GameState.notify("%s เสียชีวิตแล้ว" % m.data["name"], "danger")
+	for o in team():
+		_banter.append([3.5, o, CrewData.LINES["mourn"][randi() % 2].replace("{name}", m.data["name"])])
+
+# ------------------------------------------------------------------ talk
+func may_say(m: CrewMember, key: String, gap: float) -> bool:
+	var k := str(m.data["id"]) + key
+	var now := GameState.expedition_elapsed_sec
+	if now - float(_said.get(k, -999.0)) < gap:
+		return false
+	_said[k] = now
+	return true
+
+func _with_player(m: CrewMember) -> bool:
+	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		return not m.aboard and m.global_position.distance_to(player.global_position) < 18.0
+	return m.aboard
+
+func _anyone(key: String, gap: float, extra: Dictionary = {}) -> bool:
+	var now := GameState.expedition_elapsed_sec
+	if now - float(_said.get(key, -999.0)) < gap:
+		return false
+	var t := team().filter(func(m): return m._need != "sleep")
+	if t.is_empty():
+		return false
+	var near := t.filter(_with_player)
+	_said[key] = now
+	(near if not near.is_empty() else t).pick_random().say(key, extra)
+	return true
+
+func on_speech(m: CrewMember, txt: String) -> void:
+	var radio := m.recruited and not _with_player(m)
+	GameState.chat_line.emit(str(m.data["name"]) + (" (วิทยุ)" if radio else ""), txt, m.data["female"])
+	if voice_on and GameState.is_web:
+		JavaScriptBridge.eval("window.speakThai && window.speakThai(%s,%f,%s)" % [JSON.stringify(txt), float(m.data["pitch"]), "true" if m.data["female"] else "false"])
+
+func _dir_word(p: Vector3) -> String:
+	var h := cruiser.heading_rad if GameState.player_mode == GameState.PlayerMode.DRIVING else player.yaw
+	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
+		h += cruiser.heading_rad
+	var d := p - (cruiser.global_position if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE else player.global_position)
+	var f := Vector3(-sin(h), 0, -cos(h))
+	var r := Vector3(cos(h), 0, -sin(h))
+	if absf(d.dot(r)) > absf(d.dot(f)):
+		return "ขวา" if d.dot(r) > 0.0 else "ซ้าย"
+	return "ด้านหน้า" if d.dot(f) > 0.0 else "ด้านหลัง"
+
+func _notice() -> void:
+	var gs := GameState
+	var out := gs.player_mode == gs.PlayerMode.ON_FOOT_OUTSIDE
+	var here := player.global_position if out else cruiser.global_position
+	# Animals first
+	for c in wildlife.alive():
+		var d := c.global_position.distance_to(here)
+		if c.state == "raid" and c.global_position.distance_to(cruiser.global_position) < 40.0:
+			var g := guards()
+			if not g.is_empty() and may_say(g[0], "raid", 25.0):
+				g[0].say("raid")
+			continue
+		if d > 46.0 or (_seen_kinds.has(c) and gs.expedition_elapsed_sec - _seen_kinds[c] < 40.0):
+			continue
+		var seen := team().any(func(m): return _with_player(m) and (d < 9.0 or world.trace(m.global_position + Vector3(0, 1.5, 0), c.centre()) > 0.9))
+		if seen and _anyone("mutant" if c.info["mutant"] else ("bear" if c.kind == "polar_bear" else "mammoth"), 7.0, {"dir": _dir_word(c.global_position)}):
+			_seen_kinds[c] = gs.expedition_elapsed_sec
+			return
+	if absf(gs.current_speed_kmh) > 6.0:
+		for m in team():
+			if not m.aboard and m.global_position.distance_to(cruiser.global_position) > 14.0 and may_say(m, "left", 9.0):
+				m.order = "follow"
+				m.say("left")
+				gs.notify("%s ยังไม่ได้ขึ้นรถ!" % m.data["name"], "warn")
+		for cr in world.crevasses:
+			var ahead := cruiser.global_position.z - float(cr["z"])
+			if ahead > 25.0 and ahead < 120.0 and absf(cruiser.global_position.x - float(cr["bridge_x"])) > float(cr["bridge_hw"]) * 0.6:
+				_anyone("crevasse", 14.0, {"side": "ขวา" if float(cr["bridge_x"]) > cruiser.global_position.x else "ซ้าย"})
+				return
+	# Wounded player and a doctor nearby
+	if gs.crew_health < 45.0 and gs.medkits > 0 and _medic_in <= 0.0:
+		for m in team():
+			if m.data["medic"] and _with_player(m) and m._target == null:
+				_medic_in = 40.0
+				gs.medkits -= 1
+				gs.crew_health = minf(100.0, gs.crew_health + 60.0)
+				m.say("medic_you")
+				gs.notify("%s ทำแผลให้คุณ (+60%% เลือด, ใช้ยา 1 กล่อง)" % m.data["name"], "good")
+				return
+	if gs.crew_warmth < 38.0 and _anyone("you_cold", 45.0): return
+	if gs.crew_stamina < 28.0 and _anyone("you_tired", 60.0): return
+	if gs.crew_hunger < 32.0 and gs.food > 0 and _anyone("you_hungry", 80.0): return
+	var rising := gs.storm_intensity > _last_storm + 0.001
+	_last_storm = gs.storm_intensity
+	if rising and gs.storm_intensity > 0.3 and _anyone("storm", 120.0): return
+	if gs.cabin_temp < 6.0 and gs.heater_level < 3 and gs.fuel > 15.0 and not gs.cruiser_door_open and team().any(func(m): return m.aboard and m.warmth < 70.0):
+		if _anyone("heater", 40.0):
+			gs.cycle_heater()
+			return
+	if gs.fuel < 40.0 and _anyone("fuel_low", 90.0): return
+	if gs.engine_integrity < 45.0 and _anyone("engine_low", 90.0): return
+	if gs.hull_integrity < 42.0 and _anyone("hull_low", 90.0): return
+	var night := gs.is_night_time()
+	if night and not _was_night and not gs.headlights_on: _anyone("night", 200.0)
+	if night and gs.aurora_intensity > 0.6 and gs.storm_intensity < 0.1 and randf() < 0.02: _anyone("aurora", 400.0)
+	_was_night = night
+	if out:
+		var b := world.building_at(player.global_position)
+		if b and b != world.hq and b.covers(player.global_position):
+			var low := player.global_position.y - b.global_position.y < 1.5
+			var key := b.name + ("c" if low else "u")
+			if not _site_said.has(key):
+				if team().any(func(m): return _with_player(m)):
+					_site_said[key] = true
+					_anyone("cellar" if low else "ruin_in", 5.0)
+	else:
+		var s := site_near_cruiser(115.0)
+		if not s.is_empty() and not _site_said.has(s["name"]) and away_from_base():
+			_site_said[s["name"]] = true
+			_anyone("site", 5.0, {"site": s["name"], "side": "ขวา" if (s["pos"] - cruiser.global_position).dot(cruiser.visual_root.global_basis.x) > 0.0 else "ซ้าย"})
+
+func _small_talk() -> void:
+	var t := team().filter(func(m): return _with_player(m) and m._need != "sleep" and m._target == null)
+	if t.is_empty() or GameState.active_avalanche:
+		return
+	var a: CrewMember = t.pick_random()
+	if t.size() > 1 and randf() < 0.6:
+		var line: String = CrewData.LINES["banter"].pick_random()
+		a.speak(line.get_slice("|", 0))
+		_banter.append([4.2, t[1] if a == t[0] else t[0], line.get_slice("|", 1)])
+	else:
+		a.speak(a.data["chat"].pick_random())
+
+# ------------------------------------------------------------------ conversations and orders
+func nearest_to_talk() -> CrewMember:
+	var best: CrewMember = null
+	var bd := 2.4
+	var inside := GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER
+	for m in members:
+		if not m.alive or not m.visible or m.aboard != inside or m._need == "sleep":
+			continue
+		var d := m.global_position.distance_to(player.global_position)
+		if d < bd:
+			bd = d
+			best = m
+	return best
+
+func _hold(m: CrewMember, secs: float) -> void:
+	m.busy_until = GameState.expedition_elapsed_sec + secs
+
+func talk_to(m: CrewMember) -> void:
+	if not m.recruited:
+		m.leave_spot()
+		m._stand_up()
+	_hold(m, 600.0)
+	var hi: String = m.data["hello"].pick_random() if not m.recruited else CrewData.fill(["มีอะไรให้ช่วยไหม{q}", "ว่ามาได้เลย{p}", "หืม? ว่าไง{q}"].pick_random(), m.data["female"])
+	m.speak(hi)
+	_talk_menu(m, CrewData.fill(hi, m.data["female"]))
+
+func _talk_menu(m: CrewMember, txt: String) -> void:
+	var opt: Array = [["คุยเล่น", func(): _chat(m)]]
+	if m.recruited:
+		opt.append(["สั่งงาน", func(): order_menu(m)])
+		opt.append(["ไหวไหม? เป็นยังไงบ้าง", func(): _how_are_you(m)])
+		if GameState.medkits > 0 and m.health < 85.0:
+			opt.append(["ให้ยา (เหลือ %d)" % GameState.medkits, func(): _give(m, "med")])
+	else:
+		opt.append(["ชวนร่วมทีมไปสำรวจ", func(): _invite(m)])
+		opt.append(["ถนัดอะไรบ้าง?", func(): _answer(m, m.data["skill"])])
+	opt.append(["ลาก่อน", func(): _bye(m)])
+	GameState.panel_requested.emit(m.title(), txt, opt)
+
+func _answer(m: CrewMember, txt: String) -> void:
+	m.speak(txt)
+	_talk_menu(m, CrewData.fill(txt, m.data["female"]))
+
+func _chat(m: CrewMember) -> void:
+	var k: int = m.get_meta("chat", randi() % 4)
+	m.set_meta("chat", (k + 1) % m.data["chat"].size())
+	_answer(m, m.data["chat"][k % m.data["chat"].size()])
+
+func _bye(m: CrewMember) -> void:
+	m.say("goodbye")
+	_hold(m, 1.6)
+
+func _how_are_you(m: CrewMember) -> void:
+	var bits: Array[String] = []
+	if m.health < 60.0: bits.append("เจ็บอยู่")
+	if m.warmth < 50.0: bits.append("หนาวมาก")
+	if m.hunger < 45.0: bits.append("หิวแล้ว")
+	if m.stamina < 45.0: bits.append("ง่วงสุด ๆ")
+	var t := "ยังสบายดี{p} ไปต่อได้" if bits.is_empty() else "ตอนนี้" + " ".join(bits) + "{p}"
+	_answer(m, t + " (เลือด %.0f อุ่น %.0f อิ่ม %.0f แรง %.0f)" % [m.health, m.warmth, m.hunger, m.stamina])
+
+func _give(m: CrewMember, _what: String) -> void:
+	GameState.medkits -= 1
+	m.health = minf(100.0, m.health + 50.0)
+	_answer(m, CrewData.LINES["thanks"][0])
+
+func _invite(m: CrewMember) -> void:
+	if NetworkManager.is_multiplayer:
+		_answer(m, "ทีมคุณมีเพื่อนตัวจริงมาด้วยแล้วนี่{q} {i}ขออยู่เฝ้าสถานีดีกว่า")
+		return
+	if team().size() >= MAX_TEAM:
+		_answer(m, CrewData.LINES["refuse_full"][0])
+		return
+	var need: Array = m.data["need"]
+	if not need.is_empty():
+		var have := 0.0
+		match need[0]:
+			"guns": have = GameState.locker_weapons.size() + GameState.loadout.size()
+			_: have = float(GameState.get(need[0]))
+		if have < float(need[1]):
+			_answer(m, need[2])
+			return
+	m.speak(m.data["yes"])
+	recruit(m)
+	_hold(m, 2.5)
+
+func recruit(m: CrewMember) -> void:
+	m.leave_spot()
+	m.recruited = true
+	m.order = "follow"
+	m.task = ""
+	AudioManager.play_sfx("victory", -12.0)
+	GameState.notify("%s เข้าร่วมทีมแล้ว! (%d/%d คน)" % [m.data["name"], team().size(), MAX_TEAM], "good")
+
+func dismiss(m: CrewMember) -> void:
+	m.say("dismiss")
+	m._stow_gun()
+	m.recruited = false
+	m.order = "follow"
+	m._need = ""
+	m._job = {}
+	m.drop_load()
+
+func give_order(m: CrewMember, o: String) -> void:
+	_hold(m, 0.8)
+	if o in ["follow", "scavenge", "wait"] and away_from_base() and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		var player_stays := o == "scavenge" and player.global_position.distance_to(cruiser.global_position) < 25.0
+		if not has_other_guard(m) and not player_stays:
+			m.say("need_guard")
+			m.order = "guard"
+			return
+	if m.order == "drive":
+		cruiser.stop_autopilot()
+		m.stop_driving()
+	if not m.carrying.is_empty() and o != "load" and o != "scavenge":
+		m.drop_load_here()
+	m._job = {}
+	m.task = ""
+	if o == "repair" or o == "cook":
+		m.order = "follow"
+		if o == "repair":
+			if minf(minf(GameState.engine_integrity, GameState.hull_integrity), GameState.tire_integrity) > 97.0:
+				m.say("fine")
+				return
+			if GameState.spare_parts <= 0:
+				m.say("no_parts")
+				return
+		m.task = o
+	elif o == "rest":
+		m.order = "follow"
+		m._need = "sleep"
+		m._timer = INF
+		m.say("sleepy")
+		return
+	else:
+		m.order = o
+		if o == "scavenge":
+			found_something = false
+	m.say(o)
+
+func order_menu(m: CrewMember) -> void:
+	_hold(m, 1.0)
+	var gs := GameState
+	var inside := gs.player_mode != gs.PlayerMode.ON_FOOT_OUTSIDE
+	var opt: Array = []
+	if not inside:
+		opt.append(["ตามมาด้วยกัน", func(): give_order(m, "follow")])
+		opt.append(["เฝ้ารถให้หน่อย", func(): give_order(m, "guard")])
+		opt.append(["รอตรงนี้", func(): give_order(m, "wait")])
+	else:
+		opt.append(["ขับรถให้หน่อย", func(): _drive_menu(m)])
+		opt.append(["ซ่อมรถ (อะไหล่ %d)" % gs.spare_parts, func(): give_order(m, "repair")])
+		opt.append(["ทำอาหารให้ทุกคน (อาหาร %d)" % gs.food, func(): give_order(m, "cook")])
+		opt.append(["ไปนอนพัก", func(): give_order(m, "rest")])
+	if not away_from_base():
+		opt.append(["ขนเสบียงและปืนขึ้นรถ", func(): give_order(m, "load")])
+		if world.hq.near(m.global_position, 40.0) and not m.aboard:
+			opt.append(["แยกกันตรงนี้ (ออกจากทีม)", func(): dismiss(m)])
+	else:
+		var s := site_near_cruiser()
+		if not s.is_empty():
+			opt.append(["ไปขนเสบียงจาก " + str(s["name"]), func(): give_order(m, "scavenge")])
+	opt.append(["ไม่มีอะไร", func(): pass])
+	gs.panel_requested.emit("สั่งงาน " + str(m.data["name"]), _status(m), opt)
+
+func next_stop() -> Dictionary:
+	# The next place ahead on the road where something is left to find.
+	var best := {}
+	var bz := -INF
+	var z := cruiser.global_position.z - 22.0
+	for s in GameState.radar_stations:
+		var p: Vector3 = s["pos"]
+		if not s["looted"] and p.z < z and p.z > bz:
+			bz = p.z
+			best = s
+	return best
+
+func _drive_menu(m: CrewMember) -> void:
+	var opt: Array = []
+	var s := next_stop()
+	if not s.is_empty():
+		opt.append(["ไปจุดแวะถัดไป: %s (%.0f ม.)" % [s["name"], cruiser.global_position.z - float(s["pos"].z)], func(): _drive_to(m, float(s["pos"].z), s["name"])])
+	opt.append(["ขับยาวไป Station Omega", func(): _drive_to(m, -INF, "Station Omega")])
+	if cruiser.auto_driver:
+		opt.append(["จอดรถก่อน", func(): stop_drive(m)])
+	opt.append(["ยังไม่ต้อง", func(): pass])
+	GameState.panel_requested.emit("ให้ %s ขับรถ" % m.data["name"], "ระหว่างนี้คุณเดินในรถ กินข้าว หรือนอนพักได้", opt)
+
+func _drive_to(m: CrewMember, z: float, where: String) -> void:
+	if GameState.player_mode == GameState.PlayerMode.DRIVING:
+		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
+	for o in team():
+		if o != m and o.order == "drive":
+			o.stop_driving()
+	cruiser.auto_stop_z = z
+	cruiser.auto_where = where
+	give_order(m, "drive")
+
+func stop_drive(m: CrewMember) -> void:
+	cruiser.stop_autopilot()
+	for o in team():
+		if o.order == "drive":
+			o.stop_driving()
+	m.say("drive_stop")
+
+func _status(m: CrewMember) -> String:
+	return "%s • เลือด %.0f  อุ่น %.0f  อิ่ม %.0f  แรง %.0f" % [m.activity(), m.health, m.warmth, m.hunger, m.stamina]
+
+func team_menu() -> void:
+	var t := team()
+	if t.is_empty():
+		GameState.notify("ยังไม่มีเพื่อนร่วมทีม เดินไปคุยและชวนคนในตึกศูนย์วิจัยได้ (สูงสุด 2 คน)", "info")
+		return
+	var opt: Array = []
+	var txt: Array[String] = []
+	for m in t:
+		txt.append("%s: %s" % [m.data["name"], _status(m)])
+		opt.append(["สั่งงาน " + str(m.data["name"]), func(): order_menu(m)])
+	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and t.size() > 1 and not away_from_base():
+		opt.append(["ทุกคนตามมา", func():
+			for m in t: give_order(m, "follow")])
+	if GameState.is_web:
+		opt.append(["เสียงพูดของเพื่อน: " + ("เปิด" if voice_on else "ปิด"), func():
+			voice_on = not voice_on
+			team_menu()])
+	opt.append(["ปิด", func(): pass])
+	GameState.panel_requested.emit("ทีมของคุณ (%d/%d คน)" % [t.size(), MAX_TEAM], "\n".join(txt), opt)

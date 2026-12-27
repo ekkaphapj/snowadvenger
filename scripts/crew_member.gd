@@ -1,0 +1,967 @@
+extends Node3D
+class_name CrewMember
+## A person from the research centre. Once recruited they eat, sleep, freeze, fight and help like the player.
+
+const WALK := 1.35     # natural speed of the walk and run cycles
+const RUN := 3.2
+const CARRY_PROPS := {"fuel": ["metal_jerrycan", 1.0], "food": ["ammo_box", 1.6], "parts": ["metal_tool_chest", 0.8], "medkit": ["medical_box", 1.0], "flare": ["ammo_box", 1.2], "ammo": ["ammo_box", 1.4], "weapon": ["ammo_box", 1.8]}
+
+var data: Dictionary
+var mgr: CrewManager
+var world: AntarcticWorld
+var cruiser: SnowCruiser
+
+var alive: bool = true
+var recruited: bool = false
+var aboard: bool = false
+var health: float = 100.0
+var warmth: float = 95.0
+var hunger: float = 90.0
+var stamina: float = 95.0
+
+var order: String = "follow"   # standing order: follow, wait, guard, load, scavenge, drive
+var task: String = "routine"   # what they are doing this moment
+var weapon: Dictionary = {}    # {id, mag}
+var carrying: Dictionary = {}  # {type, amount, label}
+var yaw: float = 0.0
+var lp: Vector3                # position inside the cruiser
+var busy_until: float = 0.0    # talking to the player
+
+var _model: Node3D
+var _ap: AnimationPlayer
+var _anim: String = ""
+var _pose: ArmPose
+var _gun_node: Node3D
+var _crate: MeshInstance3D
+var _bubble: Label3D
+var _bubble_left: float = 0.0
+var _spot: Dictionary = {}
+var _timer: float = 0.0
+var _path := PackedVector3Array()
+var _goal := Vector3(INF, INF, INF)
+var _stuck: float = 0.0
+var _last_pos: Vector3
+var _moving: float = 0.0
+var _crumb: int = -1
+var _shoot_in: float = 0.0
+var _reload: float = 0.0
+var _blind: float = 0.0
+var _target: Creature
+var _think: float = 0.0
+var _job: Dictionary = {}
+var _sack: Array = []          # loot collected on this trip
+var _need: String = ""         # eat, sleep, heal, warm
+var _hurt_flash: float = 0.0
+
+static var _mats: Dictionary = {}
+
+func setup(d: Dictionary, m: CrewManager) -> void:
+	data = d
+	mgr = m
+	world = m.world
+	cruiser = m.cruiser
+	name = d["id"]
+	_model = (load("res://assets/life/%s.glb" % d["id"]) as PackedScene).instantiate()
+	add_child(_model)
+	var mi: MeshInstance3D = _model.find_children("*", "MeshInstance3D", true, false)[0]
+	for i in range(mi.mesh.get_surface_count()):
+		mi.set_surface_override_material(i, _material(d["id"], mi.mesh.surface_get_material(i).resource_name == "hair"))
+	mi.visibility_range_end = 120.0
+	var lib_scene: Node = (load("res://assets/life/people_%s_anims.glb" % ("f" if d["female"] else "m")) as PackedScene).instantiate()
+	var src: AnimationPlayer = lib_scene.find_children("*", "AnimationPlayer", true, false)[0]
+	_ap = AnimationPlayer.new()
+	_model.add_child(_ap)
+	for l in src.get_animation_library_list():
+		_ap.add_animation_library(l, src.get_animation_library(l))
+	lib_scene.free()
+	for a in _ap.get_animation_list():
+		_ap.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+	var sk: Skeleton3D = _model.find_children("*", "Skeleton3D", true, false)[0]
+	_pose = ArmPose.new()
+	sk.add_child(_pose)
+	_pose.setup([["Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand"], ["Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand"]], _model)
+	_crate = MeshInstance3D.new()
+	_crate.position = Vector3(0, 0.95, 0.42)
+	_crate.visible = false
+	_model.add_child(_crate)
+	_bubble = Label3D.new()
+	_bubble.font = load("res://assets/fonts/ui_bold.ttf")
+	_bubble.font_size = 30
+	_bubble.pixel_size = 0.0048
+	_bubble.outline_size = 9
+	_bubble.outline_modulate = Color(0.02, 0.05, 0.10)
+	_bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_bubble.width = 460.0
+	_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bubble.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_bubble.offset = Vector2(0, 10)
+	_bubble.position.y = 1.98
+	_bubble.visibility_range_begin = 3.0 # close by the subtitles are enough
+	_bubble.visibility_range_end = 22.0
+	add_child(_bubble)
+	reset()
+
+static func _material(id: String, hair: bool) -> StandardMaterial3D:
+	var key := id + ("h" if hair else "")
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = load("res://assets/life/%s_tex.webp" % id)
+		m.roughness = 0.85
+		if hair:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			m.alpha_scissor_threshold = 0.45
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_mats[key] = m
+	return _mats[key]
+
+func reset() -> void:
+	if get_parent() != mgr and is_inside_tree():
+		reparent(mgr, false)
+	alive = true
+	recruited = false
+	aboard = false
+	busy_until = 0.0
+	health = 100.0
+	warmth = 95.0
+	hunger = randf_range(80.0, 95.0)
+	stamina = randf_range(85.0, 98.0)
+	order = "follow"
+	task = "routine"
+	_need = ""
+	_job = {}
+	weapon = {}
+	_set_gun("")
+	_sack.clear()
+	drop_load()
+	_spot = {}
+	_timer = 0.0
+	_target = null
+	_path.clear()
+	_bubble_left = 0.0
+	_model.rotation = Vector3.ZERO
+	_model.position = Vector3.ZERO
+	visible = false
+
+# ------------------------------------------------------------------ looks
+func play(a: String, speed: float = 1.0) -> void:
+	if _anim != a:
+		_anim = a
+		_ap.play(a, 0.25)
+	_ap.speed_scale = speed
+
+func _set_gun(id: String) -> void:
+	if _gun_node:
+		_gun_node.queue_free()
+		_gun_node = null
+	if id != "":
+		_gun_node = Weapons.make_model(id)
+		_model.add_child(_gun_node)
+
+func _update_hands(aim_pitch: float) -> void:
+	_crate.visible = not carrying.is_empty()
+	var armed := _gun_node != null and carrying.is_empty() and not aboard
+	if _gun_node:
+		_gun_node.visible = armed
+	if _crate.visible:
+		_pose.want = 1.0
+		_pose.right = Vector3(-0.22, 1.0, 0.40)
+		_pose.left = Vector3(0.22, 1.0, 0.40)
+	elif armed:
+		_pose.want = 1.0
+		var two: bool = Weapons.DEF[weapon["id"]]["two"]
+		var aiming := _target != null
+		var grip := Vector3(-0.12, 1.40, 0.34) if aiming else Vector3(-0.20, 1.06, 0.26)
+		if not two and aiming:
+			grip = Vector3(-0.02, 1.42, 0.50)
+		var dir := Vector3(0, sin(aim_pitch), cos(aim_pitch)) if aiming else Vector3(0.62, -0.42, 0.66).normalized()
+		_pose.right = grip
+		_pose.left = grip + dir * (0.34 if two else 0.03) + (Vector3(0, -0.01, 0) if two else Vector3(0.05, -0.03, 0))
+		_gun_node.transform = Transform3D(Basis.looking_at(dir, Vector3.UP), grip)
+	else:
+		_pose.want = 0.0
+
+func say(key: String, extra: Dictionary = {}) -> void:
+	var list: Array = CrewData.LINES[key]
+	speak(list[randi() % list.size()], extra)
+
+func speak(txt: String, extra: Dictionary = {}) -> void:
+	txt = CrewData.fill(txt, data["female"], extra)
+	_bubble.text = txt
+	_bubble_left = clampf(2.2 + txt.length() * 0.06, 3.0, 8.0)
+	mgr.on_speech(self, txt)
+
+func body_pos() -> Vector3:
+	return global_position
+
+func title() -> String:
+	return "%s (%s)" % [data["name"], data["job"]]
+
+func activity() -> String:
+	if not alive: return "เสียชีวิต"
+	match _need:
+		"eat": return "กินข้าว"
+		"sleep": return "นอนหลับ"
+		"heal": return "ทำแผล"
+		"warm": return "ผิงไฟให้อุ่น"
+	if _target: return "กำลังสู้!"
+	match order:
+		"wait": return "รออยู่"
+		"guard": return "เฝ้ารถ"
+		"load": return "ขนเสบียงขึ้นรถ"
+		"scavenge": return "ค้นหาเสบียง"
+		"drive": return "ขับรถ"
+	if task == "repair": return "ซ่อมรถ"
+	if task == "cook": return "ทำอาหาร"
+	return "อยู่ในรถ" if aboard else "ตามคุณมา"
+
+# ------------------------------------------------------------------ needs
+func needs(delta: float) -> void:
+	# The same rules as GameState.update_survival().
+	var gs := GameState
+	var in_hq := world.hq.near(global_position)
+	var b := world.building_at(global_position)
+	var sheltered := aboard or b != null or world.is_sheltered(global_position)
+	var alpha := Vector2(global_position.x, global_position.z).length() < 55.0
+	var felt := gs.cabin_temp
+	if not aboard:
+		if in_hq: felt = 21.0
+		elif sheltered and alpha: felt = 15.0
+		elif b: felt = maxf(gs.outside_temp + 24.0, 1.0)
+		elif sheltered: felt = maxf(gs.outside_temp + 18.0, -4.0)
+		elif alpha: felt = gs.outside_temp + 10.0
+		else: felt = gs.outside_temp
+	if felt < 4.0:
+		warmth = maxf(0.0, warmth - clampf((4.0 - felt) * 0.12, 0.3, 4.8) * delta)
+	elif felt > 10.0:
+		warmth = minf(100.0, warmth + clampf((felt - 10.0) * 0.25, 0.6, 3.6) * delta)
+	var drain := 0.07
+	if not sheltered:
+		drain = 0.45 if alpha else 0.75 + gs.storm_intensity * 1.6
+	elif not aboard and not alpha:
+		drain = 0.28
+	elif order == "drive" and task == "drive":
+		drain = 0.26
+	if _need != "sleep":
+		stamina = maxf(0.0, stamina - drain * delta)
+	hunger = maxf(0.0, hunger - (0.24 if not sheltered else (0.17 if gs.vehicle_pos.z < -30.0 else 0.05)) * delta)
+	var hp := 0.0
+	if stamina <= 0.5 and not sheltered: hp += 3.0
+	if warmth <= 1.0: hp += 3.0
+	elif warmth < 15.0: hp += 0.5
+	if hunger <= 1.0: hp += 1.0
+	if hp > 0.0:
+		health = maxf(0.0, health - hp * delta)
+		if hp > 2.0 and mgr.may_say(self, "freezing", 14.0):
+			say("freezing_in" if aboard else "freezing")
+	elif warmth > 55.0 and hunger > 40.0:
+		health = minf(100.0, health + (0.5 if mgr.has_medic() else 0.2) * delta)
+	if health <= 0.0:
+		die()
+
+func hurt(amount: float, by: Creature) -> void:
+	if not alive:
+		return
+	health = maxf(0.0, health - amount * 0.8)
+	AudioManager.play_sfx("hurt", -8.0, 1.25 if data["female"] else 0.95)
+	_hurt_flash = 0.4
+	if mgr.may_say(self, "hurt", 5.0):
+		say("hurt")
+	if _target == null:
+		_target = by
+	if health <= 0.0:
+		die()
+
+func die() -> void:
+	if not alive:
+		return
+	alive = false
+	speak(CrewData.LINES["die"][0])
+	drop_load()
+	_pose.want = 0.0
+	if order == "drive":
+		cruiser.stop_autopilot()
+	play("idle", 0.0)
+	var tw := create_tween()
+	tw.tween_property(_model, "rotation:x", -PI * 0.5, 0.9).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(_model, "position:y", 0.14, 0.9)
+	mgr.on_death(self)
+
+# ------------------------------------------------------------------ carrying
+func pick_up(type: String, amount: float, label: String) -> void:
+	carrying = {"type": type, "amount": amount, "label": label}
+	var p: Array = CARRY_PROPS[type.get_slice(":", 0)]
+	_crate.mesh = load("res://assets/props/%s.res" % p[0])
+	_crate.scale = Vector3.ONE * float(p[1])
+	_crate.position.y = 0.88
+	AudioManager.play_sfx("scavenge", -10.0)
+
+func drop_load() -> void:
+	carrying = {}
+	if _crate:
+		_crate.visible = false
+
+# ------------------------------------------------------------------ getting about
+func _arrived(to: Vector3, within: float) -> bool:
+	var p := lp if aboard else global_position
+	return Vector2(p.x - to.x, p.z - to.z).length() < within and absf(p.y - to.y) < 1.3
+
+func go(to: Vector3, run: bool, delta: float, within: float = 0.35) -> bool:
+	# Returns true on arrival. `to` is a world position, or a cruiser position while aboard.
+	if _arrived(to, within):
+		_moving = 0.0
+		return true
+	if _goal.distance_to(to) > 0.8 or _path.is_empty():
+		_goal = to
+		_path = mgr.plan_inside(lp, to) if aboard else mgr.plan(global_position, to)
+		_stuck = 0.0
+	_walk(run, delta)
+	return false
+
+func _walk(run: bool, delta: float) -> void:
+	var p := lp if aboard else global_position
+	while _path.size() > 1 and Vector2(_path[0].x - p.x, _path[0].z - p.z).length() < 0.35 and absf(_path[0].y - p.y) < 1.6:
+		_path.remove_at(0)
+	if _path.is_empty():
+		return
+	var to := _path[0]
+	var flat := Vector3(to.x - p.x, 0, to.z - p.z)
+	var tired := 0.7 if stamina < 15.0 or health < 25.0 else 1.0
+	var speed := (4.6 if run and carrying.is_empty() else 2.7) * tired
+	if aboard:
+		speed = 1.7
+	var step := flat.limit_length(speed * delta)
+	var q := p + step
+	if aboard:
+		mgr.open_cabin_doors(p, to)
+		q.y = mgr.cabin_floor(q, p.y)
+		lp = q
+		position = lp
+	else:
+		mgr.open_doors(p, self)
+		q = world.resolve_people(p, q, 0.24)
+		q = cruiser.push_outside_hull(q)
+		q.y = lerpf(p.y, world.get_floor_height_for_player(q), minf(1.0, delta * 14.0))
+		global_position = q
+	if flat.length() > 0.02:
+		_turn(atan2(flat.x, flat.z), delta * 9.0)
+	var real := Vector2(q.x - p.x, q.z - p.z).length() / maxf(delta, 0.0001)
+	_moving = lerpf(_moving, real, minf(1.0, delta * 10.0))
+	if real < speed * 0.25:
+		_stuck += delta
+		if _stuck > 1.6:
+			_stuck = 0.0
+			if _path.size() > 1 or flat.length() > 0.5:
+				# Something is in the way and no detour helped: step to the next point of the route.
+				var n := to
+				if not aboard:
+					n.y = world.get_floor_height_for_player(to)
+					global_position = n
+				else:
+					lp = n
+				_path.clear()
+	else:
+		_stuck = maxf(0.0, _stuck - delta)
+
+func _turn(want: float, amount: float) -> void:
+	yaw = lerp_angle(yaw, want, clampf(amount, 0.0, 1.0))
+	rotation = Vector3(0, yaw, 0)
+
+func face(p: Vector3, amount: float) -> void:
+	var d := p - (lp if aboard else global_position)
+	if Vector2(d.x, d.z).length() > 0.05:
+		_turn(atan2(d.x, d.z), amount)
+
+func stand_at(p: Vector3, y: float) -> void:
+	global_position = p
+	yaw = y
+	rotation = Vector3(0, yaw, 0)
+	_path.clear()
+
+func board(delta: float) -> void:
+	if aboard:
+		return
+	var at := cruiser.visual_root.to_global(Vector3(3.75, 0, 0.1))
+	at.y = world.get_floor_height_for_player(at)
+	if go(at, true, delta, 0.9):
+		if not GameState.cruiser_door_open:
+			GameState.cruiser_door_open = true
+			AudioManager.play_sfx("click", -8.0)
+		mgr.door_by_crew = true
+		if cruiser.door_angle < -1.0 and absf(cruiser.velocity_fwd) < 3.0:
+			aboard = true
+			reparent(cruiser.visual_root, false)
+			lp = cruiser.get_interior_entry_local_pos()
+			position = lp
+			_path.clear()
+			_stow_gun()
+
+func leave(delta: float) -> void:
+	if not aboard:
+		return
+	if go(Vector3(1.35, SnowCruiser.DECK1_Y, 0.1), false, delta, 0.5):
+		if not GameState.cruiser_door_open:
+			GameState.cruiser_door_open = true
+			AudioManager.play_sfx("click", -8.0)
+		mgr.door_by_crew = true
+		if cruiser.door_angle < -1.0:
+			aboard = false
+			var at := cruiser.visual_root.to_global(Vector3(3.75, 0, 0.1))
+			reparent(mgr, false)
+			at.y = world.get_floor_height_for_player(at)
+			global_position = at
+			yaw = cruiser.heading_rad + PI * 0.5
+			_path.clear()
+			_take_gun()
+
+func _go_out(delta: float, work: bool) -> void:
+	# Nobody steps outside half frozen, half asleep, or unarmed in front of a bear.
+	if mgr.danger_outside() and not mgr.can_arm():
+		_cabin_life(delta)
+		return
+	if work:
+		if warmth < 62.0:
+			_need = "warm"
+			return
+		if stamina < 38.0:
+			_need = "sleep"
+			say("sleepy")
+			return
+	_spot = {}
+	task = ""
+	leave(delta)
+
+func _take_gun() -> void:
+	# From the gun locker by the door, the best one there is ammunition for.
+	if not weapon.is_empty() or not carrying.is_empty():
+		return
+	for id in ["rifle", "shotgun", "carbine", "pistol"]:
+		for w in GameState.locker_weapons:
+			if w["id"] == id and int(w["mag"]) + int(GameState.locker_ammo.get(Weapons.DEF[id]["ammo"], 0)) > 0:
+				GameState.locker_weapons.erase(w)
+				weapon = w
+				_set_gun(id)
+				return
+
+func _stow_gun() -> void:
+	if weapon.is_empty():
+		return
+	GameState.locker_weapons.append(weapon)
+	weapon = {}
+	_set_gun("")
+
+# ------------------------------------------------------------------ every frame
+func tick(delta: float) -> void:
+	_bubble_left -= delta
+	_bubble.visible = _bubble_left > 0.0
+	if not alive:
+		return
+	_timer -= delta
+	_moving = maxf(0.0, _moving - delta * 6.0)
+	if recruited:
+		needs(delta)
+		if not alive:
+			return
+	var talking := busy_until > GameState.expedition_elapsed_sec
+	var aim := 0.0
+	if talking:
+		face(cruiser.visual_root.to_local(mgr.player.global_position) if aboard else mgr.player.global_position, delta * 6.0)
+		play("talk")
+	elif not recruited:
+		_routine(delta)
+	elif _fight(delta):
+		aim = _aim_pitch()
+	else:
+		_live(delta)
+	_animate(talking)
+	_update_hands(aim)
+
+func _animate(talking: bool) -> void:
+	if _moving > 0.35:
+		if _moving > 2.95:
+			play("run", _moving / RUN)
+		else:
+			play("walk", _moving / WALK)
+	elif not talking and _anim in ["walk", "run"]:
+		play("talk" if _bubble_left > 1.0 else "idle")
+
+func _rest_pose(a: String, lie: bool, y: float) -> void:
+	# On a bed the standing pose is simply laid down.
+	if lie:
+		_model.rotation = Vector3(-PI * 0.5, 0, 0)
+		_model.position = Vector3(0, y, -0.85).rotated(Vector3.UP, 0.0)
+	else:
+		_model.rotation = Vector3.ZERO
+		_model.position = Vector3(0, y, 0)
+	play(a, 0.35 if lie else 1.0)
+
+func _stand_up() -> void:
+	if _model.rotation.x != 0.0 or _model.position != Vector3.ZERO:
+		_model.rotation = Vector3.ZERO
+		_model.position = Vector3.ZERO
+
+# --- a normal day at the centre
+func _routine(delta: float) -> void:
+	if _spot.is_empty():
+		_stand_up()
+		var free := world.hq.spots.filter(func(s): return s["by"] == "")
+		_spot = free[randi() % free.size()]
+		_spot["by"] = data["id"]
+		_timer = INF
+	var at: Vector3 = world.hq.global_position + _spot["pos"]
+	if _timer == INF:
+		var reach := at
+		if _spot["lie"]:
+			reach = at + Vector3(-1.6 if _spot["pos"].x > 5.0 else -1.4, -0.28, 0)
+		if go(reach, false, delta, 0.55):
+			global_position = at if not _spot["lie"] else reach
+			_turn(deg_to_rad(_spot["yaw"]), 1.0)
+			if _spot["lie"]:
+				global_position = at + Vector3(0, -0.28, 0)
+			_rest_pose(_spot["anim"], _spot["lie"], 0.86 if _spot["lie"] else 0.0)
+			_timer = randf_range(25.0, 70.0)
+	elif _timer <= 0.0:
+		leave_spot()
+
+func leave_spot() -> void:
+	if _spot.is_empty():
+		return
+	_spot["by"] = ""
+	_stand_up()
+	if _spot["lie"]:
+		global_position += Vector3(-1.5, 0, 0)
+	_spot = {}
+	_path.clear()
+
+func place_at_random_spot() -> void:
+	_spot = {}
+	_routine(0.0)
+	global_position = world.hq.global_position + _spot["pos"]
+	if _spot["lie"]:
+		leave_spot()
+		_routine(0.0)
+		global_position = world.hq.global_position + world.hq.gate_in
+
+# --- fighting
+func _fight(delta: float) -> bool:
+	_shoot_in -= delta
+	_reload -= delta
+	_think -= delta
+	if _think <= 0.0:
+		_think = 0.3
+		_target = mgr.threat_for(self)
+	if _target == null or not _target.alive:
+		_target = null
+		return false
+	if aboard:
+		# The guard goes out to defend the cruiser; everybody else stays behind steel walls.
+		if order == "guard" and _target.state == "raid" and warmth > 25.0 and mgr.can_arm():
+			leave(delta)
+			return true
+		_target = null
+		return false
+	_stand_up()
+	var d := global_position.distance_to(_target.global_position)
+	if weapon.is_empty():
+		_flee(delta, "flee")
+		return true
+	var w: Dictionary = Weapons.DEF[weapon["id"]]
+	if int(weapon["mag"]) <= 0 and _reload <= 0.0:
+		var ammo: int = GameState.locker_ammo.get(w["ammo"], 0)
+		if ammo <= 0:
+			_flee(delta, "no_ammo")
+			return true
+		var take := mini(ammo, int(w["mag"]))
+		GameState.locker_ammo[w["ammo"]] = ammo - take
+		weapon["mag"] = take
+		_reload = float(w["reload"]) * 1.25
+		AudioManager.play_sfx("reload", -10.0)
+	if not carrying.is_empty():
+		drop_load_here()
+	if d < 5.0 and float(data["brave"]) < 0.95:
+		var away := global_position + (global_position - _target.global_position).normalized() * 3.0
+		var q := world.resolve_people(global_position, global_position + (away - global_position).limit_length(2.2 * delta), 0.24)
+		q = cruiser.push_outside_hull(q)
+		q.y = world.get_floor_height_for_player(q)
+		global_position = q
+	face(_target.global_position, delta * 8.0)
+	play("idle")
+	var eye := global_position + Vector3(0, 1.45, 0)
+	var at := _target.centre()
+	var clear := world.trace(eye, at) > 0.94
+	if not clear:
+		# Hold the aim for a moment in case it comes round the corner, then carry on.
+		_blind += delta
+		if _blind > 2.5:
+			_target = null
+			_think = 3.0
+			_blind = 0.0
+			return false
+		return true
+	_blind = 0.0
+	if _reload <= 0.0 and _shoot_in <= 0.0 and d < float(w["range"]):
+		var skill: float = data["aim"]
+		_shoot_in = float(w["rate"]) + randf_range(0.35, 0.8) / skill
+		if w["auto"]:
+			_shoot_in = 0.12 if randf() < 0.72 else 0.9
+		weapon["mag"] = int(weapon["mag"]) - 1
+		var miss := deg_to_rad((1.0 - skill) * 5.0)
+		var dir := (at - eye).normalized() + Vector3(randf_range(-miss, miss), randf_range(-miss, miss), randf_range(-miss, miss))
+		Combat.I.fire(weapon["id"], eye, dir.normalized(), eye + dir.normalized() * 0.8, self)
+	return true
+
+func drop_load_here() -> void:
+	# Keep it for later: the loot goes back on the list where it was found.
+	for l in _sack:
+		l["taken"] = false
+		l["claimed"] = false
+		l["node"].visible = true
+	_sack.clear()
+	if _job.has("loot"):
+		_job["loot"]["claimed"] = false
+	_job = {}
+	drop_load()
+
+func _aim_pitch() -> float:
+	if _target == null:
+		return 0.0
+	var v := _target.centre() - (global_position + Vector3(0, 1.42, 0))
+	return atan2(v.y, Vector2(v.x, v.z).length())
+
+func _flee(delta: float, line: String) -> void:
+	if mgr.may_say(self, line, 8.0):
+		say(line)
+	if global_position.distance_to(cruiser.global_position) < 70.0:
+		board(delta)
+	else:
+		go(mgr.player.global_position, true, delta, 1.5)
+
+# --- living and working
+func _live(delta: float) -> void:
+	_check_needs()
+	if _need != "":
+		_satisfy(delta)
+		return
+	match order:
+		"follow": _follow(delta)
+		"wait": _wait(delta)
+		"guard": _guard(delta)
+		"load": _load(delta)
+		"scavenge": _scavenge(delta)
+		"drive": _drive(delta)
+
+func _check_needs() -> void:
+	if _need != "" or not carrying.is_empty():
+		return
+	if not aboard:
+		var alpha := Vector2(global_position.x, global_position.z).length() < 60.0
+		if warmth < 28.0 or stamina < 14.0 or health < 28.0:
+			# In a derelict building with the player: stay together unless it is really bad.
+			if alpha and world.hq.near(global_position):
+				return
+			_need = "warm"
+			say("cold" if warmth < 28.0 else ("wounded" if health < 28.0 else "sleepy"))
+		return
+	if task in ["repair", "cook"]:
+		return
+	if health < 55.0 and GameState.medkits > 0:
+		_need = "heal"
+		say("wounded")
+	elif hunger < 32.0 and GameState.food > 0:
+		_need = "eat"
+		say("eat")
+	elif hunger < 20.0 and mgr.may_say(self, "no_food", 60.0):
+		say("no_food")
+	elif stamina < 22.0:
+		if order == "drive":
+			say("drive_tired")
+			mgr.driver_tired(self)
+		else:
+			say("sleepy")
+		_need = "sleep"
+	if _need != "":
+		_timer = INF
+		if task == "drive":
+			cruiser.stop_autopilot()
+			task = ""
+
+func _satisfy(delta: float) -> void:
+	if not aboard:
+		_stand_up()
+		board(delta)
+		return
+	match _need:
+		"warm":
+			if _sit(Vector3(0.75, SnowCruiser.DECK2_Y, 2.65), PI * 0.5, "idle", delta) and warmth > 72.0:
+				_need = ""
+				say("warm_again")
+			elif stamina < 21.0 or (health < 54.0 and GameState.medkits > 0) or (hunger < 31.0 and GameState.food > 0):
+				_need = "" # something else is more urgent
+		"eat":
+			if _sit(Vector3(-0.25, SnowCruiser.DECK1_Y, 2.65), -PI * 0.5, "work", delta):
+				if _timer == INF:
+					_timer = 7.0
+				elif _timer <= 0.0:
+					if GameState.food > 0:
+						GameState.food -= 1
+						hunger = minf(100.0, hunger + 50.0)
+						stamina = minf(100.0, stamina + 18.0)
+						warmth = minf(100.0, warmth + 18.0)
+						AudioManager.play_sfx("eat", -10.0)
+					_need = ""
+		"heal":
+			if _sit(Vector3(0.45, SnowCruiser.DECK1_Y, 5.48), PI * 0.5, "work", delta):
+				if _timer == INF:
+					_timer = 5.0
+				elif _timer <= 0.0:
+					if GameState.medkits > 0:
+						GameState.medkits -= 1
+						health = minf(100.0, health + (70.0 if mgr.has_medic() else 50.0))
+						say("healed")
+					_need = ""
+		"sleep":
+			if _arrived(Vector3(0.1, SnowCruiser.DECK2_Y, 6.55), 0.4) or _model.rotation.x != 0.0:
+				if _model.rotation.x == 0.0:
+					lp = Vector3(-1.35, SnowCruiser.DECK2_Y, 6.55)
+					position = lp
+					_turn(0.0, 1.0)
+					_rest_pose("idle", true, 0.62)
+				stamina = minf(100.0, stamina + 1.9 * delta)
+				if warmth < 70.0: # under two blankets
+					warmth += 1.4 * delta
+				if stamina > 88.0 or (stamina > 45.0 and (hunger < 15.0 or mgr.wake_all)):
+					_need = ""
+					_stand_up()
+					lp = Vector3(0.1, SnowCruiser.DECK2_Y, 6.55)
+					position = lp
+					_path.clear()
+					say("awake")
+			else:
+				go(Vector3(0.1, SnowCruiser.DECK2_Y, 6.55), false, delta, 0.3)
+	if _need == "":
+		_timer = 0.0
+
+func _sit(at: Vector3, facing: float, anim: String, delta: float) -> bool:
+	if go(at, false, delta, 0.25):
+		_turn(facing, delta * 8.0)
+		play(anim)
+		return true
+	return false
+
+func _cabin_life(delta: float) -> void:
+	# Look out of the window, read the map, warm hands at the stove...
+	if task in ["repair", "cook"]:
+		_do_task(delta)
+		return
+	if mgr.wants_repair(self):
+		return
+	if _spot.is_empty() or _timer <= 0.0:
+		var others: Array = mgr.members.filter(func(o): return o != self and o.aboard).map(func(o): return o._spot.get("pos"))
+		var list := mgr.CABIN_SPOTS.filter(func(s): return not others.has(s["pos"]))
+		_spot = list[randi() % list.size()].duplicate()
+		_timer = randf_range(25.0, 60.0)
+	_sit(_spot["pos"], _spot["yaw"], _spot["anim"], delta)
+
+func _do_task(delta: float) -> void:
+	if task == "repair":
+		if _sit(Vector3(0.32, SnowCruiser.DECK1_Y, -3.70), PI * 0.5, "work", delta):
+			if _job.is_empty():
+				_job = {"left": 9.0 / float(data["fix"]) + 3.0, "clang": 0.0}
+			_job["left"] -= delta
+			_job["clang"] -= delta
+			if _job["clang"] <= 0.0:
+				_job["clang"] = 2.6
+				AudioManager.play_sfx("repair", -14.0)
+			if _job["left"] <= 0.0:
+				_job = {}
+				task = ""
+				if mgr.finish_repair(self):
+					say("repaired")
+	elif task == "cook":
+		if _sit(Vector3(-0.25, SnowCruiser.DECK1_Y, 2.65), -PI * 0.5, "work", delta):
+			if _job.is_empty():
+				_job = {"left": 6.0}
+			_job["left"] -= delta
+			if _job["left"] <= 0.0:
+				_job = {}
+				task = ""
+				mgr.finish_cooking(self)
+
+func _follow(delta: float) -> void:
+	if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		if aboard:
+			_cabin_life(delta)
+		else:
+			board(delta)
+		return
+	if aboard:
+		_go_out(delta, false)
+		return
+	var p := mgr.player.global_position
+	var gap := 1.9 + 0.9 * mgr.team().find(self)
+	var d := Vector2(p.x - global_position.x, p.z - global_position.z).length()
+	if d < gap and absf(p.y - global_position.y) < 1.0:
+		if d < 0.9: # make way in narrow corridors
+			var side := (global_position - p).normalized() * delta * 1.6
+			var q := world.resolve_people(global_position, global_position + side, 0.24)
+			global_position = cruiser.push_outside_hull(q)
+		_crumb = -1
+		if _anim != "talk" or _bubble_left <= 0.0:
+			play("talk" if _bubble_left > 1.0 else "idle")
+		face(p, delta * 2.5)
+		return
+	var run := d > 5.5
+	if absf(p.y - global_position.y) < 0.7 and mgr.clear_walk(global_position, p):
+		_crumb = -1
+		_path = PackedVector3Array([p])
+		_goal = p
+		_walk(run, delta)
+		return
+	# Out of sight: follow the player's footprints.
+	var c := mgr.next_crumb(global_position, _crumb)
+	if c >= 0:
+		_crumb = c
+		var at: Vector3 = mgr.crumbs[c]["pos"]
+		_path = PackedVector3Array([at])
+		_goal = at
+		_walk(run, delta)
+	else:
+		go(p, run, delta, gap)
+
+func _wait(delta: float) -> void:
+	if aboard:
+		_cabin_life(delta)
+	else:
+		play("talk" if _bubble_left > 1.0 else "idle")
+
+func _guard(delta: float) -> void:
+	# Stand watch by the door, and warm up inside every now and then.
+	if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		order = "follow"
+		return
+	if aboard:
+		if warmth > 70.0 and stamina > 45.0 and GameState.storm_intensity < 0.4 and not GameState.is_night_time() and mgr.can_arm():
+			leave(delta)
+		else:
+			_cabin_life(delta)
+		return
+	if warmth < 45.0 or stamina < 35.0 or GameState.storm_intensity > 0.55:
+		board(delta)
+		return
+	var at := cruiser.visual_root.to_global(Vector3(4.6, 0, 1.6))
+	at.y = world.get_floor_height_for_player(at)
+	if go(at, false, delta, 0.6):
+		play("idle")
+		_turn(cruiser.heading_rad + PI * 0.5 + sin(Time.get_ticks_msec() * 0.00035) * 1.1, delta * 1.5)
+
+func _load(delta: float) -> void:
+	# Warehouse -> cruiser hold, one load at a time.
+	if carrying.is_empty():
+		if aboard:
+			_go_out(delta, true)
+			return
+		if _job.is_empty():
+			_job = mgr.next_warehouse_load()
+			if _job.is_empty():
+				say("loaded")
+				order = "follow"
+				return
+		if go(_job["pos"], true, delta, 0.9):
+			face(_job["pos"], 1.0)
+			pick_up(_job["type"], _job["amount"], _job["label"])
+			_job = {}
+	else:
+		_bring_home(delta)
+
+func _bring_home(delta: float) -> void:
+	if not aboard:
+		board(delta)
+		return
+	if go(Vector3(-0.1, SnowCruiser.DECK1_Y, 7.35), false, delta, 0.35):
+		var bits: Array[String] = []
+		var full := false
+		for l in (_sack if not _sack.is_empty() else [carrying]):
+			if GameState.store_supply(l["type"], l["amount"]):
+				bits.append(l["label"])
+			else: # too heavy: it stays where it was found
+				full = true
+				if l.has("node"):
+					l["taken"] = false
+					l["claimed"] = false
+					l["node"].visible = true
+		if not bits.is_empty():
+			GameState.notify("%s ขน %s ขึ้นรถแล้ว" % [data["name"], ", ".join(bits)], "good")
+		_sack.clear()
+		world._sync_radar_static_data()
+		drop_load()
+		_job = {}
+		if full:
+			say("full")
+			order = "follow" if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE else "guard"
+
+func _scavenge(delta: float) -> void:
+	if not carrying.is_empty():
+		# Up to three things per trip while still warm and awake enough.
+		if _job.is_empty() and not aboard and _sack.size() < 3 and warmth > 45.0 and stamina > 30.0 and world.building_at(global_position):
+			_job = mgr.next_loot(self)
+			if not _job.has("ruin"):
+				_job = {}
+		if _job.is_empty():
+			_bring_home(delta)
+			return
+	if _job.is_empty():
+		_job = mgr.next_loot(self)
+		if _job.is_empty():
+			say("scavenged" if mgr.found_something else "nothing")
+			order = "follow" if mgr.has_other_guard(self) or GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE else "guard"
+			return
+		mgr.found_something = true
+	if aboard:
+		_go_out(delta, true)
+		return
+	if go(_job["pos"], true, delta, 1.1):
+		if _job.has("loot"):
+			var l: Dictionary = _job["loot"]
+			if l["taken"]:
+				_job = {}
+				return
+			l["taken"] = true
+			l["node"].visible = false
+			_sack.append(l)
+			pick_up(l["type"], l["amount"], l["label"])
+			_job = {}
+		else:
+			_job["take"].call()
+			_job = {}
+
+func _drive(delta: float) -> void:
+	if not aboard:
+		board(delta)
+		return
+	if GameState.player_mode == GameState.PlayerMode.DRIVING:
+		order = "follow"
+		task = ""
+		cruiser.stop_autopilot()
+		return
+	var seat := Vector3(0.0, SnowCruiser.DECK2_Y, -5.55)
+	if task != "drive":
+		if go(Vector3(0.0, SnowCruiser.DECK2_Y, -4.65), false, delta, 0.35):
+			task = "drive"
+			lp = seat
+			position = lp
+			_path.clear()
+			cruiser.start_autopilot(self)
+	else:
+		lp = seat
+		position = lp
+		_turn(PI, 1.0)
+		play("sit")
+
+func stop_driving() -> void:
+	if task == "drive":
+		task = ""
+		_stand_up()
+		lp = Vector3(0.0, SnowCruiser.DECK2_Y, -4.65)
+		position = lp
+		_path.clear()
+	if order == "drive":
+		order = "follow"

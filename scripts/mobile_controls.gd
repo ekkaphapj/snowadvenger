@@ -57,6 +57,7 @@ func _release_all() -> void:
 	_pedal = 0
 	GameState.touch_move = Vector2.ZERO
 	GameState.touch_brake = false
+	GameState.fire_held = false
 
 func _driving() -> bool:
 	return GameState.player_mode == GameState.PlayerMode.DRIVING
@@ -75,10 +76,26 @@ func _layout() -> void:
 		_zone("exit", Rect2(Vector2(x - step * 2.0, 78), PILL), "ลุกจากที่", C_BLUE)
 		_steer_rect = Rect2(Vector2(M, vs.y - M - STEER_SIZE.y), STEER_SIZE)
 		_pedal_gas = Rect2(vs - Vector2(M, M) - GAS_SIZE, GAS_SIZE)
+		_zone("team", Rect2(Vector2(x, 144), PILL), "ทีม", C_GREEN)
+		if absf(GameState.current_speed_kmh) < 6.0:
+			_zone("door", Rect2(Vector2(x - step, 144), PILL), "ปิดประตู" if GameState.cruiser_door_open else "เปิดประตู", C_ORANGE if GameState.cruiser_door_open else C_BLUE)
 		_pedal_brake = Rect2(Vector2(_pedal_gas.position.x - 10.0 - BRAKE_SIZE.x, vs.y - M - BRAKE_SIZE.y), BRAKE_SIZE)
 	else:
 		var sz := Vector2(196, 150)
 		_zone("interact", Rect2(vs - Vector2(M, M) - sz, sz), "", C_ORANGE if GameState.current_interact_visible else Color(0.16, 0.24, 0.33, 0.5))
+		_zone("team", Rect2(Vector2(x, 78), PILL), "ทีม", C_GREEN)
+		var outside := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE
+		if not outside or GameState.player_world_pos.distance_to(GameState.vehicle_pos) < 8.5:
+			_zone("door", Rect2(Vector2(x - step, 78), PILL), "ปิดประตู" if GameState.cruiser_door_open else "เปิดประตู", C_ORANGE if GameState.cruiser_door_open else C_BLUE)
+		if outside and GameState.carrying_type != "":
+			_zone("drop", Rect2(Vector2(x - step * 2.0, 78), PILL), "วางของ", C_BLUE)
+		elif outside and not GameState.loadout.is_empty():
+			var w := GameState.active_weapon()
+			_zone("weapon", Rect2(Vector2(x - step * 2.0, 78), PILL), "หยิบปืน" if w.is_empty() else str(Weapons.DEF[w["id"]]["short"]), C_BLUE if w.is_empty() else C_ORANGE)
+			if not w.is_empty():
+				var fire := Rect2(Vector2(vs.x - M - sz.x - 12.0 - 150.0, vs.y - M - 150.0), Vector2(150, 150))
+				_zone("fire", fire, "ยิง", C_RED)
+				_zone("reload", Rect2(Vector2(x, vs.y - M - sz.y - 10.0 - PILL.y), PILL), "บรรจุ", C_BLUE)
 
 func _zone(id: String, r: Rect2, label: String, col: Color) -> void:
 	_zones[id] = {"rect": r, "label": label, "col": col}
@@ -91,6 +108,10 @@ func _zone_at(pt: Vector2) -> String:
 
 func _input(event: InputEvent) -> void:
 	if not visible:
+		return
+	if GameState.ui_modal:
+		if not _touches.is_empty():
+			_release_all()
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
@@ -113,6 +134,11 @@ func _finger_down(idx: int, pt: Vector2) -> void:
 	var id := _zone_at(pt)
 	if id == "" and not _driving() and prompt_banner and prompt_banner.visible and prompt_banner.get_global_rect().has_point(pt):
 		id = "interact"
+	if id == "fire":
+		_touches[idx] = "fire"
+		_pressed_zone[idx] = id
+		GameState.fire_held = true
+		return
 	if id != "":
 		_touches[idx] = "tap"
 		_pressed_zone[idx] = id
@@ -148,7 +174,7 @@ func _finger_move(idx: int, pt: Vector2, rel: Vector2) -> void:
 				v = Vector2.ZERO
 			GameState.touch_move = Vector2(v.x, -v.y)
 			GameState.touch_sprint_or_low_gear = -v.y > 0.85
-		"look":
+		"look", "fire": # the thumb on the trigger can also aim
 			# Positions are in UI units, so undo the UI scale to keep the same turn per centimetre.
 			GameState.touch_look_delta += rel * 1.25 * get_window().content_scale_factor
 
@@ -161,6 +187,8 @@ func _finger_up(idx: int) -> void:
 		"joy":
 			GameState.touch_move = Vector2.ZERO
 			GameState.touch_sprint_or_low_gear = false
+		"fire":
+			GameState.fire_held = false
 	_touches.erase(idx)
 	_pressed_zone.erase(idx)
 
@@ -176,6 +204,11 @@ func _tap(id: String) -> void:
 		"view": GameState.toggle_camera_view()
 		"lights": GameState.touch_lights_pressed.emit()
 		"heater": GameState.cycle_heater()
+		"door": GameState.touch_door_pressed.emit()
+		"team": GameState.touch_team_pressed.emit()
+		"weapon": GameState.touch_weapon_pressed.emit()
+		"reload": GameState.touch_reload_pressed.emit()
+		"drop": GameState.touch_drop_pressed.emit()
 		"flare": GameState.touch_flare_pressed.emit()
 		"exit", "interact": GameState.touch_interact_pressed.emit()
 		"low":
@@ -232,6 +265,10 @@ func _draw() -> void:
 		draw_style_box(_style(z["col"], _pressed_zone.values().has(id)), r)
 		if id == "interact":
 			_draw_interact(r)
+		elif id == "fire":
+			var w := GameState.active_weapon()
+			_text(r.get_center() - Vector2(0, 14), "ยิง", 40, r.size.x - 12.0)
+			_text(r.get_center() + Vector2(0, 34), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]], 23, r.size.x - 12.0, Color(1.0, 0.95, 0.75))
 		else:
 			_text(r.get_center(), z["label"], 21, r.size.x - 12.0)
 	_draw_status()

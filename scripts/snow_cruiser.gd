@@ -6,6 +6,9 @@ class_name SnowCruiser
 # Vehicle physics parameters
 var velocity_fwd: float = 0.0
 var steer_angle: float = 0.0
+var auto_driver: CrewMember = null # a companion at the wheel
+var auto_stop_z: float = -INF
+var auto_where: String = ""
 var heading_rad: float = 0.0
 var current_pitch: float = 0.0
 var current_roll: float = 0.0
@@ -879,10 +882,21 @@ func _build_double_decker_hull_and_rooms() -> void:
 		visual_root.add_child(cl)
 		cabin_lights.append(cl)
 
-	# Register all 10 interior stations across Deck 1 & Deck 2!
+	# Gun locker beside the boarding door
+	_add_box(visual_root, Vector3(0.10, 1.25, 1.10), Vector3(2.10, DECK1_Y + 1.15, -1.45), _mat_dark_metal)
+	for ry in [0.62, 1.70]:
+		_add_box(visual_root, Vector3(0.20, 0.06, 1.12), Vector3(2.02, DECK1_Y + ry, -1.45), _mat_door_steel)
+	for i in range(3):
+		var g := Weapons.make_model(["rifle", "shotgun", "carbine"][i])
+		g.position = Vector3(1.99, DECK1_Y + 0.92, -1.80 + i * 0.34)
+		g.rotation_degrees = Vector3(90, 0, 0)
+		visual_root.add_child(g)
+	_add_room_sign("ตู้ปืน", Vector3(2.02, DECK1_Y + 1.92, -1.45), -90.0)
+	# Register the interior stations across Deck 1 & Deck 2
 	interior_interactables = [
 		# Deck 1 Stations
 		{"id": "cruiser_door_in", "deck": 1, "pos": Vector3(2.0, DECK1_Y + 0.8, 0.10),   "radius": 2.1},
+		{"id": "gun_locker",      "deck": 1, "pos": Vector3(1.9, DECK1_Y + 0.8, -1.40),  "radius": 1.5},
 		{"id": "workbench",       "deck": 1, "pos": Vector3(0.9, DECK1_Y + 0.8, -3.70),  "radius": 2.4},
 		{"id": "galley",          "deck": 1, "pos": Vector3(-0.9, DECK1_Y + 0.8, 2.65),  "radius": 2.2},
 		{"id": "medkit",          "deck": 1, "pos": Vector3(1.0, DECK1_Y + 0.8, 5.48),   "radius": 2.2},
@@ -1281,6 +1295,8 @@ func _build_track_ribbon() -> void:
 	add_child(_track_inst)
 
 func reset_to_start(start_pos: Vector3) -> void:
+	stop_autopilot()
+	auto_stop_z = -INF
 	global_position = start_pos
 	velocity_fwd = 0.0
 	steer_angle = 0.0
@@ -1452,7 +1468,7 @@ func toggle_door() -> void:
 
 func is_point_inside_exterior_box(world_p: Vector3) -> bool:
 	var lp := visual_root.to_local(world_p)
-	return absf(lp.x) < 2.85 and lp.z > -8.6 and lp.z < 10.8
+	return absf(lp.x) < 3.15 and lp.z > -8.9 and lp.z < 11.1 and lp.y < 7.6
 
 func push_outside_hull(world_p: Vector3) -> Vector3:
 	var lp := visual_root.to_local(world_p)
@@ -1592,12 +1608,12 @@ func _process(delta: float) -> void:
 		hl.visible = GameState.headlights_on and (GameState.fuel > 0.05 or GameState.phase == GameState.Phase.TITLE)
 		hl.light_energy = 13.0 if high_beam else 2.0
 
-	var engine_running := (GameState.fuel > 0.05 and (GameState.player_mode == GameState.PlayerMode.DRIVING or GameState.phase == GameState.Phase.TITLE))
+	var engine_running := (GameState.fuel > 0.05 and (GameState.player_mode == GameState.PlayerMode.DRIVING or auto_driver != null or GameState.phase == GameState.Phase.TITLE))
 	exhaust_particles.emitting = engine_running
 
 	if GameState.phase == GameState.Phase.PLAYING and NetworkManager.is_multiplayer and not NetworkManager.is_local_driver():
 		_apply_remote_cruiser_state(delta)
-	elif GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
+	elif GameState.phase == GameState.Phase.PLAYING and (GameState.player_mode == GameState.PlayerMode.DRIVING or auto_driver != null):
 		_update_driving(delta)
 	else:
 		velocity_fwd = lerpf(velocity_fwd, 0.0, delta * 4.0)
@@ -1651,10 +1667,60 @@ func _apply_remote_cruiser_state(delta: float) -> void:
 	GameState.distance_remaining = maxf(0.0, global_position.z - GameState.DESTINATION_Z)
 	_update_tracks()
 
+func start_autopilot(who: CrewMember) -> void:
+	auto_driver = who
+	GameState.npc_driving = true
+
+func stop_autopilot() -> void:
+	auto_driver = null
+	GameState.npc_driving = false
+	steer_angle = 0.0
+
+func _road_x(z: float) -> float:
+	# The middle of the valley, and the bridge wherever there is a crevasse.
+	var x: float = world_ref.get_corridor_center_x(z)
+	for cr in world_ref.crevasses:
+		var near: float = 1.0 - smoothstep(26.0, 85.0, absf(z - float(cr["z"])))
+		if near > 0.0:
+			x = lerpf(x, float(cr["bridge_x"]), near)
+	return x
+
+func _autopilot() -> Vector3:
+	# x: throttle, y: steering, z: brake
+	var speed := absf(velocity_fwd)
+	var p := global_position
+	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE or GameState.fuel <= 0.05:
+		return Vector3(0, 0, 1) # wait for whoever got off
+	if p.z <= auto_stop_z + maxf(1.0, speed * speed / 26.0):
+		if speed < 0.4:
+			var who := auto_driver
+			stop_autopilot()
+			who.stop_driving()
+			who.say("drive_arrive")
+			GameState.notify("ถึงจุดแวะแล้ว: " + auto_where, "good")
+		return Vector3(0, 0, 1)
+	var tz := p.z - (13.0 + speed * 1.0)
+	var to := Vector2(_road_x(tz) - p.x, tz - p.z)
+	var err := wrapf(atan2(-to.x, -to.y) - heading_rad, -PI, PI)
+	var want := 13.5 * float(auto_driver.data["drive"])
+	want *= clampf(1.15 - absf(err) * 1.6, 0.3, 1.0)
+	want *= lerpf(1.0, 0.55, GameState.storm_intensity)
+	for cr in world_ref.crevasses:
+		var ahead := p.z - float(cr["z"])
+		if ahead > -20.0 and ahead < 60.0:
+			want = minf(want, 7.0)
+	if GameState.active_avalanche:
+		want = 18.0
+	for b in GameState.radar_boulders: # let a boulder roll past
+		var d: Vector3 = b - p
+		if d.z < -4.0 and d.z > -26.0 and absf(d.x) < 14.0:
+			want = 0.0
+	return Vector3(clampf((want - velocity_fwd) * 0.8, 0.0, 1.0), clampf(err * 2.4, -1.0, 1.0), 1.0 if velocity_fwd > want + 2.5 else 0.0)
+
 func _update_driving(delta: float) -> void:
 	crevasse_recover_cooldown = maxf(0.0, crevasse_recover_cooldown - delta)
 
-	var tlook := GameState.consume_touch_look()
+	var tlook := GameState.consume_touch_look() if auto_driver == null else Vector2.ZERO
 	if tlook != Vector2.ZERO:
 		cam_yaw_offset -= tlook.x * 0.0055
 		if GameState.camera_view == GameState.CameraView.FIRST_PERSON:
@@ -1667,6 +1733,12 @@ func _update_driving(delta: float) -> void:
 	var steer_in := clampf(Input.get_axis("turn_right", "turn_left") - GameState.touch_move.x, -1.0, 1.0)
 	var braking := Input.is_action_pressed("handbrake") or GameState.touch_brake
 	GameState.low_gear = Input.is_action_pressed("low_gear") or GameState.touch_sprint_or_low_gear
+	if auto_driver:
+		var cmd := _autopilot()
+		throttle = cmd.x
+		steer_in = cmd.y
+		braking = cmd.z > 0.0
+		GameState.low_gear = false
 
 	var has_fuel := GameState.fuel > 0.05
 	var engine_factor := lerpf(0.30, 1.0, GameState.engine_integrity / 100.0)
@@ -1718,7 +1790,7 @@ func _update_driving(delta: float) -> void:
 	var next_pos := global_position + step
 
 	if next_pos.z > -16.0 and next_pos.z < 22.0:
-		next_pos.x = clampf(next_pos.x, -8.5, 6.8)
+		next_pos.x = clampf(next_pos.x, -5.6, 6.8)
 	else:
 		next_pos.x = clampf(next_pos.x, -155.0, 155.0)
 
@@ -1732,8 +1804,15 @@ func _update_driving(delta: float) -> void:
 				add_trauma(0.5)
 			velocity_fwd *= -0.25
 		else:
-			global_position.x = next_pos.x
-			global_position.z = clampf(next_pos.z, GameState.DESTINATION_Z - 35.0, 50.0)
+			next_pos.z = clampf(next_pos.z, GameState.DESTINATION_Z - 35.0, 50.0)
+			if world_ref.vehicle_blocked(next_pos) and not world_ref.vehicle_blocked(global_position):
+				if absf(velocity_fwd) > 4.0:
+					GameState.apply_damage(4.0, 1.0, 1.0, "รถชนอาคาร! ถอยแล้วอ้อมไป")
+					add_trauma(0.4)
+				velocity_fwd *= -0.3
+			else:
+				global_position.x = next_pos.x
+				global_position.z = next_pos.z
 
 		if world_ref.has_method("is_in_crevasse") and world_ref.is_in_crevasse(global_position.x, global_position.z):
 			if crevasse_recover_cooldown <= 0.0:
@@ -1761,7 +1840,8 @@ func _update_driving(delta: float) -> void:
 	GameState.distance_remaining = maxf(0.0, global_position.z - GameState.DESTINATION_Z)
 	if world_ref and world_ref.has_method("get_biome_name_at"):
 		var bname: String = world_ref.get_biome_name_at(global_position.x, global_position.z)
-		GameState.current_room_name = "ขับรถ • " + bname
+		if auto_driver == null:
+			GameState.current_room_name = "ขับรถ • " + bname
 
 	if speed_abs > 1.5:
 		GameState.wear_vehicle(0.0, 0.0, 0.016 * speed_abs * delta, 0.030 * speed_abs * delta)

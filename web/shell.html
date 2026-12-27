@@ -225,6 +225,30 @@ $GODOT_HEAD_INCLUDE
 	$('coopClose').onclick = () => api.hide();
 })();
 </script>
+<script>
+// Companions speak with the device's own Thai voice, where there is one.
+(function () {
+	const synth = window.speechSynthesis;
+	if (!synth || !window.SpeechSynthesisUtterance) return;
+	let voices = [];
+	const refresh = () => { voices = synth.getVoices().filter((v) => /^th\b/i.test(v.lang.replace('_', '-'))); };
+	refresh();
+	if (synth.addEventListener) synth.addEventListener('voiceschanged', refresh);
+	const FEMALE = /kanya|narisa|premwadee|achara|female/i, MALE = /niwat|pattara/i;
+	window.speakThai = function (text, pitch, female) {
+		if (!voices.length || document.hidden) return;
+		if (synth.pending) synth.cancel();
+		const u = new SpeechSynthesisUtterance(text.replace(/\([^)]*\)/g, ''));
+		u.lang = 'th-TH';
+		u.voice = voices.find((v) => (female ? FEMALE : MALE).test(v.name)) || voices[0];
+		// Most devices only have one voice: pitch tells people apart.
+		u.pitch = Math.max(0.5, Math.min(1.6, pitch * (female ? 1.12 : 0.72)));
+		u.rate = 1.08;
+		u.volume = 0.9;
+		synth.speak(u);
+	};
+})();
+</script>
 <script src="$GODOT_URL"></script>
 <script>
 const GODOT_CONFIG = $GODOT_CONFIG;

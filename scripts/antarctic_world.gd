@@ -50,12 +50,23 @@ var warehouse_door_angle: float = 0.0
 var warehouse_interactables: Array[Dictionary] = []
 
 # Dynamic Weather state
+# Buildings people can walk through (see building.gd)
+var hq: Building
+var ruins: Array[Building] = []
+var buildings: Array[Building] = []
+var wall_boxes: Array[AABB] = []          # stores and small stations, for sight lines and bullets
+var dropped: Array[Dictionary] = []       # things put down on the way
+var _box_doors: Array[Dictionary] = []    # {aabb, open: Callable}
+var _homely: float = 0.0                  # 1 = in the lit rooms of the research centre
+var _dark: float = 0.0                    # 1 = deep inside a derelict building
+
 var _weather_timer: float = 26.0
 var _target_storm: float = 0.0
 var _target_aurora: float = 0.65
 var _was_in_blizzard: bool = false
 var _flags_root: Node3D
 var _lamp_strength: float = 1.0
+var warm_up_building: Building = null # see Main._warm_up_rest()
 var _night_lights: Array = [] # [light, full energy]; dimmed by day
 var _last_sky_state: Vector4 = Vector4(-1.0, 0.0, 0.0, 0.0)
 var _last_reflection_state: Vector4 = Vector4(-1.0, 0.0, 0.0, 0.0)
@@ -149,6 +160,8 @@ func _build_remaining_world_async() -> void:
 	await get_tree().process_frame
 	_build_station_omega()
 	_build_abandoned_stations()
+	_build_ruins()
+	_collect_wall_boxes()
 	done_steps += 1.0
 	world_load_progress.emit(done_steps / total_steps, false)
 
@@ -617,25 +630,22 @@ func _build_station_alpha() -> void:
 	root.position = Vector3(0.0, base_y, 0.0)
 	add_child(root)
 
-	# Two linked living modules on stilts, left of the departure pad
-	_build_habitat_module(root, Vector3(-19.5, 4.3, -1.6), Vector3(16.0, 3.4, 5.6), _mat_module_orange)
-	_build_habitat_module(root, Vector3(-21.5, 4.3, 7.4), Vector3(12.0, 3.4, 5.2), _mat_module_white)
-	_add_box(root, Vector3(2.4, 2.5, 4.0), Vector3(-20.5, 4.1, 3.0), _mat_dark_steel)
-	_add_box(root, Vector3(0.16, 2.1, 1.1), Vector3(-11.46, 3.8, -1.6), _mat_dark_steel)
-	_add_box(root, Vector3(2.0, 0.10, 2.4), Vector3(-10.4, 2.6, -1.6), _mat_dark_steel)
-	_build_stairs(root, Vector3(-9.4, 2.65, -1.6), Vector3(1, 0, 0), 1.5)
+	# The two-storey research centre, left of the departure pad (see Bases.build_hq)
+	hq = Bases.build_hq(self, Vector3(-22.0, base_y, 0.0))
+	buildings.append(hq)
 
-	# Radar dome and satellite dish on the roofs
+	# Radar dome and satellite dish on its roof
 	var dome := SphereMesh.new()
 	dome.radius = 1.9
 	dome.height = 3.8
 	dome.radial_segments = 24
 	dome.rings = 12
-	_add_mesh(root, dome, Vector3(-24.6, 7.4, -1.6), _mat_module_white)
-	_add_cyl(root, 1.3, 0.6, Vector3(-24.6, 6.2, -1.6), _mat_dark_steel)
-	_add_cyl(root, 0.09, 1.6, Vector3(-18.6, 6.8, 7.4), _mat_dark_steel)
-	var dish := _add_mesh(root, Scenery.dish(1.3), Vector3(-18.6, 7.8, 7.4), _mat_module_white)
+	_add_mesh(root, dome, Vector3(-28.0, 9.0, -7.0), _mat_module_white)
+	_add_cyl(root, 1.3, 0.9, Vector3(-28.0, 7.6, -7.0), _mat_dark_steel)
+	_add_cyl(root, 0.09, 1.8, Vector3(-17.5, 8.2, 8.0), _mat_dark_steel)
+	var dish := _add_mesh(root, Scenery.dish(1.3), Vector3(-17.5, 9.3, 8.0), _mat_module_white)
 	dish.rotation_degrees = Vector3(-32, 40, 0)
+	_add_sign3d(root, "ศูนย์วิจัย ALPHA", Vector3(-11.68, 4.22, 0.0), Vector3(0, 90, 0), Color(1.0, 0.92, 0.6), 0.013)
 
 	# Fuel tanks in cradles, radio mast, fuel drums and a stack of cargo
 	for fz in [14.0, 17.4]:
@@ -651,13 +661,13 @@ func _build_station_alpha() -> void:
 	_add_cyl(root, 0.30, 0.45, Vector3(-27.0, 26.0, 14.0), _mat_beacon_orange)
 	for b in [Vector3(-11.6, 0, 13.2), Vector3(-10.8, 0, 13.9), Vector3(-11.7, 0, 14.3), Vector3(-10.7, 0, 12.9)]:
 		_spawn_prop(root, "barrel_03", b, Vector3(0, b.z * 90.0, 0), Vector3(1.25, 1.25, 1.25))
-	for c in [[Vector3(-13.0, 0.7, -9.5), 8.0], [Vector3(-14.6, 0.7, -9.9), -6.0], [Vector3(-13.7, 2.1, -9.6), 22.0]]:
+	for c in [[Vector3(-13.0, 0.7, -14.5), 8.0], [Vector3(-14.6, 0.7, -14.9), -6.0], [Vector3(-13.7, 2.1, -14.6), 22.0]]:
 		_add_box(root, Vector3(1.4, 1.4, 1.4), c[0], _mat_crate, Vector3(0, c[1], 0))
-	_add_roof_snow(root, Vector2(1.4, 1.4), Vector3(-13.7, 2.8, -9.6), 0.22)
+	_add_roof_snow(root, Vector2(1.4, 1.4), Vector3(-13.7, 2.8, -14.6), 0.22)
 
 	# Wind-packed drifts and a flag line beside the pad
 	_add_drift(root, 13.0, 1.5, 4.0, Vector3(-17.0, 0.0, 19.2), 0.0)
-	_add_drift(root, 7.0, 1.3, 3.0, Vector3(-13.8, 0.0, -8.4), 0.0)
+	_add_drift(root, 12.0, 1.5, 3.0, Vector3(-25.0, 0.0, -12.2), 180.0)
 	for i in range(5):
 		_add_cyl(root, 0.035, 2.4, Vector3(-7.6, 1.2, -16.0 - i * 5.0), _mat_dark_steel)
 		_add_box(root, Vector3(0.02, 0.34, 0.55), Vector3(-7.6, 2.2, -15.7 - i * 5.0), _mat_flag_red)
@@ -666,7 +676,7 @@ func _build_station_alpha() -> void:
 	_build_supply_warehouse(root, base_y)
 
 	# Warm station courtyard floodlights
-	for lx in [-11.5, 9.5]:
+	for lx in [-10.2, 9.5]:
 		_add_cyl(root, 0.09, 7.5, Vector3(lx, 3.7, -11.5), _mat_dark_steel)
 		_add_box(root, Vector3(0.9, 0.22, 0.5), Vector3(lx - signf(lx) * 0.3, 7.5, -11.5), _mat_dark_steel)
 		_add_box(root, Vector3(0.75, 0.06, 0.38), Vector3(lx - signf(lx) * 0.3, 7.37, -11.5), _mat_window_glow)
@@ -731,6 +741,9 @@ func _is_near_station(p: Vector2, radius: float) -> bool:
 	for st in abandoned_stations:
 		var c: Vector3 = st["center"]
 		if p.distance_to(Vector2(c.x, c.z)) < radius:
+			return true
+	for b in ruins:
+		if b.reach.grow(radius - 4.0).has_point(p - Vector2(b.position.x, b.position.z)):
 			return true
 	return false
 
@@ -1003,7 +1016,161 @@ func get_floor_height_for_player(pos: Vector3) -> float:
 	for st in abandoned_stations:
 		if is_point_inside_abandoned_station(pos, st):
 			return float(st["center"].y) + 0.26
+	for b in buildings:
+		if b.near(pos):
+			var y := b.floor_at(pos)
+			if not is_nan(y):
+				return y if b.covers(pos) else maxf(y, get_terrain_height(pos.x, pos.z))
 	return get_terrain_height(pos.x, pos.z)
+
+# ------------------------------------------------------------------ buildings with rooms
+func _build_ruins() -> void:
+	# Stock: [type, label, amount]. The first eight lie upstairs or by the generator, the rest deeper in the cellar.
+	var defs := [
+		{"id": "ruin_a", "z": -680.0, "dx": 54.0, "name": "ศูนย์วิจัยร้าง K-7", "seed": 7, "stock": [
+			["ammo:9mm", "กระสุน 9 มม.", 24.0], ["medkit", "ชุดปฐมพยาบาล", 1.0], ["food", "ลังอาหารแห้ง", 4.0], ["medkit", "ชุดปฐมพยาบาล", 1.0], ["fuel", "ถังน้ำมันดีเซล", 45.0], ["fuel", "ถังน้ำมันดีเซล", 45.0], ["parts", "กล่องอะไหล่", 3.0],
+			["food", "ลังอาหารแห้ง", 5.0], ["food", "ลังอาหารแห้ง", 4.0], ["flare", "กล่องพลุ", 2.0], ["weapon:shotgun", "ปืนลูกซอง", 1.0], ["ammo:12g", "ลูกซอง 12 เกจ", 18.0], ["ammo:308", "กระสุน .308", 10.0], ["medkit", "ชุดยาทดลอง", 1.0]]},
+		{"id": "ruin_b", "z": -1960.0, "dx": 54.0, "name": "ศูนย์วิจัยร้าง ZERO", "seed": 23, "stock": [
+			["ammo:556", "กระสุน 5.56", 60.0], ["medkit", "ชุดปฐมพยาบาล", 2.0], ["food", "ลังอาหารแห้ง", 5.0], ["medkit", "ชุดปฐมพยาบาล", 1.0], ["fuel", "ถังน้ำมันดีเซล", 50.0], ["fuel", "ถังน้ำมันดีเซล", 50.0], ["parts", "กล่องอะไหล่", 4.0],
+			["food", "ลังอาหารแห้ง", 5.0], ["food", "ลังอาหารแห้ง", 5.0], ["flare", "กล่องพลุ", 2.0], ["weapon:carbine", "ปืนไรเฟิลอัตโนมัติ", 1.0], ["ammo:556", "กระสุน 5.56", 90.0], ["ammo:12g", "ลูกซอง 12 เกจ", 18.0], ["parts", "กล่องอะไหล่", 3.0]]},
+	]
+	for d in defs:
+		var z: float = d["z"]
+		var x := get_corridor_center_x(z) + float(d["dx"])
+		var side := -signf(float(d["dx"]))
+		var top := -INF
+		for ix in range(-9, 10, 3):
+			for iz in range(-10, 11, 4):
+				top = maxf(top, get_terrain_height(x + ix, z + iz))
+		var foot := get_terrain_height(x + side * 20.0, z)
+		var b := Bases.build_ruin(self, Vector3(x, top, z), d["id"], d["name"], side, d["stock"], d["seed"], foot - top)
+		# A red beacon that can be seen from the trail
+		var mast := Vector3(-side * 6.5, 6.9, -7.5)
+		_add_mesh(b.shell, Scenery.lattice_mast(12.0, 0.9, 0.25), mast, _mat_module_orange)
+		_add_cyl(b.shell, 0.45, 0.65, mast + Vector3(0, 12.2, 0), _mat_beacon_orange)
+		var bl := OmniLight3D.new()
+		bl.position = mast + Vector3(0, 12.4, 0)
+		bl.light_color = Color(1.0, 0.18, 0.08)
+		bl.light_energy = 10.0
+		bl.omni_range = 55.0
+		b.add_child(bl)
+		_night_lights.append([bl, 10.0])
+		ruins.append(b)
+		buildings.append(b)
+
+func _collect_wall_boxes() -> void:
+	wall_boxes.clear()
+	_box_doors.clear()
+	var add := func(c: Vector3, hw: float, hd: float, h: float, side: float, gap: float, is_open: Callable):
+		wall_boxes.append(AABB(c + Vector3(-hw, 0, -hd), Vector3(0.3, h, hd * 2.0)) if side > 0.0 else AABB(c + Vector3(hw - 0.3, 0, -hd), Vector3(0.3, h, hd * 2.0)))
+		wall_boxes.append(AABB(c + Vector3(-hw, 0, -hd), Vector3(hw * 2.0, h, 0.3)))
+		wall_boxes.append(AABB(c + Vector3(-hw, 0, hd - 0.3), Vector3(hw * 2.0, h, 0.3)))
+		wall_boxes.append(AABB(c + Vector3(-hw, h, -hd), Vector3(hw * 2.0, 0.3, hd * 2.0)))
+		var fx := side * hw - 0.15
+		wall_boxes.append(AABB(c + Vector3(fx, 0, -hd), Vector3(0.3, h, hd - gap)))
+		wall_boxes.append(AABB(c + Vector3(fx, 0, gap), Vector3(0.3, h, hd - gap)))
+		wall_boxes.append(AABB(c + Vector3(fx, 2.9, -gap), Vector3(0.3, h - 2.9, gap * 2.0)))
+		_box_doors.append({"aabb": AABB(c + Vector3(fx, 0, -gap), Vector3(0.3, 2.9, gap * 2.0)), "open": is_open})
+	add.call(warehouse_center, warehouse_half.x, warehouse_half.y, 5.0, -1.0, 1.4, func(): return GameState.warehouse_door_open)
+	for st in abandoned_stations:
+		add.call(st["center"], st["half_w"], st["half_d"], 4.3, st["door_side"], 1.3, func(): return st["door_open"])
+
+func drop_item(type: String, label: String, amount: float, at: Vector3) -> void:
+	var n := Bases.loot_model(type)
+	add_child(n)
+	n.global_position = at
+	dropped.append({"type": type, "label": label, "amount": amount, "pos": at, "node": n})
+
+func building_at(p: Vector3, margin: float = 0.0) -> Building:
+	for b in buildings:
+		if b.near(p, margin):
+			return b
+	return null
+
+func is_sheltered(p: Vector3) -> bool:
+	# Inside or right next to any building: animals stay out.
+	if absf(p.x - warehouse_center.x) < warehouse_half.x + 1.0 and absf(p.z - warehouse_center.z) < warehouse_half.y + 1.0:
+		return true
+	for st in abandoned_stations:
+		var c: Vector3 = st["center"]
+		if absf(p.x - c.x) < 6.2 and absf(p.z - c.z) < 6.6:
+			return true
+	return building_at(p, 0.4) != null
+
+func resolve_people(old_pos: Vector3, new_pos: Vector3, radius: float = 0.3) -> Vector3:
+	var p := resolve_warehouse_collision(old_pos, new_pos)
+	p = resolve_abandoned_stations_collision(old_pos, p)
+	for b in buildings:
+		p = b.resolve(old_pos, p, radius)
+	return p
+
+func trace(a: Vector3, b: Vector3, ground: bool = false) -> float:
+	# How far along a->b (0..1) a wall, a floor or the snow is met.
+	var best := 1.0
+	for bl in buildings:
+		best = minf(best, bl.trace(a, b))
+	var length := maxf(a.distance_to(b), 0.001)
+	for w in wall_boxes:
+		var hit = w.intersects_segment(a, b)
+		if hit != null:
+			best = minf(best, a.distance_to(hit) / length)
+	for d in _box_doors:
+		if not d["open"].call():
+			var hit = (d["aabb"] as AABB).intersects_segment(a, b)
+			if hit != null:
+				best = minf(best, a.distance_to(hit) / length)
+	if ground:
+		var n := clampi(int(length * best / 2.5), 2, 40)
+		for i in range(1, n + 1):
+			var t := best * i / n
+			var p := a.lerp(b, t)
+			if building_at(p) == null and p.y < get_terrain_height(p.x, p.z):
+				return best * (i - 0.5) / n
+	return best
+
+func vehicle_blocked(p: Vector3) -> bool:
+	for b in buildings:
+		if b.near(p, 3.4):
+			return true
+	for st in abandoned_stations:
+		var c: Vector3 = st["center"]
+		if absf(p.x - c.x) < 9.2 and absf(p.z - c.z) < 9.2:
+			return true
+	return false
+
+func _update_buildings(delta: float) -> void:
+	var p := GameState.player_world_pos
+	var on_foot := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and GameState.phase == GameState.Phase.PLAYING
+	var dark := 0.0
+	for b in buildings:
+		var close := b.near(p, 60.0)
+		if not close and not b.interior.visible and b != warm_up_building:
+			continue
+		var active := (on_foot and b.near(p, 9.0)) or b == warm_up_building
+		b.set_active(active)
+		if on_foot and b.near(p, 1.0):
+			b.visitors.append(p)
+		b.tick(delta)
+		if active:
+			# Only the lamps of this floor and the rooms around: a mesh can take eight lights at most.
+			var order := b.lamps.duplicate()
+			var l := (p if b != warm_up_building else b.global_position + Vector3(0, 1, 0)) - b.global_position
+			order.sort_custom(func(m, n): return _lamp_rank(m, l) < _lamp_rank(n, l))
+			for i in range(order.size()):
+				var on: bool = i < 5 and _lamp_rank(order[i], l) < 16.0
+				var full: float = order[i].get_meta("full")
+				var e := full if on else 0.0
+				if b != hq and on:
+					e *= 0.45 + 0.55 * clampf(sin(Time.get_ticks_msec() * 0.013 + i * 2.1) * 1.4 + sin(Time.get_ticks_msec() * 0.0031 + i) + 1.2, 0.0, 1.0)
+				order[i].light_energy = lerpf(order[i].light_energy, e, minf(1.0, delta * 8.0))
+				order[i].visible = order[i].light_energy > 0.03
+			if b != hq and b.covers(p):
+				dark = 1.0 if p.y - b.global_position.y < 2.4 else 0.75
+	_dark = move_toward(_dark, dark, delta * 1.6)
+	_homely = move_toward(_homely, 1.0 if GameState.in_hq and on_foot else 0.0, delta * 2.0)
+
+func _lamp_rank(lamp: OmniLight3D, l: Vector3) -> float:
+	return Vector2(lamp.position.x - l.x, lamp.position.z - l.z).length() + (30.0 if absf(lamp.position.y - l.y - 1.2) > 2.2 else 0.0)
 
 # ==============================================================
 # 4 WALKABLE ABANDONED RESEARCH STATIONS ALONG THE CONTINENT!
@@ -1270,6 +1437,8 @@ func _sync_radar_static_data() -> void:
 	for st in abandoned_stations:
 		var all_looted: bool = st["fuel_looted"] and st["food_looted"] and st["gear_looted"]
 		GameState.radar_stations.append({"pos": st["center"], "name": st["name"], "looted": all_looted})
+	for b in ruins:
+		GameState.radar_stations.append({"pos": b.global_position, "name": b.title, "looted": b.loot.all(func(l): return l["taken"])})
 	for c in caches:
 		GameState.radar_stations.append({"pos": c["pos"], "name": c["name"], "looted": bool(c["looted"])})
 
@@ -1539,6 +1708,11 @@ func reset_world() -> void:
 		st["beacon_light"].visible = true
 		st["beacon_bulb"].visible = true
 
+	for b in buildings:
+		b.reset()
+	for it in dropped:
+		it["node"].queue_free()
+	dropped.clear()
 	_sync_radar_static_data()
 	GameState.avalanche_warning.emit(false)
 	GameState.active_avalanche = false
@@ -1713,6 +1887,7 @@ func _process(delta: float) -> void:
 		if is_instance_valid(b["node"]):
 			GameState.radar_boulders.append(b["node"].global_position)
 
+	_update_buildings(delta)
 	_update_weather(delta)
 	_update_avalanches(delta)
 	_update_flares(delta)
@@ -1885,7 +2060,10 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 
 	env_res.tonemap_exposure = lerpf(1.25, 1.0, day_f)
 	env_res.ambient_light_color = Color(0.16, 0.26, 0.46).lerp(Color(0.40, 0.60, 0.92), day_f)
-	env_res.ambient_light_energy = lerpf(0.50, 0.40, day_f) * lerpf(1.0, 1.4, s * day_f)
+	env_res.ambient_light_energy = lerpf(0.50, 0.40, day_f) * lerpf(1.0, 1.4, s * day_f) * lerpf(1.0, 0.22, _dark)
+	if _homely > 0.0:
+		env_res.ambient_light_color = env_res.ambient_light_color.lerp(Color(0.92, 0.86, 0.78), _homely)
+		env_res.ambient_light_energy = lerpf(env_res.ambient_light_energy, 0.42, _homely)
 	aurora_fill_light.light_color = Color(0.25, 1.0, 0.62)
 	aurora_fill_light.light_energy = 0.20 * a * night_f * (1.0 - s)
 	# On the web it stays on at zero energy: hiding it by day would need a second set of shaders,
@@ -2067,4 +2245,6 @@ func make_warm_up_samples(track_material: Material) -> Node3D:
 	track.mesh = _boulder_mesh
 	track.material_override = track_material
 	root.add_child(track)
+	for w in Weapons.ORDER:
+		root.add_child(Weapons.make_model(w))
 	return root

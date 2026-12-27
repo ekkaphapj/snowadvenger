@@ -20,13 +20,25 @@ func _ready() -> void:
 		"impact": "res://assets/audio/impact_thud.wav",
 		"click": "res://assets/audio/ui_click.wav",
 		"victory": "res://assets/audio/victory_chime.wav",
+		"gun_pistol": "res://assets/audio/gun_pistol.wav",
+		"gun_shotgun": "res://assets/audio/gun_shotgun.wav",
+		"gun_rifle": "res://assets/audio/gun_rifle.wav",
+		"gun_carbine": "res://assets/audio/gun_carbine.wav",
+		"reload": "res://assets/audio/reload.wav",
+		"dry": "res://assets/audio/dry.wav",
+		"bear_roar": "res://assets/audio/bear_roar.wav",
+		"mutant_roar": "res://assets/audio/mutant_roar.wav",
+		"mammoth_call": "res://assets/audio/mammoth_call.wav",
+		"hit_flesh": "res://assets/audio/hit_flesh.wav",
+		"hurt": "res://assets/audio/hurt.wav",
+		"door_slam": "res://assets/audio/door_slam.wav",
 	}
 	for k in sfx_map:
 		var res = load(sfx_map[k])
 		if res:
 			_sfx_streams[k] = res
 
-	for i in range(6):
+	for i in range(10):
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_sfx_players.append(p)
@@ -49,7 +61,7 @@ func _make_loop_player(path: String, initial_db: float) -> AudioStreamPlayer:
 
 func _process(delta: float) -> void:
 	# Dynamic wind & blizzard mix based on storm intensity + indoor/cabin muffling
-	var is_indoors := (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE) or GameState.is_in_warehouse
+	var is_indoors := (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE) or GameState.is_in_warehouse or GameState.in_hq or GameState.in_ruin
 	var inside_muffle := -8.0 if is_indoors else 0.0
 	var s := GameState.storm_intensity
 
@@ -60,7 +72,7 @@ func _process(delta: float) -> void:
 	_blizzard_player.volume_db = lerpf(_blizzard_player.volume_db, target_bliz_db, delta * 2.5)
 
 	# Diesel engine sound
-	var active_engine := (GameState.phase == GameState.Phase.PLAYING) and GameState.fuel > 0.05 and (GameState.player_mode == GameState.PlayerMode.DRIVING or GameState.heater_level > 0)
+	var active_engine := (GameState.phase == GameState.Phase.PLAYING) and GameState.fuel > 0.05 and (GameState.player_mode == GameState.PlayerMode.DRIVING or GameState.npc_driving or GameState.heater_level > 0)
 	var speed_ratio := clampf(absf(GameState.current_speed_kmh) / 38.0, 0.0, 1.0)
 	var target_eng_db := (-16.0 + speed_ratio * 8.0 + (inside_muffle * 0.35)) if active_engine else -55.0
 	var target_pitch := 0.78 + speed_ratio * 0.62 + (0.14 if GameState.low_gear else 0.0)

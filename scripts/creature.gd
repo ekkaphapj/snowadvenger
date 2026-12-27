@@ -1,0 +1,413 @@
+extends Node3D
+class_name Creature
+## Polar bears and mammoths roam outside; the mutants lie in wait inside derelict buildings.
+
+const KIND := {
+	"polar_bear": {"name": "หมีขั้วโลก", "hp": 170.0, "walk": 1.25, "run": 6.4, "nwalk": 1.25, "nrun": 6.0, "dmg": 17.0, "every": 1.5, "reach": 2.3, "sight": 34.0, "r": 0.75, "sfx": "bear_roar", "flee": 0.28, "mutant": false,
+		"hits": [[Vector3(0, 1.0, -0.6), 0.55, 1.0], [Vector3(0, 1.05, 0.25), 0.55, 1.0], [Vector3(0, 1.2, 1.0), 0.32, 1.3], [Vector3(0, 1.22, 1.42), 0.26, 2.4]]},
+	"mammoth": {"name": "ช้างแมมมอธ", "hp": 780.0, "walk": 1.3, "run": 5.6, "nwalk": 1.35, "nrun": 4.6, "dmg": 34.0, "every": 2.2, "reach": 4.4, "sight": 15.0, "r": 1.6, "sfx": "mammoth_call", "flee": 0.0, "mutant": false,
+		"hits": [[Vector3(0, 1.8, -0.8), 1.15, 1.0], [Vector3(0, 2.0, 0.3), 1.2, 1.0], [Vector3(0, 2.5, 1.55), 0.75, 1.9], [Vector3(0, 0.8, 0), 0.8, 0.7]]},
+	"zombie_bear": {"name": "หมีซอมบี้กลายพันธุ์", "hp": 250.0, "walk": 1.0, "run": 4.7, "nwalk": 1.25, "nrun": 6.0, "dmg": 16.0, "every": 1.5, "reach": 2.2, "sight": 15.0, "r": 0.6, "sfx": "mutant_roar", "flee": 0.0, "mutant": true,
+		"hits": [[Vector3(0, 1.0, -0.6), 0.5, 1.0], [Vector3(0, 1.05, 0.25), 0.55, 1.0], [Vector3(0, 1.2, 1.0), 0.3, 1.4], [Vector3(0, 1.22, 1.42), 0.27, 2.6]]},
+	"zombie_seal": {"name": "แมวน้ำซอมบี้กลายพันธุ์", "hp": 130.0, "walk": 0.8, "run": 3.1, "nwalk": 0.8, "nrun": 2.4, "dmg": 11.0, "every": 1.3, "reach": 1.9, "sight": 13.0, "r": 0.5, "sfx": "mutant_roar", "flee": 0.0, "mutant": true,
+		"hits": [[Vector3(0, 0.45, -0.6), 0.45, 0.9], [Vector3(0, 0.55, 0.15), 0.5, 1.0], [Vector3(0, 0.85, 0.9), 0.34, 2.2]]},
+}
+
+static var _materials: Dictionary = {}
+
+var kind: String
+var info: Dictionary
+var hp: float = 100.0
+var alive: bool = false
+var state: String = "wander"   # wander, warn, hunt, raid, flee, dead
+var home: Building = null      # mutants stay with their building
+var home_station: Dictionary = {}
+var target: Node = null
+var raid_target: Vector3
+var world: AntarcticWorld
+var yaw: float = 0.0
+var ap: AnimationPlayer
+
+var _anim: String = ""
+var _next_hit: float = 0.0
+var _hit_at: float = -1.0
+var _think_in: float = 0.0
+var _goal: Vector3
+var _path := PackedVector3Array()
+var _path_in: float = 0.0
+var _state_time: float = 0.0
+var _speed: float = 0.0
+var _roar_cd: float = 0.0
+var _anger: float = 0.0
+var _curious: float = 0.0
+var raid_hits: int = 0
+
+func setup(k: String, w: AntarcticWorld) -> void:
+	kind = k
+	info = KIND[k]
+	world = w
+	var scene: Node3D = (load("res://assets/life/%s.glb" % k) as PackedScene).instantiate()
+	add_child(scene)
+	var mi: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
+	for i in range(mi.mesh.get_surface_count()):
+		mi.set_surface_override_material(i, _material(k, mi.mesh.surface_get_material(i).resource_name))
+	mi.visibility_range_end = 190.0
+	ap = scene.find_children("*", "AnimationPlayer", true, false)[0]
+	for a in ["idle", "walk", "run"]:
+		ap.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+	visible = false
+	process_mode = Node.PROCESS_MODE_DISABLED
+
+static func _material(k: String, part: String) -> StandardMaterial3D:
+	var key := k + part if part == "hide" else part
+	if _materials.has(key):
+		return _materials[key]
+	var m := StandardMaterial3D.new()
+	if part == "hide":
+		m.albedo_texture = load("res://assets/life/%s_col.webp" % k)
+		m.normal_enabled = true
+		m.normal_texture = load("res://assets/life/%s_nor.webp" % k)
+		m.roughness = 0.9
+		if k == "mammoth":
+			m.albedo_color = Color(1.9, 1.75, 1.6)
+		elif k == "zombie_bear" or k == "zombie_seal":
+			m.albedo_color = Color(1.35, 1.35, 1.35)
+			m.roughness = 0.6
+			m.emission_enabled = true
+			m.emission_texture = load("res://assets/life/%s_glow.webp" % k)
+			m.emission_energy_multiplier = 3.0
+	else:
+		m.albedo_color = {"gloss_black": Color(0.02, 0.02, 0.02), "claw": Color(0.08, 0.07, 0.06), "bone": Color(0.78, 0.72, 0.58), "ivory": Color(0.88, 0.80, 0.64), "glow_eye": Color(1.0, 0.22, 0.04)}[part]
+		m.roughness = 0.35
+		if part == "glow_eye":
+			m.emission_enabled = true
+			m.emission = Color(1.0, 0.2, 0.02)
+			m.emission_energy_multiplier = 6.0
+	_materials[key] = m
+	return m
+
+func spawn(at: Vector3, facing: float) -> void:
+	hp = info["hp"]
+	alive = true
+	state = "wander"
+	target = null
+	home = null
+	home_station = {}
+	_goal = at
+	_path.clear()
+	_anger = 0.0
+	_hit_at = -1.0
+	_next_hit = 0.0
+	_roar_cd = 0.0
+	raid_hits = 0
+	_state_time = 0.0
+	yaw = facing
+	global_position = at
+	rotation = Vector3(0, yaw, 0)
+	visible = true
+	process_mode = Node.PROCESS_MODE_INHERIT
+	_play("idle", 1.0)
+
+func despawn() -> void:
+	alive = false
+	visible = false
+	process_mode = Node.PROCESS_MODE_DISABLED
+
+func ray_hit(from: Vector3, dir: Vector3, far: float) -> Vector2:
+	# x: distance or -1, y: damage multiplier
+	if (global_position - from).length() > far + 4.0:
+		return Vector2(-1, 1)
+	var best := Vector2(-1, 1)
+	var b := global_basis
+	for h in info["hits"]:
+		var c: Vector3 = global_position + b * (h[0] as Vector3) - from
+		var t := c.dot(dir)
+		if t < 0.0:
+			continue
+		var r: float = h[1]
+		var off := c.length_squared() - t * t
+		if off < r * r:
+			var d := maxf(0.0, t - sqrt(r * r - off))
+			if best.x < 0.0 or d < best.x or float(h[2]) > best.y:
+				best = Vector2(d if best.x < 0.0 else minf(best.x, d), maxf(float(h[2]), best.y if best.x >= 0.0 else 0.0))
+	return best
+
+func centre() -> Vector3:
+	return global_position + global_basis * (info["hits"][1][0] as Vector3)
+
+func take_hit(amount: float, from: Node) -> void:
+	if not alive:
+		return
+	hp -= amount
+	AudioManager.play_sfx("hit_flesh", -8.0)
+	_anger = 25.0
+	if hp <= 0.0:
+		_die(from)
+		return
+	if float(info["flee"]) > 0.0 and hp < float(info["hp"]) * float(info["flee"]) and state != "flee":
+		_set_state("flee")
+		return
+	if from is Node3D and state != "flee" and (from is PlayerController or not from.aboard):
+		target = from
+		if state != "hunt":
+			_set_state("hunt")
+
+func _die(from: Node) -> void:
+	alive = false
+	_set_state("dead")
+	_play("die", 1.0)
+	GameState.creatures_killed += 1
+	AudioManager.play_sfx(info["sfx"], -8.0, 0.72)
+	Combat.I.crew.on_creature_killed(self, from)
+
+func alert(at: Vector3) -> void:
+	# A gunshot nearby.
+	if alive and state == "wander" and global_position.distance_to(at) < (26.0 if info["mutant"] else 45.0):
+		if info["mutant"] or kind == "polar_bear":
+			_anger = maxf(_anger, 8.0)
+			_think_in = 0.0
+			if info["mutant"] and (home == null or home.near(at, 2.0)):
+				_goal = at # come and see what made that noise
+				_curious = 14.0
+				_state_time = 0.0
+				_path.clear()
+		elif randf() < 0.6:
+			_set_state("flee")
+
+func _set_state(s: String) -> void:
+	state = s
+	_state_time = 0.0
+	_path.clear()
+	_path_in = 0.0
+	if s == "warn" or (s == "hunt" and _roar_cd <= 0.0):
+		_roar_cd = 7.0
+		var d := Combat.I.player.global_position.distance_to(global_position)
+		AudioManager.play_sfx(info["sfx"], -4.0 - clampf(d * 0.3, 0.0, 24.0), randf_range(0.92, 1.08))
+
+func _play(a: String, speed: float) -> void:
+	if _anim != a:
+		_anim = a
+		ap.play(a, 0.22)
+	ap.speed_scale = speed
+
+func _process(delta: float) -> void:
+	_state_time += delta
+	_roar_cd = maxf(0.0, _roar_cd - delta)
+	_anger = maxf(0.0, _anger - delta)
+	_curious = maxf(0.0, _curious - delta)
+	if home:
+		home.visitors.append(global_position)
+	if state == "dead":
+		if _state_time > 45.0:
+			position.y -= delta * 0.25
+			if _state_time > 52.0:
+				despawn()
+		return
+	if GameState.phase != GameState.Phase.PLAYING:
+		return
+	_think_in -= delta
+	if _think_in <= 0.0:
+		_think_in = randf_range(0.22, 0.34)
+		_think()
+	_act(delta)
+
+# ------------------------------------------------------------------ decisions
+func _can_reach(p: Dictionary) -> bool:
+	var pos: Vector3 = p["pos"]
+	if info["mutant"]:
+		if home:
+			return home.near(pos, 9.0)
+		if not home_station.is_empty():
+			return pos.distance_to(home_station["center"]) < 17.0
+		return true
+	return not world.is_sheltered(pos)
+
+func _think() -> void:
+	if state == "flee":
+		if _state_time > 14.0:
+			_set_state("wander")
+		return
+	if state == "raid":
+		if raid_hits >= 4 or _state_time > 60.0:
+			_set_state("flee")
+		else:
+			for p in Combat.I.prey():
+				if (p["pos"] as Vector3).distance_to(global_position) < 9.0 and _can_reach(p):
+					target = p["who"]
+					_set_state("hunt")
+		return
+	# The cruiser's bulk frightens animals.
+	if not info["mutant"] and absf(GameState.current_speed_kmh) > 10.0 and GameState.vehicle_pos.distance_to(global_position) < 26.0:
+		_set_state("flee")
+		return
+	var best: Node = null
+	var bd := INF
+	for p in Combat.I.prey():
+		if not _can_reach(p):
+			continue
+		var pos: Vector3 = p["pos"]
+		var d := pos.distance_to(global_position)
+		var limit: float = float(info["sight"]) * (1.7 if _anger > 0.0 or state == "hunt" else 1.0)
+		if d > limit or d >= bd:
+			continue
+		if d > 5.0 and state != "hunt" and world.trace(global_position + Vector3(0, 1.0, 0), pos + Vector3(0, 1.3, 0)) < 0.98:
+			continue
+		best = p["who"]
+		bd = d
+	if best == null:
+		if state == "hunt" or state == "warn":
+			_set_state("wander")
+			_goal = global_position
+		target = null
+		return
+	target = best
+	if state == "wander":
+		if info["mutant"] or bd < 11.0 or _anger > 0.0:
+			_set_state("hunt")
+		elif kind == "mammoth":
+			_set_state("warn")
+		else:
+			_set_state("warn")
+	elif state == "warn":
+		# A bear sizes you up first; a mammoth only defends its space.
+		if kind == "mammoth":
+			if bd < 9.0: _set_state("hunt")
+		elif _state_time > 3.2:
+			_set_state("hunt")
+	elif state == "hunt" and kind == "mammoth" and bd > 30.0 and _anger <= 0.0:
+		_set_state("wander")
+
+func _target_pos() -> Vector3:
+	return (target as Node3D).global_position if is_instance_valid(target) else global_position
+
+func _act(delta: float) -> void:
+	var want := 0.0
+	var to := global_position
+	match state:
+		"wander":
+			if global_position.distance_to(_goal) < 1.2 or _state_time > 16.0:
+				_state_time = 0.0
+				_path.clear()
+				if randf() < 0.45:
+					_goal = global_position
+				else:
+					_goal = _wander_goal()
+			if global_position.distance_to(_goal) > 1.2:
+				to = _goal
+				want = float(info["walk"]) if _curious <= 0.0 else float(info["run"]) * 0.7
+		"warn":
+			_face(_target_pos(), delta * 3.0)
+			_play("roar" if _state_time < 1.6 else "idle", 1.0)
+			return
+		"flee":
+			var away := global_position - (Combat.I.player.global_position if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE else GameState.vehicle_pos)
+			away.y = 0.0
+			to = global_position + away.normalized() * 12.0
+			want = float(info["run"]) * 0.95
+		"hunt":
+			to = _target_pos()
+			var d := Vector2(to.x - global_position.x, to.z - global_position.z).length()
+			if d < float(info["reach"]) and absf(to.y - global_position.y) < 1.8:
+				_face(to, delta * 7.0)
+				_strike(delta)
+				return
+			want = info["run"]
+		"raid":
+			to = raid_target
+			if Vector2(to.x - global_position.x, to.z - global_position.z).length() < 2.6:
+				_face(GameState.vehicle_pos, delta * 5.0)
+				_strike(delta)
+				return
+			want = info["run"]
+	if _hit_at >= 0.0:
+		_strike(delta)
+		return
+	_speed = move_toward(_speed, want, delta * 9.0)
+	if _speed > 0.05 and to.distance_to(global_position) > 0.3:
+		_step(to, delta)
+	if _speed < 0.15:
+		_play("idle", 1.0)
+	elif _speed < float(info["walk"]) * 1.8:
+		_play("walk", _speed / float(info["nwalk"]))
+	else:
+		_play("run", _speed / float(info["nrun"]))
+
+func _wander_goal() -> Vector3:
+	if home:
+		var spots := home.lairs
+		return home.global_position + spots[randi() % spots.size()]
+	if not home_station.is_empty():
+		var c: Vector3 = home_station["center"]
+		return c + Vector3(randf_range(-2.6, 2.6), 0.3, randf_range(-3.6, 3.6))
+	var a := randf() * TAU
+	var g := global_position + Vector3(cos(a), 0, sin(a)) * randf_range(8.0, 22.0)
+	if world.is_in_crevasse(g.x, g.z) or world.is_sheltered(g):
+		return global_position
+	return g
+
+func _step(to: Vector3, delta: float) -> void:
+	var next := to
+	if home and (home.near(global_position, 1.0) or home.near(to, 1.0)):
+		_path_in -= delta
+		if _path.is_empty() or _path_in <= 0.0:
+			_path_in = 0.7
+			_path = home.path(global_position, to)
+		while _path.size() > 1 and Vector2(_path[0].x - global_position.x, _path[0].z - global_position.z).length() < 0.45:
+			_path.remove_at(0)
+		if not _path.is_empty():
+			next = _path[0]
+	_face(next, delta * 5.0)
+	var dir := Vector3(sin(yaw), 0, cos(yaw))
+	var aim := next - global_position
+	aim.y = 0.0
+	# Slow down for sharp turns instead of circling the target.
+	var turn := clampf(dir.dot(aim.normalized()), 0.12, 1.0)
+	var old := global_position
+	var p := old + dir * minf(_speed * turn * delta, aim.length())
+	if not (home or not home_station.is_empty()):
+		if world.is_in_crevasse(p.x, p.z):
+			_goal = old
+			if state != "hunt":
+				_set_state("wander")
+			return
+	p = world.resolve_people(old, p, minf(float(info["r"]), 0.55 if info["mutant"] else 1.6))
+	p = Combat.I.cruiser.push_outside_hull(p)
+	p.y = world.get_floor_height_for_player(p)
+	p.y = lerpf(old.y, p.y, minf(1.0, delta * 12.0))
+	global_position = p
+
+func _face(p: Vector3, amount: float) -> void:
+	var d := p - global_position
+	if Vector2(d.x, d.z).length() > 0.05:
+		yaw = lerp_angle(yaw, atan2(d.x, d.z), clampf(amount, 0.0, 1.0))
+	rotation.y = yaw
+
+func _strike(delta: float) -> void:
+	_speed = 0.0
+	_next_hit -= delta
+	if _hit_at < 0.0:
+		if _next_hit <= 0.0:
+			_anim = ""
+			_play("attack", 1.0)
+			_hit_at = 0.42 if kind != "mammoth" else 0.65
+			_next_hit = info["every"]
+		elif not (ap.is_playing() and ap.current_animation == "attack"):
+			_play("idle", 1.4)
+		return
+	_hit_at -= delta
+	if _hit_at > 0.0:
+		return
+	_hit_at = -1.0
+	if state == "raid":
+		raid_hits += 1
+		Combat.I.wildlife.on_raid_hit(self)
+		return
+	if not is_instance_valid(target):
+		return
+	var tp := _target_pos()
+	if Vector2(tp.x - global_position.x, tp.z - global_position.z).length() < float(info["reach"]) + 0.7 and absf(tp.y - global_position.y) < 2.0:
+		var dmg: float = float(info["dmg"]) * randf_range(0.8, 1.2)
+		if target is PlayerController:
+			GameState.hurt(dmg, info["name"])
+		elif target.has_method("hurt"):
+			target.hurt(dmg, self)
