@@ -56,6 +56,7 @@ func build() -> void:
 			m.health = minf(100.0, m.health + 15.0))
 
 func reset() -> void:
+	_own_choice.clear()
 	crumbs.clear()
 	_said.clear()
 	_seen_kinds.clear()
@@ -105,8 +106,11 @@ func guards() -> Array:
 func has_medic() -> bool:
 	return team().any(func(m): return m.data["medic"])
 
+func best_heal() -> float:
+	return team().reduce(func(a, m): return maxf(a, float(m.data["heal"])), 0.0)
+
 func has_other_guard(me: CrewMember) -> bool:
-	return team().any(func(m): return m != me and m.order in ["guard", "drive"])
+	return team().any(func(m): return m != me and m.order in ["guard", "drive", "operate"])
 
 func can_arm() -> bool:
 	return GameState.locker_weapons.any(func(w): return int(w["mag"]) + int(GameState.locker_ammo.get(Weapons.DEF[w["id"]]["ammo"], 0)) > 0)
@@ -250,10 +254,13 @@ func _close_door() -> void:
 	door_by_crew = false
 	AudioManager.play_sfx("door_slam", -10.0)
 
+var _own_choice: Dictionary = {}
+
 func _on_player_mode(mode: int) -> void:
 	var outside := mode == GameState.PlayerMode.ON_FOOT_OUTSIDE
 	if GameState.phase == GameState.Phase.PLAYING:
 		if mode == GameState.PlayerMode.DRIVING:
+			_man_the_console()
 			for m in team():
 				if m.order == "drive":
 					cruiser.stop_autopilot()
@@ -268,10 +275,18 @@ func _on_player_mode(mode: int) -> void:
 					m.order = "follow"
 	_was_outside = outside
 
+func _man_the_console() -> void:
+	# Someone who is good with engines goes to the control room without being asked.
+	var t := team().filter(func(m): return m.order == "follow" and m._need == "" and m.task == "" and int(m.data["levels"][CrewData.FIX]) >= 4 and not _own_choice.has(m))
+	if t.is_empty() or team().any(func(m): return m.order == "operate"):
+		return
+	t[0].order = "operate"
+	t[0].say("operate")
+
 func _assign_watch() -> void:
 	# Away from the base one companion always stays with the cruiser.
 	var t := team().filter(func(m): return m.order == "follow" and m._need == "")
-	if not away_from_base() or t.is_empty() or guards().any(func(m): return m.order == "guard"):
+	if not away_from_base() or t.is_empty() or guards().any(func(m): return m.order in ["guard", "operate"]):
 		return
 	t.sort_custom(func(a, b): return a.stamina + a.warmth < b.stamina + b.warmth)
 	t[0].order = "guard"
@@ -492,7 +507,7 @@ func wants_repair(m: CrewMember) -> bool:
 	var gs := GameState
 	if gs.spare_parts <= 0 or m.stamina < 30.0 or team().any(func(o): return o.task == "repair"):
 		return false
-	if minf(minf(gs.engine_integrity, gs.hull_integrity), gs.tire_integrity) > (68.0 if float(m.data["fix"]) > 1.2 else 50.0):
+	if minf(minf(gs.engine_integrity, gs.hull_integrity), gs.tire_integrity) > (78.0 if m.order == "operate" else (68.0 if float(m.data["fix"]) > 1.2 else 50.0)):
 		return false
 	m.task = "repair"
 	m._job = {}
@@ -663,9 +678,10 @@ func _notice() -> void:
 			if m.data["medic"] and _with_player(m) and m._target == null:
 				_medic_in = 40.0
 				gs.medkits -= 1
-				gs.crew_health = minf(100.0, gs.crew_health + 60.0)
+				var up := 50.0 * float(m.data["heal"])
+				gs.crew_health = minf(100.0, gs.crew_health + up)
 				m.say("medic_you")
-				gs.notify("%s ทำแผลให้คุณ (+60%% เลือด, ใช้ยา 1 กล่อง)" % m.data["name"], "good")
+				gs.notify("%s ทำแผลให้คุณ (+%.0f%% เลือด, ใช้ยา 1 กล่อง)" % [m.data["name"], up], "good")
 				return
 	if gs.medkits > 0 and _medic_in <= 0.0:
 		for m in team():
@@ -673,7 +689,7 @@ func _notice() -> void:
 				if m.data["medic"] and m != o and m.aboard and o.aboard and o.health < 60.0:
 					_medic_in = 40.0
 					gs.medkits -= 1
-					o.health = minf(100.0, o.health + 60.0)
+					o.health = minf(100.0, o.health + 50.0 * float(m.data["heal"]))
 					m.say("patch_mate", {"name": o.data["name"]})
 					return
 	if gs.crew_warmth < 38.0 and _anyone("you_cold", 45.0): return
@@ -764,7 +780,7 @@ func _talk_menu(m: CrewMember, txt: String) -> void:
 			opt.append(["ให้ยา (เหลือ %d)" % GameState.medkits, func(): _give(m, "med")])
 	else:
 		opt.append(["ชวนร่วมทีมไปสำรวจ", func(): _invite(m)])
-		opt.append(["ถนัดอะไรบ้าง?", func(): _answer(m, m.data["skill"])])
+		opt.append(["ถนัดอะไรบ้าง?", func(): _answer(m, m.data["skill"] + "\n" + CrewData.skill_line(m.data))])
 	opt.append(["ลาก่อน", func(): _bye(m)])
 	GameState.panel_requested.emit(m.title(), txt, opt)
 
@@ -866,8 +882,11 @@ func recruit(m: CrewMember) -> void:
 	m.recruited = true
 	m.order = "follow"
 	m.task = ""
+	_own_choice.erase(m)
 	AudioManager.play_sfx("victory", -12.0)
 	GameState.notify("%s เข้าร่วมทีมแล้ว! (%d/%d คน)" % [m.data["name"], team().size(), MAX_TEAM], "good")
+	if int(m.data["levels"][CrewData.FIX]) >= 4:
+		GameState.notify("%s ซ่อมรถเก่ง เหมาะกับห้องควบคุมรถ" % m.data["name"], "info")
 
 func dismiss(m: CrewMember) -> void:
 	m.say("dismiss")
@@ -880,6 +899,7 @@ func dismiss(m: CrewMember) -> void:
 
 func give_order(m: CrewMember, o: String) -> void:
 	_hold(m, 0.8)
+	_own_choice[m] = true
 	if o in ["follow", "scavenge", "wait"] and away_from_base() and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		var player_stays := o == "scavenge" and player.global_position.distance_to(cruiser.global_position) < 25.0
 		if not has_other_guard(m) and not player_stays:
@@ -922,10 +942,12 @@ func order_menu(m: CrewMember) -> void:
 	var opt: Array = []
 	if not inside:
 		opt.append(["ตามมาด้วยกัน", func(): give_order(m, "follow")])
-		opt.append(["เฝ้ารถให้หน่อย", func(): give_order(m, "guard")])
+		opt.append(["เฝ้ารถให้หน่อย (ฝีมือต่อสู้ %d/5)" % m.data["levels"][CrewData.FIGHT], func(): give_order(m, "guard")])
 		opt.append(["รอตรงนี้", func(): give_order(m, "wait")])
 	else:
-		opt.append(["ขับรถให้หน่อย", func(): _drive_menu(m)])
+		var lv: Array = m.data["levels"]
+		opt.append(["ดูแลห้องควบคุมรถ (ฝีมือซ่อม %d/5)" % lv[CrewData.FIX], func(): give_order(m, "operate")])
+		opt.append(["ขับรถให้หน่อย (ฝีมือ %d/5)" % lv[CrewData.DRIVE], func(): _drive_menu(m)])
 		opt.append(["ซ่อมรถ (อะไหล่ %d)" % gs.spare_parts, func(): give_order(m, "repair")])
 		opt.append(["ทำอาหารให้ทุกคน (อาหาร %d)" % gs.food, func(): give_order(m, "cook")])
 		opt.append(["ไปนอนพัก", func(): give_order(m, "rest")])
@@ -938,7 +960,7 @@ func order_menu(m: CrewMember) -> void:
 		if not s.is_empty():
 			opt.append(["ไปขนเสบียงจาก " + str(s["name"]), func(): give_order(m, "scavenge")])
 	opt.append(["ไม่มีอะไร", func(): pass])
-	gs.panel_requested.emit("สั่งงาน " + str(m.data["name"]), _status(m), opt)
+	gs.panel_requested.emit("สั่งงาน " + str(m.data["name"]), _status(m) + "\n" + CrewData.skill_line(m.data), opt)
 
 func next_stop() -> Dictionary:
 	# The next place ahead on the road where something is left to find.
@@ -991,7 +1013,7 @@ func team_menu() -> void:
 	var opt: Array = []
 	var txt: Array[String] = []
 	for m in t:
-		txt.append("%s: %s" % [m.data["name"], _status(m)])
+		txt.append("%s (%s): %s" % [m.data["name"], CrewData.best_at(m.data), _status(m)])
 		opt.append(["สั่งงาน " + str(m.data["name"]), func(): order_menu(m)])
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and t.size() > 1 and not away_from_base():
 		opt.append(["ทุกคนตามมา", func():

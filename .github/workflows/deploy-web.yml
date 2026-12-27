@@ -95,6 +95,12 @@ jobs:
           progressive_web_app/icon_512x512=""
           progressive_web_app/background_color=Color(0, 0, 0, 1)
           EOF
+          # Our own build of the engine without the parts the game never uses: a third less to download.
+          # (tools/engine/, made by .github/workflows/engine.yml for exactly this Godot version)
+          if [ -s tools/engine/web_nothreads_release.zip ] && [ "${GODOT_RELEASE}" = "4.8-stable" ]; then
+            sed -i "s#custom_template/release=\"\"#custom_template/release=\"${PWD}/tools/engine/web_nothreads_release.zip\"#" export_presets.cfg
+          fi
+          grep custom_template export_presets.cfg
 
       - name: Import assets & Export Web release
         run: |
@@ -102,15 +108,18 @@ jobs:
           mkdir -p web_build
           "$GODOT" --headless --path . --import
           "$GODOT" --headless --path . --export-release "Web" web_build/index.html
+          python3 tools/split_pack.py web_build
           WASM_HASH=$(sha256sum web_build/index.wasm | cut -c1-16)
           PCK_HASH=$(sha256sum web_build/index.pck | cut -c1-16)
-          sed -i "s/__WASM_HASH__/${WASM_HASH}/; s/__PCK_HASH__/${PCK_HASH}/" web_build/index.html
+          REST_HASH=$(sha256sum web_build/rest.pck | cut -c1-16)
+          sed -i "s/__WASM_HASH__/${WASM_HASH}/; s/__PCK_HASH__/${PCK_HASH}/; s/__REST_HASH__/${REST_HASH}/" web_build/index.html
           echo "<!-- build ${GITHUB_SHA} -->" >> web_build/index.html
           touch web_build/.nojekyll
           ls -lh web_build/
           test -s web_build/index.html
           test -s web_build/index.pck
           test -s web_build/index.wasm
+          test -s web_build/rest.pck
           test -s web_build/index.js
 
       - name: Deploy to gh-pages branch

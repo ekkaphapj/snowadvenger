@@ -11,6 +11,7 @@ var missions: Missions
 # Live 3D Remote Crewmate Avatars for Co-op Multiplayer (Cloudflare D1!)
 var _remote_avatars: Dictionary = {} # player_id -> { root, anim_player, label, mode, target_pos, target_yaw, in_cruiser }
 var _ui_bold_font: Font
+var all_ready: bool = false # the second half of the game has been downloaded and built
 
 func _boot_stage(stage: int) -> void:
 	# Tells the web loading page (web/shell.html) how far we are, then lets the browser draw it.
@@ -35,7 +36,41 @@ func _ready() -> void:
 	cruiser.world_ref = world
 	add_child(cruiser)
 	world.cruiser = cruiser
+	ui = GameUI.new()
+	ui.name = "GameUI"
+	add_child(ui)
+	ui.set_world_load_progress(0.0, false)
 	await _boot_stage(3)
+	cruiser.reset_to_start(Vector3(0.0, world.get_terrain_height(0.0, 0.0), 0.0))
+	await _boot_stage(4)
+	var governor := QualityGovernor.new()
+	add_child(governor) # first: the shaders depend on whether the 3D view is scaled
+	get_viewport().disable_3d = false
+	# The first picture takes the longest: draw it while the loading page still covers the screen.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await _boot_stage(5)
+	governor.start()
+	_load_rest()
+
+func _load_rest() -> void:
+	# People, animals, buildings and far terrain: downloaded and built while the menu is on screen.
+	if OS.has_feature("web") and not ResourceLoader.exists("res://assets/life/suit_m.glb"):
+		while true:
+			var part = JavaScriptBridge.eval("window.restPack ? window.restPack() : -1")
+			if part == null or float(part) >= 2.0:
+				break
+			ui.set_world_load_progress(clampf(float(part), 0.0, 1.0) * 0.6, false)
+			await get_tree().create_timer(0.2).timeout
+		if not ProjectSettings.load_resource_pack("/tmp/rest.pck"):
+			push_error("rest.pck could not be opened")
+			return
+		JavaScriptBridge.eval("window.restDone && window.restDone()")
+	AudioManager.load_rest()
+	await get_tree().process_frame
+	world.world_load_progress.connect(func(p, _r): ui.set_world_load_progress(0.6 + 0.3 * p, false))
+	await world.build_rest()
+	await cruiser.build_interior()
 
 	player = PlayerController.new()
 	player.name = "ExplorerPlayer"
@@ -61,6 +96,7 @@ func _ready() -> void:
 	add_child(crew)
 	crew.build()
 	player.crew = crew
+	cruiser.crew = crew
 	var combat := Combat.new()
 	combat.name = "Combat"
 	combat.world = world
@@ -78,16 +114,10 @@ func _ready() -> void:
 	missions.crew = crew
 	add_child(missions)
 	missions.build()
+	ui.set_world_load_progress(0.96, false)
 	await get_tree().process_frame
-
-	ui = GameUI.new()
-	ui.name = "GameUI"
-	add_child(ui)
 	ui.crew_ui.crew = crew
 	ui.crew_ui.player = player
-
-	world.world_load_progress.connect(ui.set_world_load_progress)
-	ui.set_world_load_progress(1.0 if world.is_world_ready else 0.10, world.is_world_ready)
 
 	_reset_entities_to_alpha()
 
@@ -96,17 +126,8 @@ func _ready() -> void:
 	NetworkManager.room_joined.connect(_on_coop_room_joined)
 	NetworkManager.room_left.connect(_clear_remote_avatars)
 	NetworkManager.state_synced.connect(_on_coop_state_synced)
-	await _boot_stage(4)
-	while not world.is_world_ready:
-		await get_tree().process_frame
-	var governor := QualityGovernor.new()
-	add_child(governor) # first: the shaders depend on whether the 3D view is scaled
-	get_viewport().disable_3d = false
-	# The first picture takes the longest: draw it while the loading page still covers the screen.
-	await get_tree().process_frame
-	await get_tree().process_frame
-	await _boot_stage(5)
-	governor.start()
+	all_ready = true
+	ui.set_world_load_progress(1.0, true)
 	_warm_up_rest()
 
 func _warm_up_rest() -> void:
@@ -162,6 +183,7 @@ func _warm_up_rest() -> void:
 		[ab + Vector3(9, 4, 9), ab, false],
 		[Vector3(world.get_corridor_center_x(-850.0), 14, -790), Vector3(world.get_corridor_center_x(-880.0), 2, -880), false],
 		[Vector3(20, 14, om + 55.0), Vector3(0, 4, om), false],
+		[Vector3(world.bay_centre.x + 118.0, 7, world.bay_centre.y + 10.0), Vector3(world.bay_centre.x, 3, world.bay_centre.y), false],
 		[ruin + Vector3(-24, 5, -6), ruin + Vector3(-6, 4, 0), false],
 		[ruin + Vector3(-7, 5, 0), ruin + Vector3(4, 4.6, 0), false, world.ruins[0]],
 		[ruin + Vector3(-4.5, 1.9, -2.4), ruin + Vector3(-5, 1, -8), false, world.ruins[0]],
@@ -177,7 +199,7 @@ func _warm_up_rest() -> void:
 			samples.global_position = v[0] + (v[1] - v[0]).normalized() * 6.0
 		cruiser.warm_up_interior = v[2]
 		world.warm_up_building = v[3] if v.size() > 3 else null
-		cast.visible = i in [0, 2, 15]
+		cast.visible = i in [0, 2, 16]
 		if cast.visible:
 			cast.global_position = v[0] + (v[1] - v[0]).normalized() * 9.0 - Vector3(0, 1.4, 0)
 		await get_tree().process_frame

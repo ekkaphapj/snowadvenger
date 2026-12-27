@@ -58,11 +58,12 @@ var _job: Dictionary = {}
 var _sack: Array = []          # loot collected on this trip
 var _need: String = ""         # eat, sleep, heal, warm
 var _hurt_flash: float = 0.0
+var _pump_at: float = 0.0
 
 static var _mats: Dictionary = {}
 
 func setup(d: Dictionary, m: CrewManager) -> void:
-	data = d
+	data = CrewData.with_skills(d)
 	mgr = m
 	world = m.world
 	cruiser = m.cruiser
@@ -235,6 +236,7 @@ func activity() -> String:
 		"load": return "ขนเสบียงขึ้นรถ"
 		"scavenge": return "ค้นหาเสบียง"
 		"drive": return "ขับรถ"
+		"operate": return "ซ่อมรถ" if task == "repair" else "ดูแลห้องควบคุม"
 	if task == "repair": return "ซ่อมรถ"
 	if task == "cook": return "ทำอาหาร"
 	return "อยู่ในรถ" if aboard else "ตามคุณมา"
@@ -286,7 +288,7 @@ func needs(delta: float) -> void:
 func hurt(amount: float, by: Creature) -> void:
 	if not alive:
 		return
-	health = maxf(0.0, health - amount * (0.45 if data.has("look") else 0.8)) # survivors are tough
+	health = maxf(0.0, health - amount * (0.45 if data.has("look") else 1.05 - 0.09 * data["levels"][CrewData.FIGHT])) # survivors are tough
 	AudioManager.play_sfx("hurt", -8.0, 1.25 if data["female"] else 0.95)
 	_hurt_flash = 0.4
 	if mgr.may_say(self, "hurt", 5.0):
@@ -698,6 +700,7 @@ func _live(delta: float) -> void:
 		"load": _load(delta)
 		"scavenge": _scavenge(delta)
 		"drive": _drive(delta)
+		"operate": _operate(delta)
 
 func _check_needs() -> void:
 	if _need != "" or not carrying.is_empty():
@@ -765,7 +768,7 @@ func _satisfy(delta: float) -> void:
 				elif _timer <= 0.0:
 					if GameState.medkits > 0:
 						GameState.medkits -= 1
-						health = minf(100.0, health + (70.0 if mgr.has_medic() else 50.0))
+						health = minf(100.0, health + maxf(50.0, 60.0 * mgr.best_heal()))
 						say("healed")
 					_need = ""
 		"sleep":
@@ -879,6 +882,36 @@ func _follow(delta: float) -> void:
 		_walk(run, delta)
 	else:
 		go(p, run, delta, gap)
+
+func _operate(delta: float) -> void:
+	# At the console: watch the cameras, keep the tank topped up, and get up to mend what breaks.
+	if not aboard:
+		board(delta)
+		return
+	if task in ["repair", "cook"]:
+		_stand_up()
+		_do_task(delta)
+		return
+	if mgr.wants_repair(self):
+		_job = {}
+		return
+	if not go(ControlRoom.SEAT + Vector3(0.10, 0, 0.55), false, delta, 0.75):
+		return
+	lp = ControlRoom.SEAT
+	position = lp
+	_turn(-PI * 0.5, 1.0)
+	play("sit")
+	var gs := GameState
+	if gs.fuel < 110.0 and gs.expedition_elapsed_sec > _pump_at:
+		_pump_at = gs.expedition_elapsed_sec + 12.0
+		if gs.reserve_fuel > 0.5:
+			if gs.refuel_from_reserve():
+				say("pumped")
+		elif gs.fuel < 60.0 and mgr.may_say(self, "no_reserve", 150.0):
+			say("no_reserve")
+	var c: Dictionary = cruiser.control.fresh_contact()
+	if not c.is_empty():
+		say("camera", {"cam": c["dir"], "what": c["name"], "far": "%.0f" % c["far"]})
 
 func _wait(delta: float) -> void:
 	if aboard:

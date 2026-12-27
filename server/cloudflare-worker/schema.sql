@@ -11,3 +11,9 @@ CREATE TABLE IF NOT EXISTS users (
     created_at INTEGER NOT NULL,
     last_login INTEGER NOT NULL
 );
+
+-- The explorer each player made, so that it follows them to other devices.
+CREATE TABLE IF NOT EXISTS looks (
+    phone TEXT PRIMARY KEY,
+    look TEXT NOT NULL
+);

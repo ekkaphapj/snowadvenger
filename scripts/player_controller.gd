@@ -92,10 +92,10 @@ func _build_realistic_human() -> void:
 		"food":   {"path": "res://assets/props/ammo_box.res", "scale": Vector3(0.85, 0.85, 0.85)},
 		"parts":  {"path": "res://assets/props/metal_tool_chest.res", "scale": Vector3(0.75, 0.75, 0.75)},
 		"medkit": {"path": "res://assets/props/medical_box.res", "scale": Vector3(0.95, 0.95, 0.95)},
-		"tire":   {"path": "res://assets/models/cruiser/cruiser_wheel.glb", "scale": Vector3(0.32, 0.32, 0.32)},
+		"tire":   {"path": "", "scale": Vector3(0.38, 0.38, 0.38)},
 	}
 	for k in prop_defs:
-		var res: Resource = load(prop_defs[k]["path"])
+		var res: Resource = load(prop_defs[k]["path"]) if k != "tire" else CruiserBody.wheel_mesh(cruiser_ref)
 		var inst: Node3D
 		if res is PackedScene:
 			inst = res.instantiate()
@@ -865,7 +865,7 @@ func _scan_outside_interactables() -> void:
 			var d := global_position.distance_to(who.global_position)
 			if d < best_d + 0.5:
 				best_d = d
-				best = {"kind": "talk", "who": who, "prompt": "[E] คุยกับ %s" % who.data["name"], "sub": who.data["job"] if not who.recruited else who.activity()}
+				best = {"kind": "talk", "who": who, "prompt": "[E] คุยกับ %s" % who.data["name"], "sub": "%s  •  %s" % [who.data["job"], CrewData.best_at(who.data)] if not who.recruited else who.activity()}
 	if Missions.I:
 		var ms := Missions.I.prompt(global_position)
 		if not ms.is_empty() and float(ms["d"]) < best_d:
@@ -934,9 +934,13 @@ func _scan_interior_interactables() -> void:
 				"radio_chart":
 					pr = "[E] ตรวจวิทยุและแผนที่เส้นทาง (Navigation Chart)"
 					sub = "สแกนระยะทางสถานีวิจัยร้างใกล้ที่สุดและพยากรณ์อากาศคืนนี้"
+				"control":
+					var who: String = cruiser_ref.control.operator_name()
+					pr = "[E] นั่งห้องควบคุมรถ"
+					sub = "ดูกล้องรอบรถ เติมน้ำมัน ซ่อมรถ" + ("  •  ผู้ดูแล: " + who if who != "" else "")
 				"heater":
 					var hnames: Array[String] = ["ปิด", "ต่ำ", "กลาง", "สูง"]
-					pr = "[E] ปรับระดับฮีตเตอร์ห้องนั่งเล่น (ตอนนี้: %s)" % hnames[GameState.heater_level]
+					pr = "[E] ปรับระดับฮีตเตอร์ (ตอนนี้: %s)" % hnames[GameState.heater_level]
 					sub = "อุณหภูมิในรถ %+.0f°C | อุณหภูมินอกรถ %.0f°C" % [GameState.cabin_temp, GameState.outside_temp]
 				"galley":
 					pr = "[E] ปรุงและรับประทานอาหารร้อน (เสบียงเหลือ %d)" % GameState.food
@@ -1102,6 +1106,9 @@ func _trigger_current_interact() -> void:
 						yaw = cruiser_ref.heading_rad - PI * 0.5
 						GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_OUTSIDE)
 						GameState.notify("เดินลงจากรถ Snow Cruiser แล้ว", "info")
+				"control":
+					AudioManager.play_sfx("click")
+					GameState.control_requested.emit()
 				"heater":
 					GameState.cycle_heater()
 				"galley":

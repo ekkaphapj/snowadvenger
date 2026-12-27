@@ -6,6 +6,10 @@ const TERRAIN_X_HALF: float = 330.0
 const TERRAIN_Z_NORTH: float = 240.0
 const TERRAIN_Z_SOUTH: float = -2640.0
 const TERRAIN_CHUNKS: int = 20
+const BAY_Z := -600.0 # the frozen bay, on the left of the road (see SeaIce)
+const BAY_Y := 0.0
+
+var bay_centre: Vector2
 
 signal world_load_progress(pct: float, ready: bool)
 
@@ -107,16 +111,11 @@ func _ready() -> void:
 	setup_terrain_functions()
 	_create_materials()
 	_setup_environment()
-	# The chunk around Station Alpha first, so the title screen appears without freezing the browser.
-	_load_terrain_chunk(1)
-	_build_station_alpha()
+	# Only the snow around the departure pad: enough for the title screen. The rest is in a second
+	# download (tools/split_pack.py) and follows in build_rest().
+	for c in range(3):
+		_load_terrain_chunk(c)
 	_build_snowfall_particles()
-	_sync_radar_static_data()
-
-	GameState.request_sleep_skip.connect(_on_sleep_skip)
-	NetworkManager.state_synced.connect(_on_coop_state_synced)
-	NetworkManager.remote_flare_launched.connect(_on_remote_flare_launched)
-	_build_remaining_world_async()
 
 func setup_terrain_functions() -> void:
 	_noise = FastNoiseLite.new()
@@ -142,25 +141,32 @@ func setup_terrain_functions() -> void:
 	# Position frozen glacial lakes cleanly along the winding expedition corridor
 	for lk in frozen_lakes:
 		lk["x"] = get_corridor_center_x(float(lk["z"])) + float(lk["dx"])
+	bay_centre = Vector2(get_corridor_center_x(BAY_Z) - 135.0, BAY_Z)
 
-func _build_remaining_world_async() -> void:
+func build_rest() -> void:
+	_create_rest_materials()
+	_build_station_alpha()
+	GameState.request_sleep_skip.connect(_on_sleep_skip)
+	NetworkManager.state_synced.connect(_on_coop_state_synced)
+	NetworkManager.remote_flare_launched.connect(_on_remote_flare_launched)
+	await get_tree().process_frame
 	# Everything else is spread over several frames so the browser stays responsive.
 	var total_steps := 1.0 + ceilf(TERRAIN_CHUNKS / 4.0) + 3.0
 	var done_steps := 1.0
 	world_load_progress.emit(done_steps / total_steps, false)
 
-	for c in range(TERRAIN_CHUNKS):
+	for c in range(3, TERRAIN_CHUNKS):
 		if c % 4 == 0:
 			await get_tree().process_frame
 			done_steps += 1.0
 			world_load_progress.emit(done_steps / total_steps, false)
-		if c != 1:
-			_load_terrain_chunk(c)
+		_load_terrain_chunk(c)
 
 	await get_tree().process_frame
 	_build_station_omega()
 	_build_abandoned_stations()
 	_build_ruins()
+	SeaIce.build(self)
 	_collect_wall_boxes()
 	done_steps += 1.0
 	world_load_progress.emit(done_steps / total_steps, false)
@@ -175,6 +181,7 @@ func _build_remaining_world_async() -> void:
 	_build_glacial_ice_formations()
 	_build_supply_caches()
 	_sync_radar_static_data()
+	_last_sky_state = Vector4(-9, 0, 0, 0) # light everything that has just been added
 	is_world_ready = true
 	world_load_progress.emit(1.0, true)
 
@@ -186,11 +193,6 @@ func _create_materials() -> void:
 		"rock_albedo": load("res://assets/pbr/rock_face_03/diff.jpg"),
 		"rock_normal": load("res://assets/pbr/rock_face_03/nor.jpg"),
 	})
-	_mat_rock = Scenery.shader_material("res://assets/shaders/snow_capped.gdshader", {
-		"albedo_tex": load("res://assets/models/boulder_01/textures/boulder_01_diff_1k.jpg"),
-		"normal_tex": load("res://assets/models/boulder_01/textures/boulder_01_nor_gl_1k.jpg"),
-	})
-	_mat_ice = Scenery.shader_material("res://assets/shaders/glacier_ice.gdshader")
 	_mat_module_orange = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.80, 0.27, 0.08), "frost_amount": 0.45})
 	_mat_module_white = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.72, 0.74, 0.74), "frost_amount": 0.45})
 	_mat_snow = StandardMaterial3D.new()
@@ -201,6 +203,13 @@ func _create_materials() -> void:
 	_mat_snow.normal_scale = 0.6
 	_mat_snow.uv1_triplanar = true
 	_mat_snow.uv1_scale = Vector3(0.4, 0.4, 0.4)
+
+func _create_rest_materials() -> void:
+	_mat_rock = Scenery.shader_material("res://assets/shaders/snow_capped.gdshader", {
+		"albedo_tex": load("res://assets/models/boulder_01/textures/boulder_01_diff_1k.jpg"),
+		"normal_tex": load("res://assets/models/boulder_01/textures/boulder_01_nor_gl_1k.jpg"),
+	})
+	_mat_ice = Scenery.shader_material("res://assets/shaders/glacier_ice.gdshader")
 
 	var corr_diff = load("res://assets/pbr/corrugated_iron_02/diff.jpg")
 	var corr_nor = load("res://assets/pbr/corrugated_iron_02/nor.jpg")
@@ -397,6 +406,28 @@ func _lake_factor(x: float, z: float) -> Dictionary:
 				best_name = str(lk["name"])
 	return {"mask": best_mask, "blend": best_blend, "y": best_y, "name": best_name}
 
+func bay_blend(x: float, z: float) -> float:
+	# 1 on the sea ice, 0 ashore
+	var u := absf(x - bay_centre.x) / 105.0
+	var v := absf(z - bay_centre.y) / 135.0
+	if u > 1.4 or v > 1.4:
+		return 0.0
+	return 1.0 - smoothstep(0.74, 1.24, pow(pow(u, 2.6) + pow(v, 2.6), 1.0 / 2.6))
+
+func lead_at(x: float, z: float) -> float:
+	# Metres of open water from the nearest edge; negative on the ice. Same as lead() in sea_ice.gdshader.
+	var u := x - bay_centre.x
+	var v := z - bay_centre.y
+	if absf(u) > 80.0 or absf(v) > 112.0:
+		return -10.0
+	var w := (27.0 + 9.0 * sin(v * 0.045 + 1.0) + 5.0 * sin(v * 0.11) + 2.2 * sin(v * 0.31 + u * 0.05)) * maxf(0.0, 1.0 - v * v / 12500.0)
+	var crack := 2.6 * smoothstep(-75.0, -20.0, u) * (1.0 - smoothstep(20.0, 72.0, u)) - absf(v + 46.0 - 0.32 * u - 3.0 * sin(u * 0.13))
+	return maxf(w - absf(u - 14.0 - 10.0 * sin(v * 0.028)), crack)
+
+func get_terrain_mesh_height(x: float, z: float) -> float:
+	# What tools/bake_terrain.gd builds: below the sea ice the ground is out of sight.
+	return get_terrain_height(x, z) - 2.2 * smoothstep(0.72, 0.98, bay_blend(x, z))
+
 func is_on_frozen_lake(x: float, z: float) -> bool:
 	var lk := _lake_factor(x, z)
 	return float(lk["mask"]) > 0.35
@@ -405,6 +436,8 @@ func get_biome_name_at(x: float, z: float) -> String:
 	var lk := _lake_factor(x, z)
 	if float(lk["mask"]) > 0.35:
 		return str(lk["name"]) + " (พื้นน้ำแข็งลื่น!)"
+	if bay_blend(x, z) > 0.6:
+		return "ทะเลน้ำแข็ง (ระวังร่องน้ำ!)"
 	if Vector2(x, z).length() < 60.0:
 		return "ศูนย์วิจัย Station Alpha"
 	if Vector2(x, z - GameState.DESTINATION_Z).length() < 90.0:
@@ -465,12 +498,20 @@ func get_terrain_height(x: float, z: float) -> float:
 	if float(lk["blend"]) > 0.001:
 		h = lerpf(h, float(lk["y"]), float(lk["blend"]))
 
+	var bay := bay_blend(x, z)
+	if bay > 0.001:
+		h = lerpf(h, BAY_Y, bay)
+		if bay > 0.3:
+			h = maxf(h, BAY_Y)
+
 	# Carve deep glacial crevasses!
 	var cr := _crevasse_factor(x, z)
 	h -= float(cr["cut"])
 	return h
 
 func is_in_crevasse(x: float, z: float) -> bool:
+	if lead_at(x, z) > 0.0:
+		return true
 	var cr := _crevasse_factor(x, z)
 	return bool(cr["in_chasm"])
 
@@ -677,7 +718,10 @@ func _build_station_alpha() -> void:
 
 	# Warm station courtyard floodlights
 	for lx in [-10.2, 9.5]:
-		_add_cyl(root, 0.09, 7.5, Vector3(lx, 3.7, -11.5), _mat_dark_steel)
+		if lx > 0.0:
+			_add_cyl(root, 0.09, 7.5, Vector3(lx, 3.7, -11.5), _mat_dark_steel)
+		else: # an arm from the corner of the research centre, so nothing stands in front of the cruiser
+			_add_cyl(root, 0.06, 2.3, Vector3(lx - 1.0, 7.45, -11.5), _mat_dark_steel, Vector3(0, 0, 90))
 		_add_box(root, Vector3(0.9, 0.22, 0.5), Vector3(lx - signf(lx) * 0.3, 7.5, -11.5), _mat_dark_steel)
 		_add_box(root, Vector3(0.75, 0.06, 0.38), Vector3(lx - signf(lx) * 0.3, 7.37, -11.5), _mat_window_glow)
 		var l := OmniLight3D.new()
@@ -728,7 +772,7 @@ func _scatter_alpine_rocks_async() -> void:
 				var a := rng.randf() * TAU
 				var r := 0.0 if k == 0 else big * rng.randf_range(0.9, 1.7)
 				var p := Vector2(gx + cos(a) * r, gz + sin(a) * r)
-				if is_in_crevasse(p.x, p.y) or is_on_frozen_lake(p.x, p.y) or _is_near_station(p, 18.0):
+				if is_in_crevasse(p.x, p.y) or is_on_frozen_lake(p.x, p.y) or bay_blend(p.x, p.y) > 0.35 or _is_near_station(p, 18.0):
 					continue
 				var b := Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), rng.randf() * TAU, rng.randf_range(-0.2, 0.2)))
 				b = b.scaled(Vector3(s, s * rng.randf_range(0.7, 1.35), s))
@@ -771,6 +815,8 @@ func _build_glacial_ice_formations() -> void:
 			var a := rng.randf() * TAU
 			var r := rng.randf_range(0.98, 1.16)
 			spots.append(Vector3(float(lk["x"]) + cos(a) * float(lk["rx"]) * r, float(lk["z"]) + sin(a) * float(lk["rz"]) * r, rng.randf_range(1.5, 6.5)))
+	for q in [[-62, -70, 7.5], [-70, -58, 9.0], [-55, 66, 6.0], [-84, 20, 10.0], [-78, 34, 6.5], [58, 96, 3.2], [46, 104, 4.6], [-30, -104, 6.0]]: # icebergs held fast in the bay
+		spots.append(Vector3(bay_centre.x + q[0], bay_centre.y + q[1], q[2]))
 	for z: float in [-180.0, -330.0, -745.0, -1130.0, -1290.0, -1390.0, -1620.0, -1740.0, -2160.0, -2290.0]:
 		var side := -1.0 if rng.randf() < 0.5 else 1.0
 		for k in range(9):
@@ -906,8 +952,8 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 		"type": "parts", "label": "กล่องอะไหล่ซ่อมรถ (3 ชุด)", "amount": 3.0
 	})
 
-	# 4. Giant Sculpted Pneumatic Spare Tire Stand (cruiser_wheel.glb!)
-	_spawn_gltf(wh, "res://assets/models/cruiser/cruiser_wheel.glb", Vector3(-1.5, 1.25, 6.2), Vector3(0, 90, 0), Vector3(0.75, 0.75, 0.75))
+	# 4. Giant Sculpted Pneumatic Spare Tire Stand
+	_add_mesh(wh, CruiserBody.wheel_mesh(cruiser), Vector3(-1.5, 1.20, 6.2), null, 90.0)
 	_add_sign3d(wh, "ยางอะไหล่ยักษ์ (+1)", Vector3(-1.5, 2.75, 6.0), Vector3(0, 180, 0))
 	warehouse_interactables.append({
 		"id": "wh_tire",
@@ -1102,6 +1148,8 @@ func is_sheltered(p: Vector3) -> bool:
 	return building_at(p, 0.4) != null
 
 func resolve_people(old_pos: Vector3, new_pos: Vector3, radius: float = 0.3) -> Vector3:
+	if lead_at(new_pos.x, new_pos.z) > -0.6 and lead_at(old_pos.x, old_pos.z) <= -0.6:
+		return old_pos # the edge of the open water
 	var p := resolve_warehouse_collision(old_pos, new_pos)
 	p = resolve_abandoned_stations_collision(old_pos, p)
 	for b in buildings:
@@ -1133,6 +1181,8 @@ func trace(a: Vector3, b: Vector3, ground: bool = false) -> float:
 	return best
 
 func vehicle_blocked(p: Vector3) -> bool:
+	if lead_at(p.x, p.z) > -6.0:
+		return true
 	for b in buildings:
 		if b.near(p, 3.4):
 			return true
@@ -2051,7 +2101,8 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 		_mat_terrain.set_shader_parameter("day_factor", day_f)
 		_mat_terrain.set_shader_parameter("sky_tint", hor_col.lerp(top_col, 0.35))
 		_mat_terrain.set_shader_parameter("aurora_bounce", a * night_f * (1.0 - s))
-		_mat_ice.set_shader_parameter("day_factor", day_f)
+		if _mat_ice:
+			_mat_ice.set_shader_parameter("day_factor", day_f)
 		_lamp_strength = lerpf(1.0, 0.10, day_f)
 		for nl in _night_lights:
 			nl[0].light_energy = nl[1] * _lamp_strength

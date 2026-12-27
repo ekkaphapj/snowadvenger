@@ -115,7 +115,7 @@ func fire(id: String, eye: Vector3, dir: Vector3, muzzle: Vector3, shooter: Node
 		c.take_hit(hits[c], shooter)
 	_spawn("flash", muzzle, Vector3.ONE * (0.16 if not w["two"] else 0.24), 0.05)
 	var dist := player.global_position.distance_to(muzzle)
-	AudioManager.play_sfx(w["sfx"], -3.0 - clampf(dist * 0.35, 0.0, 26.0), randf_range(0.96, 1.05))
+	AudioManager.play_shot(w["sfx"], dist)
 	GameState.shot_fired.emit(muzzle)
 	return hit_any
 

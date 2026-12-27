@@ -37,6 +37,22 @@ static func mat(id: String) -> Material:
 			m.vertex_color_use_as_albedo = true
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			m.render_priority = -1
+		"foil":
+			m.albedo_color = Color(0.84, 0.83, 0.80)
+			m.metallic = 0.30
+			m.roughness = 0.34
+			m.normal_enabled = true
+			m.normal_texture = load("res://assets/pbr/snow_02/nor.jpg")
+			m.normal_scale = 2.0
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3(2.2, 2.2, 2.2)
+		"trim": m.albedo_color = Color(0.66, 0.68, 0.70); m.roughness = 0.4
+		"birch": m.albedo_color = Color(0.70, 0.55, 0.37); m.roughness = 0.55
+		"taupe": m.albedo_color = Color(0.40, 0.35, 0.29); m.roughness = 1.0
+		"tan": m.albedo_color = Color(0.60, 0.45, 0.30); m.roughness = 1.0
+		"grey": m.albedo_color = Color(0.40, 0.40, 0.41); m.roughness = 1.0
+		"pack": m.albedo_color = Color(0.055, 0.062, 0.055); m.roughness = 0.95
+		"yellow": m.albedo_color = Color(0.92, 0.60, 0.04); m.roughness = 0.5
 		"steel": m.albedo_color = Color(0.60, 0.63, 0.66); m.metallic = 0.55; m.roughness = 0.35
 		"dark": m.albedo_color = Color(0.07, 0.075, 0.085); m.roughness = 0.5
 		"white": m.albedo_color = Color(0.88, 0.89, 0.88); m.roughness = 0.45
@@ -284,13 +300,11 @@ static func dress_hq(b: Building, g: float, u: float) -> void:
 	pic(p, "photo2", Vector3(-9.855, g + 1.7, 0), 1.6, "x+", "pic", 0, 0, "wood")
 	extinguisher(p, Vector3(3.5, g, -1.4), "z+")
 	extinguisher(p, Vector3(-3.1, u, 1.4), "z-")
-	pipes(p, Vector3(-9.8, g + 2.95, -1.24), Vector3(9.8, g + 2.95, -1.24), 2)
-	box(p, Vector3(19.5, 0.07, 0.26), Vector3(0, g + 2.98, 1.2), "steel")
+	_corridor(p, g, [[5.0, -1], [-2.5, -1], [-7.5, -1], [5.5, 1], [-1.5, 1]])
+	_corridor(p, u, [[7.5, -1], [2.5, -1], [-2.5, -1], [-7.5, -1], [6.5, 1], [-0.5, 1]])
 	for i in range(4):
 		suit_on_hook(p, Vector3(1.6 + i * 0.58, g + 1.98, 1.4), "z-", ["orange", "orange", "red", "orange"][i])
 	box(p, Vector3(2.5, 0.09, 0.04), Vector3(2.47, g + 2.03, 1.375), "wood")
-	for z in [-1.17, 1.17]:
-		box(p, Vector3(19.4, 0.004, 0.05), Vector3(0, g + 0.003, z), "orange")
 	box(p, Vector3(1.5, 0.012, 1.7), Vector3(8.95, g + 0.006, 0), "dark") # door mat
 	plant(p, Vector3(-9.4, g, -1.0), 1.15)
 	# dining hall
@@ -413,9 +427,6 @@ static func dress_hq(b: Building, g: float, u: float) -> void:
 	pic(p, "clock", Vector3(8.9, u + 1.9, 1.4), 0.36, "z-", "pic", 0, 0, "dark")
 	plant(p, Vector3(9.45, u, -1.05), 1.2)
 	plant(p, Vector3(9.45, u, 1.05), 1.2)
-	box(p, Vector3(12.5, 0.01, 1.1), Vector3(2.0, u + 0.006, 0), "rug2")
-	box(p, Vector3(12.5, 0.004, 0.9), Vector3(2.0, u + 0.013, 0), "navy")
-	pipes(p, Vector3(-9.8, u + 2.95, 1.2), Vector3(9.8, u + 2.95, 1.2), 2)
 	# offices
 	pic(p, "map", Vector3(5.1, u + 1.7, -6.2), 2.2, "x+", "pic", 0, 0, "wood")
 	pic(p, "white", Vector3(0.1, u + 1.7, -6.4), 2.4, "x+", "pic", 0, 0, "steel")
@@ -445,20 +456,179 @@ static func dress_hq(b: Building, g: float, u: float) -> void:
 	box(p, Vector3(2.9, 0.004, 2.3), Vector3(-7.5, u + 0.018, -9.8), "rug")
 	plant(p, Vector3(-9.4, u, -2.2), 1.2)
 	# bedrooms
-	for d in [[Vector3(3.1, u + 1.7, 4.6), "x+", "photo2"], [Vector3(3.1, u + 1.7, 6.6), "x+", "bear"], [Vector3(-3.9, u + 1.7, 5.0), "x+", "photo1"], [Vector3(-3.9, u + 1.65, 6.6), "x+", "flag"]]:
-		pic(p, d[2], d[0], 0.6 if d[2] == "bear" else 1.1, d[1], "pic", 0, 0, "wood")
-	for d in [[Vector3(5.7, u, 6.6), "rug2"], [Vector3(-1.4, u, 6.6), "rug"]]:
-		box(p, Vector3(1.7, 0.012, 3.6), d[0] + Vector3(0, 0.007, 0), d[1])
-		box(p, Vector3(1.5, 0.004, 3.4), d[0] + Vector3(0, 0.015, 0), "cream")
-		box(p, Vector3(1.35, 0.004, 3.25), d[0] + Vector3(0, 0.018, 0), d[1])
-	for i in range(3):
-		for x in [7.72, 0.72]: # ladders and folded blankets
-			for s in [-0.16, 0.16]:
-				cyl(p, 0.018, 1.75, Vector3(x, u + 0.88, 4.2 + i * 2.9 + s + 0.25), "steel", Vector3.ZERO, 6)
-			for k in range(4):
-				cyl(p, 0.014, 0.32, Vector3(x, u + 0.35 + k * 0.35, 4.45 + i * 2.9), "steel", Vector3(90, 0, 0), 6)
-		for x in [9.45, 2.45]:
-			box(p, Vector3(0.5, 0.10, 0.8), Vector3(x, u + 0.67, 4.2 + i * 2.9), ["cream", "cloth", "orange"][i])
+	for room in [[9.86, 3.1, 7.45], [2.9, -3.9, 0.45]]: # wall behind the beds, wall with the desks, beside the door
+		var wx: float = room[0]
+		var dx: float = room[1]
+		for i in range(3):
+			_single_bed(b, Vector3(wx - 1.06, u, 4.2 + i * 2.9))
+		_desk_unit(b, Vector3(dx, u, 3.95))
+		_backpack(p, Vector3(float(room[2]) + 0.32, u, 1.95))
+		b.solid(Vector3(0.5, 0.9, 0.45), Vector3(float(room[2]) + 0.32, u + 0.45, 1.95))
+		pic(p, "photo1", Vector3(dx, u + 1.75, 6.3), 0.95, "x+", "pic", 0, 0, "white")
+		pic(p, "photo2" if dx > 0.0 else "bear", Vector3(dx, u + 1.75, 7.6), 0.75, "x+", "pic", 0, 0, "white")
+		for x in [2.05, 4.35]: # light strips
+			box(p, Vector3(0.10, 0.04, 2.9), Vector3(dx + x, u + 3.10, 4.4), "lens")
+			box(p, Vector3(0.10, 0.04, 2.9), Vector3(dx + x, u + 3.10, 9.0), "lens")
+		var at := Vector3(dx + 2.6, u + 0.010, 6.6) # ribbed rug
+		box(p, Vector3(1.7, 0.012, 3.6), at, "taupe")
+		for i in range(26):
+			box(p, Vector3(1.62, 0.010, 0.05), at + Vector3(0, 0.006, -1.69 + i * 0.135), "cream")
+		for k in range(3): # hooks by the door
+			ball(p, Vector3(0.05, 0.05, 0.09), Vector3(float(room[2]) + 0.15 + k * 0.22, u + 1.72, 1.64), "steel")
+	for z in [3.5, 6.5, 9.5]:
+		_soft_window(p, Vector3(9.84, u + 1.6, z), false)
+	for x in [7.5, 2.5, -2.5]:
+		if x != 2.5:
+			_soft_window(p, Vector3(x, u + 1.6, 11.84), true)
+
+## Ducts wrapped in foil, cable trays, round lamps, and the small things beside every door.
+static func _corridor(p: Node3D, y: float, openings: Array) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(y * 10.0)
+	for s: float in [-1.0, 1.0]:
+		var last := Vector3(-9.8, y + 2.83, s * 0.98)
+		for i in range(1, 15): # sagging a little between the straps
+			var next := Vector3(-9.8 + i * 1.4, y + 2.83 + rng.randf_range(-0.035, 0.035), s * (0.98 + rng.randf_range(-0.05, 0.05)))
+			_duct(p, last, next, 0.185 if s < 0.0 else 0.15)
+			last = next
+		box(p, Vector3(19.6, 0.05, 0.02), Vector3(0, y + 2.96, s * 0.36), "steel")
+		box(p, Vector3(19.6, 0.05, 0.02), Vector3(0, y + 2.96, s * 0.60), "steel")
+		for k in range(3):
+			cyl(p, 0.013, 19.5, Vector3(0, y + 2.95, s * (0.41 + k * 0.06)), ["dark", "orange", "dark"][k], Vector3(0, 0, 90), 5)
+		for i in range(27):
+			box(p, Vector3(0.03, 0.015, 0.25), Vector3(-9.5 + i * 0.73, y + 2.94, s * 0.48), "steel")
+	for i in range(5): # branches crossing over
+		var x := -8.1 + i * 3.9
+		var a := Vector3(x, y + 2.83, -0.98)
+		var pts := [a, a + Vector3(0.45, 0.02, 0.42), a + Vector3(0.75, 0.04, 0.98), a + Vector3(1.05, 0.02, 1.52), a + Vector3(1.5, 0, 1.95)]
+		for k in range(4):
+			_duct(p, pts[k], pts[k + 1], 0.135)
+	for i in range(9):
+		box(p, Vector3(0.04, 0.04, 2.75), Vector3(-8.9 + i * 2.2, y + 3.04, 0), "dark")
+	for i in range(7):
+		var at := Vector3(-8.75 + i * 2.95, y + 2.66, 0)
+		cyl(p, 0.27, 0.05, at + Vector3(0, 0.05, 0), "white", Vector3.ZERO, 20)
+		ball(p, Vector3(0.48, 0.17, 0.48), at + Vector3(0, 0.02, 0), "lens")
+		cyl(p, 0.02, 0.38, at + Vector3(0, 0.25, 0), "steel", Vector3.ZERO, 6)
+	for o in openings:
+		var s: float = o[1]
+		var x: float = o[0] + 0.86
+		box(p, Vector3(0.10, 0.12, 0.05), Vector3(x, y + 1.45, s * 1.385), "yellow")
+		box(p, Vector3(0.08, 0.11, 0.03), Vector3(x, y + 1.18, s * 1.39), "white")
+
+static func _duct(p: Node3D, a: Vector3, b: Vector3, r: float) -> void:
+	var m := _put(p, _tube(), (a + b) * 0.5, mat("foil"))
+	var y := (b - a).normalized()
+	var x := y.cross(Vector3.UP).normalized()
+	m.transform = Transform3D(Basis(x * r, y * ((b - a).length() + r * 0.35), x.cross(y) * r), (a + b) * 0.5)
+
+static var _tube_mesh: ArrayMesh
+
+static func _tube() -> ArrayMesh:
+	# A metre of crumpled foil around a pipe of radius 1
+	if _tube_mesh:
+		return _tube_mesh
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	for i in range(8):
+		for k in range(12):
+			var a := TAU * k / 12.0
+			var r := (0.90 if i in [0, 7] else 1.0) + rng.randf_range(-0.07, 0.07)
+			st.add_vertex(Vector3(cos(a) * r, i / 7.0 - 0.5, sin(a) * r))
+	for i in range(7):
+		for k in range(12):
+			var q := [i * 12 + k, i * 12 + (k + 1) % 12, i * 12 + 12 + k, i * 12 + 12 + (k + 1) % 12]
+			for v in [q[0], q[1], q[2], q[1], q[3], q[2]]:
+				st.add_index(v)
+	st.generate_normals()
+	_tube_mesh = st.commit()
+	return _tube_mesh
+
+static func _single_bed(b: Building, c: Vector3) -> void:
+	# Along x, head against the wall on the +x side.
+	var p := b.interior
+	box(p, Vector3(2.0, 0.34, 1.0), c + Vector3(0, 0.19, 0), "birch")
+	box(p, Vector3(1.96, 0.20, 0.94), c + Vector3(0, 0.44, 0), "white")
+	box(p, Vector3(0.05, 0.98, 1.95), c + Vector3(1.03, 0.49, 0.42), "birch") # headboard, running behind the shelf
+	pill(p, 0.13, 0.70, c + Vector3(0.70, 0.60, 0), "white", Vector3(90, 0, 0), Vector3(1.55, 1.0, 0.8))
+	box(p, Vector3(1.35, 0.05, 1.02), c + Vector3(-0.28, 0.555, 0), "white")
+	for d in [[0.72, -0.34, "grey", 0.592], [0.40, -0.66, "tan", 0.622]]: # blankets over the foot
+		box(p, Vector3(d[0], 0.035, 1.05), c + Vector3(d[1], d[3], 0), d[2])
+		for s: float in [-1.0, 1.0]:
+			box(p, Vector3(d[0], 0.28, 0.03), c + Vector3(d[1], float(d[3]) - 0.13, s * (0.515 + (float(d[3]) - 0.592))), d[2])
+	b.solid(Vector3(2.0, 0.8, 1.0), c + Vector3(0, 0.4, 0))
+	var n := c + Vector3(0.78, 0, 0.88)
+	box(p, Vector3(0.44, 0.04, 0.62), n + Vector3(0, 0.62, 0), "birch")
+	box(p, Vector3(0.44, 0.04, 0.62), n + Vector3(0, 0.22, 0), "birch")
+	box(p, Vector3(0.44, 0.62, 0.03), n + Vector3(0, 0.31, 0.30), "birch")
+	cyl(p, 0.038, 0.24, n + Vector3(0.05, 0.76, 0.12), "dark")
+	cyl(p, 0.036, 0.09, n + Vector3(-0.05, 0.685, -0.10), "trim")
+	cyl(p, 0.09, 0.10, n + Vector3(0.12, 1.22, 0.05), "lens", Vector3(0, 0, 25), 14, 0.035)
+	cyl(p, 0.010, 0.22, n + Vector3(0.20, 1.16, 0.05), "white", Vector3(0, 0, 50), 6)
+	b.solid(Vector3(0.44, 0.7, 0.62), n + Vector3(0, 0.35, 0))
+
+static func _desk_unit(b: Building, c: Vector3) -> void:
+	# Against a wall on the -x side: desk, open shelves, cupboards above with a lamp underneath.
+	var p := b.interior
+	box(p, Vector3(0.03, 1.72, 2.5), c + Vector3(0.02, 1.46, 0), "birch")
+	box(p, Vector3(0.66, 0.045, 2.5), c + Vector3(0.34, 0.75, 0), "birch")
+	box(p, Vector3(0.62, 0.72, 0.62), c + Vector3(0.32, 0.36, 0.92), "white")
+	box(p, Vector3(0.60, 0.72, 0.04), c + Vector3(0.31, 0.36, -1.22), "birch")
+	for y in [0.10, 0.40]:
+		box(p, Vector3(0.50, 0.03, 0.55), c + Vector3(0.27, y, -0.94), "birch")
+		for k in range(2):
+			box(p, Vector3(0.36, 0.14, 0.24), c + Vector3(0.27, y + 0.09, -1.06 + k * 0.27), ["navy", "grey"][k])
+	box(p, Vector3(0.40, 0.86, 0.95), c + Vector3(0.21, 1.93, 0.76), "white")
+	box(p, Vector3(0.40, 0.03, 0.97), c + Vector3(0.21, 1.49, 0.76), "birch")
+	box(p, Vector3(0.40, 0.46, 0.75), c + Vector3(0.21, 2.13, -0.86), "white")
+	for y in [1.90, 2.36]:
+		box(p, Vector3(0.40, 0.03, 0.80), c + Vector3(0.21, y, -0.10), "birch")
+	pic(p, "books", c + Vector3(0.24, 2.06, -0.10), 0.52, "x+", "pic", 0, 0.26)
+	cyl(p, 0.075, 0.07, c + Vector3(0.24, 1.44, 0.62), "lens", Vector3.ZERO, 14, 0.03)
+	for k in range(3): # belts and a cap on hooks
+		box(p, Vector3(0.03, 0.42 - k * 0.09, 0.05), c + Vector3(0.05, 1.42 + k * 0.04, -0.62 + k * 0.13), ["dark", "grey", "pack"][k])
+	box(p, Vector3(0.26, 0.015, 0.36), c + Vector3(0.42, 0.785, -0.35), "white", Vector3(0, 9, 0))
+	cyl(p, 0.038, 0.25, c + Vector3(0.24, 0.90, 0.95), "dark")
+	cyl(p, 0.04, 0.10, c + Vector3(0.30, 0.825, 0.68), "trim")
+	for k in range(4):
+		box(p, Vector3(0.22 - k * 0.015, 0.03, 0.30 - k * 0.02), c + Vector3(0.45, 0.79 + k * 0.031, 1.0), ["red", "navy", "cream", "dark"][k], Vector3(0, k * 5.0, 0))
+	b.solid(Vector3(0.68, 1.1, 2.5), c + Vector3(0.34, 0.55, 0))
+	# mesh office chair
+	var q := c + Vector3(0.98, 0, -0.28)
+	for k in range(5):
+		box(p, Vector3(0.30, 0.03, 0.045), q + Vector3(cos(k * 1.257) * 0.15, 0.07, -sin(k * 1.257) * 0.15), "dark", Vector3(0, rad_to_deg(k * 1.257), 0))
+	cyl(p, 0.028, 0.40, q + Vector3(0, 0.26, 0), "steel")
+	box(p, Vector3(0.46, 0.07, 0.48), q + Vector3(0, 0.47, 0), "dark")
+	box(p, Vector3(0.04, 0.56, 0.44), q + Vector3(0.25, 0.86, 0), "dark", Vector3(0, 0, -9))
+	b.solid(Vector3(0.5, 0.9, 0.5), q + Vector3(0, 0.45, 0))
+
+static func _backpack(p: Node3D, c: Vector3) -> void:
+	pill(p, 0.20, 0.74, c + Vector3(0, 0.38, 0), "pack", Vector3(-7, 0, 0), Vector3(1.0, 1.0, 0.78))
+	ball(p, Vector3(0.42, 0.20, 0.34), c + Vector3(0, 0.74, -0.02), "pack", Vector3(-7, 0, 0))
+	box(p, Vector3(0.26, 0.34, 0.12), c + Vector3(0, 0.34, 0.16), "grey", Vector3(-7, 0, 0))
+	for s: float in [-1.0, 1.0]:
+		pill(p, 0.065, 0.34, c + Vector3(s * 0.21, 0.28, 0.02), "pack")
+		box(p, Vector3(0.025, 0.62, 0.02), c + Vector3(s * 0.11, 0.46, 0.17), "dark", Vector3(-9, 0, 0))
+		box(p, Vector3(0.03, 0.05, 0.02), c + Vector3(s * 0.11, 0.62, 0.185), "red")
+	cyl(p, 0.036, 0.24, c + Vector3(-0.25, 0.42, 0.06), "dark")
+
+static func _soft_window(p: Node3D, c: Vector3, along_x: bool) -> void:
+	# A thick white frame with round corners, and a dark blind half pulled down.
+	var w := 0.86
+	var h := 0.68
+	for s: float in [-1.0, 1.0]:
+		var side := Vector3(s * w, 0, 0) if along_x else Vector3(0, 0, s * w)
+		cyl(p, 0.075, h * 2.0, c + side, "white", Vector3.ZERO, 10)
+		cyl(p, 0.075, w * 2.0, c + Vector3(0, s * h, 0), "white", Vector3(0, 0, 90) if along_x else Vector3(90, 0, 0), 10)
+		for t: float in [-1.0, 1.0]:
+			ball(p, Vector3(0.15, 0.15, 0.15), c + side + Vector3(0, t * h, 0), "white")
+	var inward := Vector3(0, 0, -0.03) if along_x else Vector3(-0.03, 0, 0)
+	box(p, Vector3(w * 1.86, 0.34, 0.03) if along_x else Vector3(0.03, 0.34, w * 1.86), c + inward + Vector3(0, h - 0.21, 0), "grey")
+	for k in range(5):
+		box(p, Vector3(w * 1.86, 0.012, 0.045) if along_x else Vector3(0.045, 0.012, w * 1.86), c + inward + Vector3(0, h - 0.08 - k * 0.065, 0), "dark")
 
 static func _bookcase(b: Building, at: Vector3, w: float) -> void:
 	var p := b.interior

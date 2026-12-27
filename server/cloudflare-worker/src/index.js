@@ -66,6 +66,28 @@ async function withCors(res) {
   return json(await res.json(), res.status);
 }
 
+// What each player's explorer looks like: five characters such as "m0100".
+const LOOK = /^[mf][0-9]{4}$/;
+
+async function readLook(db, phone) {
+  try {
+    const row = await db.prepare("SELECT look FROM looks WHERE phone = ?").bind(phone).first();
+    return row ? row.look : "";
+  } catch (e) {
+    return ""; // table not created yet
+  }
+}
+
+async function saveLook(db, phone, look) {
+  const write = () => db.prepare("INSERT INTO looks (phone, look) VALUES (?, ?) ON CONFLICT(phone) DO UPDATE SET look = excluded.look").bind(phone, look).run();
+  try {
+    await write();
+  } catch (e) {
+    await db.prepare("CREATE TABLE IF NOT EXISTS looks (phone TEXT PRIMARY KEY, look TEXT NOT NULL)").run();
+    await write();
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -162,8 +184,19 @@ export default {
             display_name: user.display_name,
             expeditions_won: user.expeditions_won,
             best_distance: user.best_distance,
+            look: await readLook(db, phone),
           },
         });
+      }
+
+      if (path === "/api/auth/look" && request.method === "POST") {
+        const body = await request.json();
+        const phone = normalizePhone(body.phone);
+        const look = String(body.look || "");
+        if (!isValidPhone(phone) || !LOOK.test(look)) return json({ ok: false }, 400);
+        const user = await db.prepare("SELECT phone FROM users WHERE phone = ?").bind(phone).first();
+        if (user) await saveLook(db, phone, look);
+        return json({ ok: !!user });
       }
 
       if (path === "/api/auth/save_progress" && request.method === "POST") {

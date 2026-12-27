@@ -101,7 +101,7 @@ func _load_config() -> void:
 	if OS.has_feature("web"):
 		# localStorage is written at once, while user:// reaches the disk a little later, so it wins
 		# (otherwise a player who logs out and closes the page would still be logged in next time).
-		var kept := str(JavaScriptBridge.eval("(function(){try{var v=localStorage.getItem('%s');return v===null?'none':v}catch(e){return 'none'}})()" % SESSION_KEY))
+		var kept := _web_read(SESSION_KEY)
 		if kept != "none":
 			session = kept
 	_restore_session(session)
@@ -113,7 +113,16 @@ func _load_config() -> void:
 		player_id = "p_%d_%d" % [Time.get_unix_time_from_system(), rng.randi_range(1000, 999999)]
 		save_config()
 
+# Things to remember are written twice, to localStorage and to a one-year cookie: some in-app browsers
+# throw away one of the two when they close.
+func _web_read(key: String) -> String:
+	return str(JavaScriptBridge.eval("(function(k){try{var v=localStorage.getItem(k);if(v!==null)return v}catch(e){}try{var m=document.cookie.match('(?:^|; )'+k+'=([^;]*)');if(m)return decodeURIComponent(m[1])}catch(e){}return 'none'})('%s')" % key))
+
+func _web_write(key: String, value: String) -> void:
+	JavaScriptBridge.eval("(function(k,v){try{localStorage.setItem(k,v)}catch(e){}try{document.cookie=k+'='+encodeURIComponent(v)+';max-age=31536000;path=/;SameSite=Lax'}catch(e){}try{if(v&&navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}})('%s',%s)" % [key, JSON.stringify(value)])
+
 signal look_changed
+var just_registered: bool = false
 var look: Dictionary = Looks.default_look()
 var look_chosen: bool = false # false until this account has been to the changing room
 
@@ -124,7 +133,9 @@ func load_look() -> void:
 	# Each account keeps its own explorer on this device.
 	var raw := ""
 	if OS.has_feature("web"):
-		raw = str(JavaScriptBridge.eval("(function(){try{return localStorage.getItem('%s')||''}catch(e){return ''}})()" % _look_key()))
+		raw = _web_read(_look_key())
+		if raw.length() != 5:
+			raw = ""
 	if raw == "":
 		var cfg := ConfigFile.new()
 		if cfg.load(CONFIG_PATH) == OK:
@@ -137,9 +148,21 @@ func set_look(l: Dictionary, keep: bool = true) -> void:
 	if keep:
 		look_chosen = true
 		if OS.has_feature("web"):
-			JavaScriptBridge.eval("try{localStorage.setItem('%s','%s')}catch(e){}" % [_look_key(), Looks.pack(look)])
+			_web_write(_look_key(), Looks.pack(look))
 		save_config()
+		_send_look()
 	look_changed.emit()
+
+func _send_look() -> void:
+	# Kept with the account too, so the same explorer appears on the player's other devices.
+	if not is_logged_in:
+		return
+	var req := HTTPRequest.new()
+	req.timeout = 10.0
+	add_child(req)
+	req.request_completed.connect(func(_a, _b, _c, _d): req.queue_free())
+	if req.request(_clean_url(server_url) + "/api/auth/look", ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify({"phone": user_phone, "look": Looks.pack(look)})) != OK:
+		req.queue_free()
 
 func save_config() -> void:
 	var cfg := ConfigFile.new()
@@ -153,8 +176,7 @@ func save_config() -> void:
 	cfg.set_value("auth", "session", session)
 	cfg.save(CONFIG_PATH)
 	if OS.has_feature("web"):
-		# Second copy: some in-app browsers drop IndexedDB but keep localStorage.
-		JavaScriptBridge.eval("try{localStorage.setItem('%s',%s)}catch(e){}" % [SESSION_KEY, JSON.stringify(session)])
+		_web_write(SESSION_KEY, session)
 
 # The remembered login: profile only, never the PIN.
 func session_user() -> Dictionary:
@@ -235,7 +257,7 @@ func auth_register(phone_raw: String, pin_raw: String, display_name_raw: String)
 		req.queue_free()
 		var parsed = JSON.parse_string(body.get_string_from_utf8())
 		if code == 200 and typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
-			_apply_auth_user(parsed.get("user", {}))
+			_apply_auth_user(parsed.get("user", {}), true)
 		else:
 			var msg := str(parsed.get("error", "สมัครสมาชิกไม่สำเร็จ (HTTP %d)" % code)) if typeof(parsed) == TYPE_DICTIONARY else ("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (HTTP %d)" % code)
 			auth_failed.emit(msg)
@@ -246,8 +268,18 @@ func auth_register(phone_raw: String, pin_raw: String, display_name_raw: String)
 		req.queue_free()
 		auth_failed.emit("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ Cloudflare D1 ได้")
 
-func _apply_auth_user(u_dict: Dictionary) -> void:
+func _apply_auth_user(u_dict: Dictionary, fresh: bool = false) -> void:
+	just_registered = fresh
 	_set_user(u_dict)
+	var kept := str(u_dict.get("look", ""))
+	if kept.length() == 5:
+		look_chosen = true
+		look = Looks.unpack(kept)
+		if OS.has_feature("web"):
+			_web_write(_look_key(), kept)
+		look_changed.emit()
+	elif look_chosen:
+		_send_look() # made before accounts could keep it
 	save_config()
 	auth_succeeded.emit(u_dict)
 

@@ -108,7 +108,7 @@ $GODOT_HEAD_INCLUDE
 // The engine and the game data start downloading at once, side by side, and are kept on the device
 // under a fingerprint of their contents. An update then only downloads the part that changed.
 (function () {
-	const FILES = { 'index.wasm': '__WASM_HASH__', 'index.pck': '__PCK_HASH__' };
+	const FILES = { 'index.wasm': '__WASM_HASH__', 'index.pck': '__PCK_HASH__', 'rest.pck': '__REST_HASH__' };
 	const known = !FILES['index.wasm'].startsWith('__');
 	const plainFetch = window.fetch.bind(window);
 	const NAME = 'snow-cruiser-files';
@@ -125,10 +125,43 @@ $GODOT_HEAD_INCLUDE
 		return res;
 	}
 	const early = {};
-	for (const file in FILES) {
+	for (const file of ['index.wasm', 'index.pck']) {
 		early[file] = get(file);
 		early[file].catch(() => {}); // reported when the engine asks for it
 	}
+	// The second half of the game waits until the first has arrived, so the menu shows sooner.
+	let part = 0, bytes = null;
+	const later = async (tries) => {
+		try {
+			const res = await get('rest.pck');
+			if (!res.ok) throw new Error('HTTP ' + res.status);
+			const size = Number(res.headers.get('content-length')) || 11e6;
+			const reader = res.body.getReader(), chunks = [];
+			let have = 0;
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				chunks.push(value);
+				have += value.length;
+				part = Math.min(0.99, have / size);
+			}
+			bytes = new Uint8Array(have);
+			let at = 0;
+			for (const c of chunks) { bytes.set(c, at); at += c.length; }
+		} catch (e) {
+			if (tries > 0) setTimeout(() => later(tries - 1), 1500);
+			else console.error('rest.pck', e);
+		}
+	};
+	let started = false;
+	window.startRest = () => { if (known && !started) { started = true; later(20); } };
+	// Asked by scripts/main.gd: progress 0..1, or 2 once the file is in place for the engine.
+	window.restPack = () => {
+		if (!bytes || !window.gameEngine) return part;
+		window.gameEngine.copyToFS('/tmp/rest.pck', bytes);
+		bytes = null;
+		return 2;
+	};
 	window.fetch = function (input, init) {
 		const u = typeof input === 'string' ? input : (input.url || String(input));
 		const file = u.split('?')[0].split('/').pop();
@@ -268,6 +301,7 @@ const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
 		amount.textContent = '';
 	}
 	window.bootStage = function (n) {
+		window.startRest();
 		if (n >= 5) {
 			show(1);
 			boot.classList.add('done');
@@ -284,7 +318,8 @@ const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
 		fail('เบราว์เซอร์นี้เปิดเกมไม่ได้ ลองใช้ Chrome หรือ Safari รุ่นล่าสุด (' + missing.join(', ') + ')');
 		return;
 	}
-	new Engine(GODOT_CONFIG).startGame({
+	window.gameEngine = new Engine(GODOT_CONFIG);
+	window.gameEngine.startGame({
 		onProgress: function (current, total) {
 			if (!(current > 0 && total > 0)) return;
 			const part = Math.min(1, current / total);
@@ -292,6 +327,7 @@ const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
 			if (part < 1) {
 				amount.textContent = Math.round(part * 100) + '%';
 			} else {
+				window.startRest();
 				stage.textContent = STAGES[0];
 				amount.textContent = '';
 			}

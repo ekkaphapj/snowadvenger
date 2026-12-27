@@ -20,6 +20,7 @@ var loot: Array[Dictionary] = []
 var stations: Array[Dictionary] = []   # things to use: beds, canteen, weapon racks
 var spots: Array[Dictionary] = []      # where the staff spend their day
 var lairs: Array[Vector3] = []         # where mutants may be waiting
+var band: Material                     # set for doors with a steel plate across them
 var gate_in: Vector3                   # just inside / outside the main door
 var gate_out: Vector3
 var nav := AStar3D.new()
@@ -140,7 +141,11 @@ func door(id: String, label: String, axis: int, at: float, centre: float, y: flo
 	var knob := Vector3(0.05, 0.16, 0.2) if axis == 0 else Vector3(0.2, 0.16, 0.05)
 	var plate := Vector3(w - 0.12, 0.26, 0.085) if axis == 0 else Vector3(0.085, 0.26, w - 0.12)
 	box(piv, plate, along * w * 0.5 + Vector3(0, 0.18, 0), frame)
-	if auto: # a little window
+	if band: # clinic-style: steel plate across the middle and a name plate
+		box(piv, Vector3(w - 0.02, 0.22, 0.080) if axis == 0 else Vector3(0.080, 0.22, w - 0.02), along * w * 0.5 + Vector3(0, 1.0, 0), band)
+		for q in [Vector3(0.30, 0.17, 0.085), Vector3(0.24, 0.11, 0.092)]:
+			box(piv, q if axis == 0 else Vector3(q.z, q.y, q.x), along * w * 0.5 + Vector3(0, 1.62, 0), band if q.x > 0.28 else Decor.mat("white"))
+	elif auto: # a little window
 		box(piv, Vector3(0.34, 0.52, 0.082) if axis == 0 else Vector3(0.082, 0.52, 0.34), along * w * 0.5 + Vector3(0, 1.58, 0), frame)
 		box(piv, Vector3(0.27, 0.45, 0.09) if axis == 0 else Vector3(0.09, 0.45, 0.27), along * w * 0.5 + Vector3(0, 1.58, 0), Decor.mat("ice"))
 	box(piv, knob, along * (w - 0.14) + Vector3(0, 1.05, 0), frame)

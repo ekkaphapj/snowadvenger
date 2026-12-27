@@ -86,6 +86,42 @@ const LOST := [
 		"chat": ["{i}อยู่รอดเพราะเครื่องปั่นไฟเก่า ๆ ตัวนึง กอดมันนอนทุกคืนเลย", "เสียงที่ได้ยินกลางคืนไม่ใช่ลมนะ{p} ลมไม่เดินเป็นก้าว", "หัวหน้า{i}บอกว่าจะไปตามคนมาช่วย แล้วก็ไม่กลับมาอีก {i}ยังเก็บหมวกเขาไว้"]},
 ]
 
+## How good each of them is, 1 to 5: fighting, first aid, repairs, driving. Everything else follows from this.
+const SKILLS := {
+	"anchalee": [1, 5, 1, 2], "mai": [5, 2, 2, 3], "nida": [2, 2, 2, 4], "dech": [2, 1, 5, 3],
+	"somchai": [1, 3, 3, 1], "win": [4, 1, 2, 5], "kanya": [1, 3, 1, 1], "praew": [2, 2, 4, 2],
+	"boon": [4, 2, 3, 3], "korn": [3, 1, 2, 4], "arisa": [3, 4, 2, 2], "pete": [2, 1, 4, 4],
+	"malee": [2, 3, 1, 2], "tee": [2, 1, 5, 2],
+}
+const SKILL_NAMES := ["ต่อสู้", "รักษา", "ซ่อมรถ", "ขับรถ"]
+enum { FIGHT, HEAL, FIX, DRIVE }
+
+static func with_skills(d: Dictionary) -> Dictionary:
+	var out := d.duplicate()
+	var s: Array = SKILLS[d["id"]]
+	out["levels"] = s
+	out["aim"] = [0.40, 0.52, 0.64, 0.78, 0.92][s[FIGHT] - 1]
+	out["heal"] = [0.5, 0.7, 0.9, 1.2, 1.5][s[HEAL] - 1]
+	out["medic"] = s[HEAL] >= 3
+	out["fix"] = [0.7, 0.9, 1.1, 1.4, 1.8][s[FIX] - 1]
+	out["drive"] = [0.72, 0.84, 0.95, 1.08, 1.2][s[DRIVE] - 1]
+	return out
+
+static func best_at(d: Dictionary) -> String:
+	var s: Array = d["levels"]
+	var top: int = s.max()
+	var names: Array[String] = []
+	for i in range(4):
+		if s[i] == top:
+			names.append(SKILL_NAMES[i])
+	return "ถนัด" + "และ".join(names)
+
+static func skill_line(d: Dictionary) -> String:
+	var out: Array[String] = []
+	for i in range(4):
+		out.append("%s %d/5" % [SKILL_NAMES[i], d["levels"][i]])
+	return "  •  ".join(out)
+
 const HELLO_PASSING := {
 	"morning": ["อรุณสวัสดิ์{p} นอนหลับดีไหม", "เช้านี้ลบเยอะเลย ใส่ถุงมือด้วยนะ{p}"],
 	"day": ["หวัดดี{p}", "เตรียมของเรียบร้อยหรือยัง{q}", "สู้ ๆ นะ{p} ทุกคนที่นี่เอาใจช่วย"],
@@ -115,6 +151,10 @@ const LINES := {
 	"drive_stop": ["จอดแล้ว{p}", "ดับเครื่องแป๊บนึงนะ{p}"],
 	"drive_arrive": ["ถึงแล้ว{p} จอดตรงนี้แหละ ลงไปดูกันไหม", "จุดแวะอยู่ข้างทางนี่เอง{p}"],
 	"drive_tired": ["ตาจะปิดแล้ว{p} ขอผลัดคนขับหน่อย", "ง่วงมาก ขับต่ออันตราย{p} ขอไปนอนก่อน"],
+	"operate": ["ได้{p} {i}จะนั่งดูกล้องกับเกจในห้องควบคุมให้", "ห้องควบคุม{i}ดูเอง{p} น้ำมันกับเครื่องไม่ต้องห่วง"],
+	"pumped": ["น้ำมันพร่องแล้ว {i}ถ่ายถังสำรองเข้าให้แล้วนะ{p}", "เติมน้ำมันจากถังสำรองให้แล้ว{p}"],
+	"camera": ["กล้อง{cam}เห็น{what} ห่างราว {far} เมตร ระวัง{p}!", "มี{what}โผล่ที่กล้อง{cam} {far} เมตร{p}!"],
+	"no_reserve": ["น้ำมันสำรองหมดแล้ว{p} ต้องแวะหาเพิ่ม"],
 	"repair": ["เดี๋ยวดูให้{p} ขอประแจหน่อย", "ได้{p} ขอสักครู่ เดี๋ยวซ่อมให้"],
 	"repaired": ["ซ่อมเสร็จแล้ว{p} ฟังเสียงเครื่องสิ เรียบกว่าเดิมเยอะ", "เรียบร้อย{p} ใช้ต่อได้"],
 	"no_parts": ["อะไหล่หมดแล้ว{p} ต้องหาเพิ่มตามสถานีร้าง"],

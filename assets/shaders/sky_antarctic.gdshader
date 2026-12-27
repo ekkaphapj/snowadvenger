@@ -99,6 +99,12 @@ void sky() {
 		lit = mix(lit, vec3(1.0, 0.56, 0.38), twilight_factor * 0.7 * clear_sky);
 		lit += vec3(1.0, 0.85, 0.65) * pow(sd, 10.0) * 0.5 * max(day_factor, twilight_factor);
 		col = mix(col, lit, cloud * mix(0.62, 0.9, storm_intensity));
+		// A bank of low grey cloud over the frozen sea, out to the west.
+		float n1 = texture(fx_noise, vec2(dir.x * 0.32 + dir.z * 0.27, dir.y * 1.5) + vec2(sky_time * 0.0004, 0.6)).r;
+		float n2 = texture(fx_noise, vec2(dir.z * 1.1 - dir.x * 0.4, dir.y * 3.6)).b;
+		float bank = smoothstep(0.34, 0.60, n1 * 0.75 + n2 * 0.30) * smoothstep(0.045, 0.10, dir.y) * (1.0 - smoothstep(0.16, 0.36, dir.y)) * smoothstep(0.10, -0.75, dir.x);
+		vec3 grey = mix(vec3(0.035, 0.05, 0.08), mix(vec3(0.44, 0.49, 0.56), vec3(0.84, 0.87, 0.90), smoothstep(0.35, 0.75, n2 + dir.y)), day_factor);
+		col = mix(col, mix(grey, lit, twilight_factor * 0.4), bank * 0.82 * (1.0 - storm_intensity));
 	} else {
 		col = mix(sky_horizon_color, sky_ground_color, clamp(-dir.y * 4.0, 0.0, 1.0));
 	}

@@ -63,8 +63,10 @@ var _lbl_interact_main: Label
 var _lbl_interact_sub: Label
 var _js_ui: JavaScriptObject   # HTML forms in web/shell.html (real inputs, so phone keyboards open)
 var _js_action: JavaScriptObject
+var control_panel: ControlPanel
 var crew_ui: CrewUI
 var look_editor: LookEditor
+var _btn_look: Button
 var _title_card: PanelContainer
 var _top_panel: PanelContainer
 var _carry_banner: PanelContainer
@@ -231,7 +233,7 @@ func _build_frost_overlay() -> void:
 	_frost_rect = TextureRect.new()
 	_frost_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_frost_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var img := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	var img := Image.create_empty(2, 2, false, Image.FORMAT_RGBA8)
 	img.fill(Color(1, 1, 1, 1))
 	_frost_rect.texture = ImageTexture.create_from_image(img)
 	var sh := Shader.new()
@@ -364,12 +366,12 @@ func _build_title_screen() -> void:
 		NetworkManager.auth_logout()
 	)
 	user_row.add_child(_lbl_user_welcome)
-	var btn_look := _make_button("แต่งตัวละคร", Color(0.60, 0.36, 0.08), 18 if touch else 14)
-	btn_look.pressed.connect(func():
+	_btn_look = _make_button("แต่งตัวละคร", Color(0.60, 0.36, 0.08), 18 if touch else 14)
+	_btn_look.pressed.connect(func():
 		AudioManager.play_sfx("click")
 		look_editor.open()
 	)
-	user_row.add_child(btn_look)
+	user_row.add_child(_btn_look)
 	user_row.add_child(btn_logout)
 
 	if not touch:
@@ -439,8 +441,9 @@ func _on_auth_succeeded(user: Dictionary) -> void:
 	_play_menu_box.visible = true
 	_title_card.visible = true
 	if _js_ui: _js_ui.hide()
-	if not NetworkManager.look_chosen: # straight after signing up
-		look_editor.open()
+	if NetworkManager.just_registered and not NetworkManager.look_chosen: # only once, straight after signing up
+		if world_ready: look_editor.open()
+		else: _wants_look = true # as soon as the wardrobe has been downloaded
 	var dname := str(user.get("display_name", NetworkManager.player_name))
 	var ph := str(user.get("phone", NetworkManager.user_phone))
 	var wins := int(user.get("expeditions_won", 0))
@@ -557,9 +560,17 @@ func _build_coop_lobby_modal() -> void:
 	)
 	vb.add_child(btn_close)
 
+var world_ready: bool = false
+var _wants_look: bool = false
+
 func set_world_load_progress(pct: float, is_ready: bool) -> void:
 	if not _btn_start:
 		return
+	world_ready = is_ready
+	_btn_look.disabled = not is_ready
+	if is_ready and _wants_look:
+		_wants_look = false
+		look_editor.open()
 	if is_ready:
 		_btn_start.disabled = false
 		_btn_start.text = "  เริ่มภารกิจคนเดียว (Solo Expedition)  >>  "
@@ -567,7 +578,7 @@ func set_world_load_progress(pct: float, is_ready: bool) -> void:
 			_btn_coop.disabled = false
 	else:
 		_btn_start.disabled = true
-		_btn_start.text = "  กำลังเตรียมภูมิประเทศแอนตาร์กติกา... %d%%  " % int(roundf(clampf(pct, 0.0, 0.99) * 100.0))
+		_btn_start.text = "  กำลังโหลดส่วนที่เหลือ %d%%  " % int(roundf(clampf(pct, 0.0, 0.99) * 100.0))
 		if _btn_coop:
 			_btn_coop.disabled = true
 
@@ -810,6 +821,12 @@ func _build_hud() -> void:
 	crew_ui = CrewUI.new()
 	crew_ui.host = self
 	add_child(crew_ui)
+	control_panel = ControlPanel.new()
+	control_panel.host = self
+	add_child(control_panel)
+	GameState.control_requested.connect(func():
+		if GameState.phase == GameState.Phase.PLAYING and crew_ui.crew:
+			control_panel.open(crew_ui.crew.cruiser.control))
 	_apply_mobile_layout()
 
 func _refresh_coop_hud() -> void:
@@ -1050,7 +1067,8 @@ func _process(delta: float) -> void:
 		_update_hud()
 
 func _update_hud() -> void:
-	_crosshair.visible = (GameState.player_mode != GameState.PlayerMode.DRIVING)
+	# Seen from behind, the dot would sit on the explorer's own head: only show it to aim a gun.
+	_crosshair.visible = GameState.player_mode != GameState.PlayerMode.DRIVING and (GameState.camera_view == GameState.CameraView.FIRST_PERSON or GameState.is_aiming)
 	if GameState.mobile_controls_enabled and get_viewport().get_visible_rect().size.x > get_viewport().get_visible_rect().size.y:
 		# Leave room for the companions above the small radar.
 		var crowded := crew_ui.crew != null and not crew_ui.crew.team().is_empty()

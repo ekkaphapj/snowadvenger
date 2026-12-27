@@ -58,9 +58,9 @@ func _bake_chunk(c: int) -> int:
 		for x in xs:
 			st.set_color(world.get_terrain_masks(x, z))
 			var e := 1.5
-			var n := Vector3(world.get_terrain_height(x - e, z) - world.get_terrain_height(x + e, z), 2.0 * e, world.get_terrain_height(x, z - e) - world.get_terrain_height(x, z + e))
+			var n := Vector3(world.get_terrain_mesh_height(x - e, z) - world.get_terrain_mesh_height(x + e, z), 2.0 * e, world.get_terrain_mesh_height(x, z - e) - world.get_terrain_mesh_height(x, z + e))
 			st.set_normal(n.normalized())
-			st.add_vertex(Vector3(x, world.get_terrain_height(x, z) - drop, z))
+			st.add_vertex(Vector3(x, world.get_terrain_mesh_height(x, z) - drop, z))
 	for r in range(rows + 2):
 		for i in range(w - 1):
 			var a := r * w + i

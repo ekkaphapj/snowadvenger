@@ -19,6 +19,7 @@ signal touch_lights_pressed
 signal mobile_controls_toggled(enabled: bool)
 signal request_restart
 signal request_sleep_skip(hours: float)
+signal control_requested()
 signal panel_requested(title: String, text: String, options: Array) # options: [label, Callable, enabled]
 signal chat_line(speaker: String, text: String, female: bool)
 signal player_hurt(amount: float)

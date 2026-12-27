@@ -1,0 +1,35 @@
+name: Build a small Godot web engine
+# Builds the web export template without the parts this game never uses, so the download is much smaller.
+# Run by hand after moving to another Godot version, then put the result in tools/engine/.
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: godotengine/godot
+          ref: 4.8-stable
+          submodules: recursive
+      - name: Emscripten
+        run: |
+          V=$(grep -m1 "EM_VERSION:" .github/workflows/web_builds.yml | sed 's/.*: *//')
+          git clone -q --depth 1 https://github.com/emscripten-core/emsdk ~/emsdk
+          ~/emsdk/emsdk install "$V" && ~/emsdk/emsdk activate "$V"
+          pip install scons
+      - name: Build
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          OFF=""
+          for m in astcenc basis_universal bcdec betsy bmp camera csg cvtt dds enet etcpak fbx glslang gltf godot_physics_2d godot_physics_3d gridmap hdr interactive_music jolt_physics jsonrpc ktx lightmapper_rd mobile_vr mp3 msdfgen multiplayer navigation_2d navigation_3d objectdb_profiler ogg openxr raycast text_server_fb tga theora tilemap tinyexr upnp vhacd visionos_xr visual_shader vorbis webrtc webxr xatlas_unwrap zip; do OFF="$OFF module_${m}_enabled=no"; done
+          scons platform=web target=template_release threads=no production=yes optimize=size_extra deprecated=no \
+            disable_physics_2d=yes disable_physics_3d=yes disable_navigation_2d=yes disable_navigation_3d=yes disable_xr=yes \
+            minizip=no brotli=no vulkan=no forward_plus_renderer=no forward_mobile_renderer=no accesskit=no $OFF -j$(nproc)
+          ls -la bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web_nothreads_release
+          path: bin/*.zip

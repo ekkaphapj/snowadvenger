@@ -170,6 +170,8 @@ static func materials(world: AntarcticWorld, ruined: bool, o: Vector3) -> Dictio
 		m["wall"] = Decor.surface(0, o, lv, 3.16, 0.0, [Color(0.86, 0.86, 0.82), Color(0.42, 0.54, 0.56), Color(0.80, 0.38, 0.12)])
 		m["floor"] = Decor.surface(1, o, lv, 3.16, 0.0, [Color(0.74, 0.75, 0.73), Color(0.52, 0.60, 0.62), Color.BLACK], 0.6, 0.28)
 		m["ceil"] = Decor.surface(2, o, lv, 3.16, 0.0, [Color(0.90, 0.90, 0.88), Color.WHITE, Color.WHITE])
+		for k in ["wall", "floor", "ceil"]:
+			m[k].set_shader_parameter("station", true)
 		m["white"] = _std(Color(0.88, 0.89, 0.88), "", 1, 0.5)
 		m["lamp"] = _glow(Color(1.0, 0.96, 0.88), 1.8)
 		m["frost"] = _glow(Color(0.62, 0.76, 0.90), 0.35)
@@ -230,6 +232,8 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	b.box(b.shell, Vector3(2.8, 0.2, 3.4), Vector3(11.3, 0.1, 0), m["floor"])
 	b.floors.append({"rect": Rect2(10, -1.7, 2.7, 3.4), "y": 0.2, "holes": []})
 	b.door("hq_main", "ประตูศูนย์วิจัย", 1, 10.0, 0.0, g, 2.3, 2.5, m["orange_ext"], m["dark"])
+	b.band = Decor.mat("steel")
+	var trim := Decor.mat("trim")
 	b.gate_in = Vector3(8.6, g, 0)
 	b.gate_out = Vector3(12.9, 0.2, 0)
 
@@ -241,11 +245,11 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	b.wall(1, -5.0, -12, -c, g, h + 0.2, m["wall"])
 	b.wall(1, 1.0, c, 12, g, h + 0.2, m["wall"])
 	b.wall(1, -4.0, c, 12, g, h + 0.2, m["wall"])
-	b.door("dining", "ห้องอาหารรวม", 0, -c, 5.0, g, 1.25, 2.15, m["wood"], m["dark"])
-	b.door("store", "ห้องเก็บเสบียง", 0, -c, -2.5, g, 1.05, 2.15, m["steel"], m["dark"])
-	b.door("medical", "ห้องพยาบาล", 0, -c, -7.5, g, 1.05, 2.15, m["white"], m["dark"])
-	b.door("lab", "ห้องทดลอง", 0, c, 5.5, g, 1.25, 2.15, m["white"], m["dark"])
-	b.door("armory", "ห้องเก็บอาวุธ", 0, c, -1.5, g, 1.05, 2.15, m["steel"], m["dark"])
+	b.door("dining", "ห้องอาหารรวม", 0, -c, 5.0, g, 1.25, 2.15, m["white"], trim)
+	b.door("store", "ห้องเก็บเสบียง", 0, -c, -2.5, g, 1.05, 2.15, m["white"], trim)
+	b.door("medical", "ห้องพยาบาล", 0, -c, -7.5, g, 1.05, 2.15, m["white"], trim)
+	b.door("lab", "ห้องทดลอง", 0, c, 5.5, g, 1.25, 2.15, m["white"], trim)
+	b.door("armory", "ห้องเก็บอาวุธ", 0, c, -1.5, g, 1.05, 2.15, m["white"], trim)
 	for s in [["ห้องอาหารรวม", 5.0, -c, 0.0], ["ห้องเก็บเสบียง", -2.5, -c, 0.0], ["ห้องพยาบาล", -7.5, -c, 0.0], ["ห้องทดลอง", 5.5, c, 180.0], ["ห้องเก็บอาวุธ", -1.5, c, 180.0]]:
 		b.sign3d(s[0], Vector3(s[1], g + 2.5, s[2] + (0.13 if s[3] == 0.0 else -0.13)), s[3])
 	b.sign3d("ขึ้นชั้น 2: ห้องทำงาน • ห้องนอน", Vector3(-8.75, g + 2.55, 2.6), 180.0, 0.0052)
@@ -259,9 +263,9 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 		{"rect": Rect2(-10, -12, 5, 10.5), "y": u, "name": "ศูนย์วิจัย Alpha • ห้องหัวหน้าสถานี"}, {"rect": Rect2(3, c, 7, 10.5), "y": u, "name": "ศูนย์วิจัย Alpha • ห้องนอนชาย"},
 		{"rect": Rect2(-4, c, 7, 10.5), "y": u, "name": "ศูนย์วิจัย Alpha • ห้องนอนหญิง"},
 	])
-	for x in [-6.5, -1.5, 3.5, 8.0]:
-		_ceiling_light(b, m, Vector3(x, g + h - 0.05, 0))
-		_ceiling_light(b, m, Vector3(x, u + h - 0.05, 0))
+	# the corridors and bedrooms upstairs have vinyl on the floor, like downstairs
+	for q: Rect2 in [Rect2(-9.86, -1.4, 19.72, 2.8), Rect2(-7.5, 1.4, 3.4, 10.45), Rect2(-9.86, 1.4, 2.36, 1.55), Rect2(-9.86, 9.05, 2.36, 2.8), Rect2(-3.9, 1.6, 6.8, 10.25), Rect2(3.1, 1.6, 6.76, 10.25)]:
+		b.box(b.interior, Vector3(q.size.x, 0.006, q.size.y), Vector3(q.get_center().x, u + 0.001, q.get_center().y), m["floor"])
 
 	# dining hall: two long tables, serving counter, stove
 	for tz in [-5.0, -8.4]:
@@ -329,13 +333,13 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	b.stations.append({"id": "armory", "pos": Vector3(-2.6, g, 7.6), "r": 2.6})
 
 	# stairs to the upper floor
-	b.stairs(hole, 1, g, u, m["steel"], m["orange"])
+	b.stairs(hole, 1, g, u, m["steel"], m["steel"])
 	b.solid(Vector3(0.1, 3.0, 5.0), Vector3(-7.6, g + 1.5, 6.4))
 	b.box(b.interior, Vector3(0.06, 1.7, 3.0), Vector3(-7.58, g + 0.85, 7.5), m["wall"])
 	b.box(b.interior, Vector3(2.3, u - g - 0.3, 0.1), Vector3(-8.75, (u + g) * 0.5 - 0.2, 9.0), m["wall"])
 	b.solid(Vector3(2.3, 2.6, 0.1), Vector3(-8.75, g + 1.3, 9.0))
-	b.rail(1, -7.55, 3.0, 9.0, u, m["orange"])
-	b.rail(0, 2.95, -9.9, -7.5, u, m["orange"])
+	b.rail(1, -7.55, 3.0, 9.0, u, Decor.mat("steel"))
+	b.rail(0, 2.95, -9.9, -7.5, u, Decor.mat("steel"))
 	b.prop(b.interior, "mid_century_lounge_chair", Vector3(-5.0, g, 10.6), 200.0)
 	b.prop(b.interior, "coffee_table_round_01", Vector3(-6.2, g, 10.6), 0.0, 0.8)
 
@@ -347,7 +351,7 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	b.wall(1, 3.0, c, 12, u, h, m["wall"])
 	b.wall(1, -4.0, c, 12, u, h, m["wall"])
 	for d in [["met", "ห้องทำงานฝ่ายอุตุนิยม", -c, 7.5], ["geo", "ห้องทำงานฝ่ายธรณี", -c, 2.5], ["meeting", "ห้องประชุม", -c, -2.5], ["chief", "ห้องหัวหน้าสถานี", -c, -7.5], ["men", "ห้องนอนชาย", c, 6.5], ["women", "ห้องนอนหญิง", c, -0.5]]:
-		b.door(d[0], d[1], 0, d[2], d[3], u, 1.05, 2.15, m["wood"], m["dark"])
+		b.door(d[0], d[1], 0, d[2], d[3], u, 1.05, 2.15, m["white"], trim)
 		b.sign3d(d[1], Vector3(d[3], u + 2.5, d[2] + (0.13 if d[2] < 0.0 else -0.13)), 0.0 if d[2] < 0.0 else 180.0)
 	for ox in [7.5, 2.5]:
 		_desk(b, m, Vector3(ox - 1.2, u, -9.6), 0.0)
@@ -372,14 +376,9 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	b.solid(Vector3(0.6, 1.0, 1.8), Vector3(-9.6, u + 0.5, -6.5))
 	b.prop(b.interior, "desk_lamp_arm_01", Vector3(-8.0, u + 0.77, -9.4), 0.0)
 	_ceiling_light(b, m, Vector3(-7.5, u + h - 0.05, -6.5), false)
-	for i in range(3):
-		_bed(b, m, Vector3(8.8, u, 4.2 + i * 2.9), true, m["blue_cloth"], true)
-		_bed(b, m, Vector3(1.8, u, 4.2 + i * 2.9), true, m["red_cloth"], true)
 	for i in range(4):
-		b.box(b.interior, Vector3(0.5, 1.9, 0.6), Vector3(3.4, u + 0.95, 8.8 + i * 0.68), m["steel"], true)
-		b.box(b.interior, Vector3(0.5, 1.9, 0.6), Vector3(-3.6, u + 0.95, 8.8 + i * 0.68), m["steel"], true)
-	_ceiling_light(b, m, Vector3(6.0, u + h - 0.05, 6.5), false)
-	_ceiling_light(b, m, Vector3(-1.0, u + h - 0.05, 6.5), false)
+		b.box(b.interior, Vector3(0.5, 1.9, 0.6), Vector3(3.4, u + 0.95, 8.8 + i * 0.68), Decor.mat("birch"), true)
+		b.box(b.interior, Vector3(0.5, 1.9, 0.6), Vector3(-3.6, u + 0.95, 8.8 + i * 0.68), Decor.mat("birch"), true)
 	b.stations.append({"id": "hq_bed", "pos": Vector3(7.4, u, 7.1), "r": 2.4})
 	b.stations.append({"id": "hq_bed", "pos": Vector3(0.4, u, 7.1), "r": 2.4})
 	b.prop(b.interior, "mid_century_lounge_chair", Vector3(-5.0, u, 10.4), 200.0)
@@ -429,8 +428,8 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	b.add_spot(Vector3(-1.6, u, -5.6), -90.0, "sit", "ประชุม")
 	b.add_spot(Vector3(2.0, g, 0.7), 180.0, "idle", "ยืนพัก")
 	b.add_spot(Vector3(-3.0, g, 0.6), 160.0, "idle", "ยืนพัก")
-	b.add_spot(Vector3(8.8, u + 0.28, 7.1), 90.0, "idle", "นอนพัก", true)
-	b.add_spot(Vector3(1.8, u + 0.28, 7.1), 90.0, "idle", "นอนพัก", true)
+	b.add_spot(Vector3(8.8, u + 0.26, 7.1), -90.0, "idle", "นอนพัก", true)
+	b.add_spot(Vector3(1.8, u + 0.26, 7.1), -90.0, "idle", "นอนพัก", true)
 
 	var pts: Array = [b.gate_out, b.gate_in]
 	for x in [6.8, 5.0, 2.0, -0.5, -2.5, -4.6, -7.5]:
