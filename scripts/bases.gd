@@ -36,7 +36,8 @@ static func _desk(b: Building, m: Dictionary, p: Vector3, yaw: float, screen: bo
 	b.box(g, Vector3(0.42, 0.5, 0.6), Vector3(0.45, 0.47, 0), m["white"])
 	if screen:
 		b.box(g, Vector3(0.62, 0.38, 0.03), Vector3(-0.15, 1.06, -0.22), m["black"])
-		b.box(g, Vector3(0.57, 0.33, 0.01), Vector3(-0.15, 1.06, -0.20), m["screen"])
+		if m["screen"] != m["black"]:
+			Decor.pic(g, ["scr1", "scr2", "scr3"][int(absf(p.x * 3.0 + p.z)) % 3], Vector3(-0.15, 1.06, -0.196), 0.57, "z+", "glow", 0, 0.33)
 		b.box(g, Vector3(0.06, 0.14, 0.06), Vector3(-0.15, 0.82, -0.23), m["black"])
 		b.box(g, Vector3(0.44, 0.02, 0.15), Vector3(-0.15, 0.775, 0.08), m["black"])
 	b.box(g, Vector3(0.22, 0.03, 0.30), Vector3(0.42, 0.78, 0.1), m["paper"])
@@ -134,7 +135,7 @@ static func _window(b: Building, m: Dictionary, axis: int, at: float, c: float, 
 		b.box(par, Vector3(w + 0.16, h + 0.16, 0.06) if axis == 0 else Vector3(0.06, h + 0.16, w + 0.16), Vector3(c, y, off) if axis == 0 else Vector3(off, y, c), m["dark"])
 		b.box(par, Vector3(w, h, 0.1) if axis == 0 else Vector3(0.1, h, w), Vector3(c, y, off) if axis == 0 else Vector3(off, y, c), m["window"] if side == out else m["frost"])
 
-static func materials(world: AntarcticWorld, ruined: bool) -> Dictionary:
+static func materials(world: AntarcticWorld, ruined: bool, o: Vector3) -> Dictionary:
 	var m := {
 		"dark": world._mat_dark_steel, "window": world._mat_window_glow, "orange_ext": world._mat_module_orange, "white_ext": world._mat_module_white,
 		"steel": _std(Color(0.46, 0.49, 0.52), "", 1, 0.45, 0.5),
@@ -152,19 +153,23 @@ static func materials(world: AntarcticWorld, ruined: bool) -> Dictionary:
 		"blood": _std(Color(0.16, 0.012, 0.015), "", 1, 0.35),
 	}
 	if ruined:
-		m["wall"] = _std(Color(0.95, 1.0, 0.92), "concrete_floor_02", 0.22, 0.9)
-		m["floor"] = _std(Color(0.55, 0.57, 0.60), "concrete_floor_02", 0.35, 0.9)
-		m["ceil"] = _std(Color(0.30, 0.31, 0.31), "metal_plate", 0.4, 0.9)
+		var lv := Vector2(0.15, 3.5)
+		m["wall"] = Decor.surface(0, o, lv, 3.0, 1.0, [Color(0.60, 0.64, 0.58), Color(0.25, 0.37, 0.34), Color(0.50, 0.20, 0.10)])
+		m["floor"] = Decor.surface(1, o, lv, 3.0, 1.0, [Color(0.50, 0.52, 0.50), Color(0.33, 0.38, 0.38), Color.BLACK], 0.6, 0.5)
+		m["ceil"] = Decor.surface(2, o, lv, 3.0, 1.0, [Color(0.55, 0.55, 0.50), Color.WHITE, Color.WHITE])
 		m["white"] = _std(Color(0.52, 0.53, 0.50), "", 1, 0.8)
 		m["lamp"] = _glow(Color(1.0, 0.16, 0.08), 1.6)
 		m["frost"] = _std(Color(0.55, 0.66, 0.74), "", 1, 0.5)
 		m["window"] = _std(Color(0.16, 0.20, 0.25), "", 1, 0.25)
 		m["screen"] = m["black"]
-		m["specimen"] = _glow(Color(0.25, 0.85, 0.30), 0.9)
+		var tank := ShaderMaterial.new()
+		tank.shader = load("res://scripts/tank.gdshader")
+		m["specimen"] = tank
 	else:
-		m["wall"] = _std(Color(0.84, 0.86, 0.85), "", 1, 0.85)
-		m["floor"] = _std(Color(1.7, 1.7, 1.7), "concrete_floor_02", 0.35, 0.6)
-		m["ceil"] = _std(Color(0.90, 0.91, 0.92), "", 1, 0.9)
+		var lv := Vector2(0.3, 3.7)
+		m["wall"] = Decor.surface(0, o, lv, 3.16, 0.0, [Color(0.86, 0.86, 0.82), Color(0.42, 0.54, 0.56), Color(0.80, 0.38, 0.12)])
+		m["floor"] = Decor.surface(1, o, lv, 3.16, 0.0, [Color(0.74, 0.75, 0.73), Color(0.52, 0.60, 0.62), Color.BLACK], 0.6, 0.28)
+		m["ceil"] = Decor.surface(2, o, lv, 3.16, 0.0, [Color(0.90, 0.90, 0.88), Color.WHITE, Color.WHITE])
 		m["white"] = _std(Color(0.88, 0.89, 0.88), "", 1, 0.5)
 		m["lamp"] = _glow(Color(1.0, 0.96, 0.88), 1.8)
 		m["frost"] = _glow(Color(0.62, 0.76, 0.90), 0.35)
@@ -177,7 +182,7 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	b.title = "ศูนย์วิจัย Alpha"
 	world.add_child(b)
 	b.global_position = origin
-	var m := materials(world, false)
+	var m := materials(world, false, origin)
 	var g := 0.3
 	var u := 3.7
 	var h := 3.16
@@ -359,7 +364,7 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	for i in range(3):
 		b.prop(b.interior, "dining_chair_02", Vector3(-3.55, u, -8.4 + i * 1.4), 90.0)
 		b.prop(b.interior, "dining_chair_02", Vector3(-1.45, u, -8.4 + i * 1.4), -90.0)
-	b.box(b.interior, Vector3(2.6, 1.4, 0.05), Vector3(-2.5, u + 1.7, -11.82), m["screen"])
+	Decor.screen(b.interior, "scr2", Vector3(-2.5, u + 1.75, -11.70), 2.2, "z+")
 	_ceiling_light(b, m, Vector3(-2.5, u + h - 0.05, -7.0), false)
 	_desk(b, m, Vector3(-7.5, u, -9.4), 180.0)
 	b.prop(b.interior, "mid_century_lounge_chair", Vector3(-7.5, u, -10.6), 0.0)
@@ -395,7 +400,18 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	snow.position = Vector3(0, u + h + 0.42, 0)
 	b.shell.add_child(snow)
 
+	Decor.dress_hq(b, g, u)
+
 	# what the staff do all day. yaw 0 looks towards +z
+	b.add_spot(Vector3(8.65, u, -4.85), 180.0, "sit", "เฝ้าวิทยุ")
+	b.add_spot(Vector3(3.65, u, -4.85), 180.0, "sit", "ทำงานเอกสาร")
+	b.add_spot(Vector3(-7.5, u, -10.40), 0.0, "sit", "ทำงานหัวหน้า")
+	b.add_spot(Vector3(-4.7, g + 0.15, 5.9), 0.0, "walk", "ออกกำลังกาย")
+	b.add_spot(Vector3(-5.05, g, 10.45), 200.0, "sit", "พักผ่อน")
+	b.add_spot(Vector3(-3.05, g, 8.9), -90.0, "work", "ซ่อมของ")
+	b.add_spot(Vector3(5.56, g, -9.05), 0.0, "sit", "กินข้าว")
+	b.add_spot(Vector3(6.7, g, -4.35), 180.0, "sit", "กินข้าว")
+	b.add_spot(Vector3(3.6, u, 0.5), 200.0, "idle", "ยืนพัก")
 	b.add_spot(Vector3(4.43, g, -4.35), 180.0, "sit", "กินข้าว")
 	b.add_spot(Vector3(5.56, g, -5.65), 0.0, "sit", "กินข้าว")
 	b.add_spot(Vector3(4.43, g, -9.05), 0.0, "sit", "กินข้าว")
@@ -428,6 +444,7 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 		Vector3(-1.5, g, 2.6), Vector3(-1.6, g, 6.0), Vector3(-1.6, g, 9.8),
 		Vector3(-8.75, g, 1.0), Vector3(-8.75, g, 2.5), Vector3(-8.75, u, 9.5), Vector3(-6.0, u, 9.7), Vector3(-6.0, u, 5.0), Vector3(-6.0, u, 1.5), Vector3(-6.0, g, 2.5), Vector3(-6.0, g, 8.5),
 		Vector3(7.5, u, -0.6), Vector3(7.5, u, -2.6), Vector3(6.4, u, -4.0), Vector3(6.3, u, -7.6), Vector3(8.7, u, -7.7), Vector3(2.5, u, -0.6), Vector3(2.5, u, -2.6), Vector3(1.4, u, -4.0), Vector3(1.3, u, -7.6), Vector3(3.7, u, -7.7),
+		Vector3(-8.8, u, -8.3), Vector3(-8.8, u, -10.4), Vector3(-6.0, g, 9.6),
 		Vector3(-2.5, u, -2.6), Vector3(-2.5, u, -3.8), Vector3(-4.35, u, -3.8), Vector3(-0.65, u, -3.8), Vector3(-7.5, u, -2.6), Vector3(-7.5, u, -7.6),
 		Vector3(6.5, u, 0.6), Vector3(6.5, u, 2.6), Vector3(6.6, u, 7.1), Vector3(-0.5, u, 0.6), Vector3(-0.5, u, 2.6), Vector3(-0.4, u, 7.1),
 	])
@@ -442,7 +459,7 @@ static func build_ruin(world: AntarcticWorld, origin: Vector3, id: String, title
 	b.title = title
 	world.add_child(b)
 	b.global_position = origin
-	var m := materials(world, true)
+	var m := materials(world, true, origin)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
 	var lo := 0.15
@@ -542,31 +559,21 @@ static func build_ruin(world: AntarcticWorld, origin: Vector3, id: String, title
 	for i in range(4):
 		var tx := -8.0 + (i % 2) * 5.6
 		var tz := -8.9 + float(i / 2) * 3.6
-		b.cyl(b.interior, 0.62, 2.1, Vector3(tx, lo + 1.3, tz), m["specimen"] if i != 1 else m["frost"], Vector3.ZERO, 16)
+		var tank := b.cyl(b.interior, 0.62, 2.1, Vector3(tx, lo + 1.3, tz), m["specimen"] if i != 1 else m["frost"], Vector3.ZERO, 24)
+		if i != 1: # the shape inside turns with whoever looks at it, so the tanks stay separate
+			tank.set_meta("keep", true)
+			tank.visibility_range_end = 40.0
 		for yy in [0.13, 2.42]:
 			b.cyl(b.interior, 0.74, 0.26, Vector3(tx, lo + yy, tz), m["dark"], Vector3.ZERO, 16)
 		b.solid(Vector3(1.3, 2.6, 1.3), Vector3(tx, lo + 1.3, tz))
-		if i != 1: # a dark shape curled up inside
-			var lean := 0.12 if i == 0 else -0.10
-			for q in [[Vector3(lean, 1.15, 0.52), Vector3(0.52, 0.85, 0.24)], [Vector3(-lean, 1.68, 0.53), Vector3(0.34, 0.36, 0.24)], [Vector3(-lean * 2.4, 1.30, 0.55), Vector3(0.14, 0.5, 0.14)], [Vector3(lean * 2.2, 0.85, 0.54), Vector3(0.16, 0.42, 0.16)]]:
-				var part := MeshInstance3D.new()
-				var sm := SphereMesh.new()
-				sm.radius = 0.5
-				sm.height = 1.0
-				sm.radial_segments = 10
-				sm.rings = 6
-				part.mesh = sm
-				part.material_override = m["black"]
-				part.position = Vector3(tx, lo, tz) + q[0]
-				part.scale = q[1]
-				b.interior.add_child(part)
 	_bench(b, m, Vector3(-5.2, lo, -9.35), true, 2.4, seed_v + 6)
 	_shelf(b, m, Vector3(-2.65, lo, 6.4), false, 5.0, seed_v + 4, false)
 	_shelf(b, m, Vector3(2.65, lo, 6.4), false, 5.0, seed_v + 5, false)
 	_shelf(b, m, Vector3(8.6, lo, 6.0), false, 6.0, seed_v + 7, false)
 	b.box(b.interior, Vector3(1.8, 0.9, 0.9), Vector3(5.2, lo + 0.45, 9.3), m["steel"], true)
-	# stains, trails and fallen ceiling panels
-	for i in range(16):
+	Decor.dress_ruin(b, lo, g, side, rng)
+	# fallen ceiling panels
+	for i in range(0):
 		var y := g if i % 2 == 0 else lo
 		var p := Vector3(rng.randf_range(-8.0, 8.0), y + 0.006 + i * 0.0004, rng.randf_range(-1.2, 1.2) if i % 3 else rng.randf_range(-9.0, 9.0))
 		if hole.grow(0.8).has_point(Vector2(p.x, p.z)):
@@ -576,7 +583,7 @@ static func build_ruin(world: AntarcticWorld, origin: Vector3, id: String, title
 			b.box(b.interior, Vector3(rng.randf_range(1.0, 2.4), 0.005, 0.24), p + Vector3(0.8, 0.001, 0), m["blood"], false, Vector3(0, rng.randf_range(-30, 30), 0))
 	for i in range(7):
 		var y := g if i % 2 == 0 else lo
-		b.box(b.interior, Vector3(1.1, 0.04, 0.6), Vector3(rng.randf_range(-7.0, 7.5), y + 0.05, rng.randf_range(-1.0, 1.0)), m["ceil"], false, Vector3(rng.randf_range(-6, 6), rng.randf() * 180.0, rng.randf_range(-6, 6)))
+		b.box(b.interior, Vector3(0.6, 0.025, 0.6), Vector3(rng.randf_range(-7.0, 7.5), y + 0.05, rng.randf_range(-1.0, 1.0)), Decor.mat("cream"), false, Vector3(rng.randf_range(-6, 6), rng.randf() * 180.0, rng.randf_range(-6, 6)))
 	for x in [-5.0, 2.0, 6.5]:
 		_ceiling_light(b, m, Vector3(x, g + h - 0.06, 0))
 		_ceiling_light(b, m, Vector3(x, lo + h - 0.05, 0))

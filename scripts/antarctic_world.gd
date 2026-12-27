@@ -738,6 +738,10 @@ func _scatter_alpine_rocks_async() -> void:
 	_add_multimesh(load("res://assets/terrain/rock.res"), _mat_rock, xforms, "Rocks")
 
 func _is_near_station(p: Vector2, radius: float) -> bool:
+	for id in Missions.SITES:
+		var s: Array = Missions.SITES[id]
+		if id != "ice" and p.distance_to(Vector2(get_corridor_center_x(s[0]) + float(s[1]), s[0])) < radius:
+			return true
 	for st in abandoned_stations:
 		var c: Vector3 = st["center"]
 		if p.distance_to(Vector2(c.x, c.z)) < radius:
@@ -1246,7 +1250,7 @@ func _build_abandoned_stations() -> void:
 		_add_box(d_pivot, Vector3(0.22, 0.72, 0.78), Vector3(0.0, 1.85, 1.25), _mat_window_glow)
 
 		# Tall Blinking Distress Beacon Mast (visible through snowstorms!)
-		_add_mesh(root, Scenery.lattice_mast(14.0, 0.9, 0.25), Vector3(-door_side * 3.8, 0.2, -4.0), _mat_module_orange)
+		_add_mesh(root, Scenery.lattice_mast(9.6, 0.9, 0.25), Vector3(-door_side * 3.8, 4.6, -4.0), _mat_module_orange)
 		var b_bulb := _add_cyl(root, 0.45, 0.65, Vector3(-door_side * 3.8, 14.2, -4.0), _mat_beacon_orange)
 		var bl := OmniLight3D.new()
 		bl.position = Vector3(-door_side * 3.8, 14.5, -4.0)
@@ -1288,9 +1292,13 @@ func _build_abandoned_stations() -> void:
 		_spawn_prop(gear_prop, "medical_box", Vector3(0, 0, 0.75), Vector3(0, sign_yaw, 0), Vector3(1.4, 1.4, 1.4))
 		_add_sign3d(gear_prop, "อะไหล่ (+%d) & ยา (+%d)" % [int(d["parts"]), int(d["med"])], Vector3(0, 1.8, 0), Vector3(0, sign_yaw, 0))
 
+		var inner := Node3D.new()
+		root.add_child(inner)
+		Decor.dress_station(inner, door_side, half_w, half_d, abandoned_stations.size() + 1, center)
+		Scenery.merge_below(inner, [], "Inner", 60.0)
 		for prop in [fuel_prop, food_prop, gear_prop]:
 			Scenery.merge_below(prop, [], "Props", 40.0)
-		Scenery.merge_below(root, [d_pivot, fuel_prop, food_prop, gear_prop, b_bulb], "Shell")
+		Scenery.merge_below(root, [d_pivot, fuel_prop, food_prop, gear_prop, b_bulb, inner], "Shell")
 		in_light.distance_fade_enabled = true
 		in_light.distance_fade_begin = 60.0
 		in_light.distance_fade_length = 20.0
@@ -1441,6 +1449,10 @@ func _sync_radar_static_data() -> void:
 		GameState.radar_stations.append({"pos": b.global_position, "name": b.title, "looted": b.loot.all(func(l): return l["taken"])})
 	for c in caches:
 		GameState.radar_stations.append({"pos": c["pos"], "name": c["name"], "looted": bool(c["looted"])})
+	if Missions.I:
+		for m in Missions.I.side:
+			if m["state"] in ["open", "busy"]:
+				GameState.radar_stations.append({"pos": m["pos"], "name": "ภารกิจ: " + str(m["title"]), "looted": false})
 
 func _build_station_omega() -> void:
 	var root := Node3D.new()

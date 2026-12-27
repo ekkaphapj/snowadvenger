@@ -26,6 +26,8 @@ signal shot_fired(at: Vector3)
 signal touch_door_pressed
 signal touch_team_pressed
 signal touch_drop_pressed
+signal touch_menu_pressed
+signal touch_missions_pressed
 signal touch_reload_pressed
 signal touch_weapon_pressed
 
@@ -60,6 +62,9 @@ var locker_ammo: Dictionary = {}
 var armory: Dictionary = {}             # what is left on the racks at the research centre
 var fire_held: bool = false              # touch fire button
 var is_aiming: bool = false
+var sights_on_target: bool = false
+var look_speed: float = 1.0              # camera speed chosen in the menu
+var objective: String = ""               # one line about the mission being followed
 var creatures_killed: int = 0
 var crew_lost: int = 0
 var npc_driving: bool = false
@@ -130,6 +135,11 @@ func _ready() -> void:
 		OS.has_feature("web_android") or
 		OS.has_feature("web_ios")
 	)
+
+func set_look_speed(v: float) -> void:
+	look_speed = v
+	if is_web:
+		JavaScriptBridge.eval("try{localStorage.setItem('snowcruiser_look_speed','%.2f')}catch(e){}" % v)
 
 func consume_touch_look() -> Vector2:
 	var d := touch_look_delta

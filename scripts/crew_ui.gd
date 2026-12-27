@@ -2,6 +2,8 @@ extends Control
 class_name CrewUI
 ## Conversation panel, subtitles, companions' condition, ammunition and the sights.
 
+const MISSION_Y := 62.0
+
 var crew: CrewManager
 var player: PlayerController
 var host: GameUI
@@ -157,6 +159,10 @@ func _process(delta: float) -> void:
 		_sub.position = Vector2((size.x - w) * 0.5, size.y * 0.36 if mob else size.y - 206.0 - _sub.size.y)
 		if mob and size.x < size.y:
 			_sub.position.y = size.y * 0.46
+		elif mob and size.x < 1150.0: # a phone on its side: between the sticks, clear of every button
+			_sub.custom_minimum_size.x = 388.0
+			_sub.size = Vector2(388.0, 0)
+			_sub.position = Vector2(258.0, size.y * 0.43)
 	if _panel.visible:
 		_place_panel()
 	queue_redraw()
@@ -182,6 +188,7 @@ func _draw() -> void:
 	var mob := GameState.mobile_controls_enabled
 	for i in range(team.size()):
 		_draw_member(team[i], i, mob)
+	_draw_mission(mob)
 	if GameState.is_aiming:
 		var m := size * 0.5
 		var col := Color(1.0, 0.25, 0.2) if player.aim_target else Color(1, 1, 1, 0.85)
@@ -205,6 +212,35 @@ func _draw() -> void:
 			draw_string(_font, r.position + Vector2(12, 21), "%d  %s" % [i + 1, Weapons.DEF[w["id"]]["short"]], HORIZONTAL_ALIGNMENT_LEFT, 150, 15, Color(1, 0.95, 0.8))
 			draw_string(_font, r.position + Vector2(12, 44), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]], HORIZONTAL_ALIGNMENT_LEFT, 150, 18)
 
+func _draw_mission(mob: bool) -> void:
+	# What to do next, and a small marker on the spot.
+	if Missions.I == null or GameState.ui_modal:
+		return
+	var t := Missions.I.marker()
+	if t.is_empty():
+		return
+	if not mob and GameState.objective != "":
+		var w := minf(460.0, _font.get_string_size(GameState.objective, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x + 78.0)
+		var r := Rect2(16.0, MISSION_Y + (0.0 if NetworkManager.is_multiplayer else crew.team().size() * 88.0), w, 36.0)
+		draw_style_box(host._panel_style(Color(0.10, 0.07, 0.02, 0.82), Color(1.0, 0.76, 0.32, 0.7), 10, 8), r)
+		draw_string(_font, r.position + Vector2(12, 24), GameState.objective, HORIZONTAL_ALIGNMENT_LEFT, w - 58.0, 17, Color(1.0, 0.88, 0.58))
+		draw_string(_font, r.position + Vector2(w - 34.0, 24), "[J]", HORIZONTAL_ALIGNMENT_LEFT, 30, 15, Color(0.75, 0.85, 0.95))
+	var at: Vector3 = t["pos"]
+	var cam := get_viewport().get_camera_3d()
+	if at == Vector3.ZERO or cam == null or GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
+		return
+	at.y = maxf(at.y, crew.world.get_terrain_height(at.x, at.z)) + 2.4
+	var d := cam.global_position.distance_to(at)
+	if d < 7.0 or cam.is_position_behind(at):
+		return
+	var p := cam.unproject_position(at) / (get_viewport().get_visible_rect().size / size)
+	if p.x < 30.0 or p.x > size.x - 30.0 or p.y < 110.0 or p.y > size.y - 60.0:
+		return
+	var c := Color(1.0, 0.78, 0.25, 0.9)
+	draw_colored_polygon(PackedVector2Array([p + Vector2(0, -9), p + Vector2(9, 0), p + Vector2(0, 9), p + Vector2(-9, 0)]), c)
+	draw_string_outline(_font, p + Vector2(-50, 27), "%.0f ม." % d, HORIZONTAL_ALIGNMENT_CENTER, 100, 15, 5, Color(0, 0, 0, 0.7))
+	draw_string(_font, p + Vector2(-50, 27), "%.0f ม." % d, HORIZONTAL_ALIGNMENT_CENTER, 100, 15, c)
+
 func _worst(m: CrewMember) -> String:
 	if m.health < 40.0: return "บาดเจ็บ!"
 	if m.warmth < 32.0: return "หนาวมาก!"
@@ -217,7 +253,7 @@ func _draw_member(m: CrewMember, i: int, mob: bool) -> void:
 	if mob:
 		r = chips_rect(i)
 		if size.x < size.y:
-			r.position.y = 372.0
+			r.position = Vector2(164.0 + i * 130.0, 252.0)
 	else:
 		r = Rect2(16, 62.0 + i * 88.0, 262, 80)
 		if NetworkManager.is_multiplayer:

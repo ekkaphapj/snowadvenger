@@ -48,48 +48,39 @@ func _ready() -> void:
 	GameState.touch_interact_pressed.connect(_on_touch_interact)
 	GameState.touch_lights_pressed.connect(_on_touch_lights)
 	GameState.touch_door_pressed.connect(toggle_cruiser_door)
+	NetworkManager.look_changed.connect(rebuild_look)
 	GameState.touch_team_pressed.connect(func():
 		if crew: crew.team_menu())
 	GameState.touch_reload_pressed.connect(reload)
 	GameState.touch_drop_pressed.connect(drop_carried)
 	GameState.touch_weapon_pressed.connect(GameState.next_weapon)
 
-func _find_anim_player(node: Node) -> AnimationPlayer:
-	if node is AnimationPlayer:
-		return node
-	for c in node.get_children():
-		var res := _find_anim_player(c)
-		if res:
-			return res
-	return null
+func rebuild_look() -> void:
+	# The chosen face, hair and suit. Animations and hand poses hang on the skeleton, so they are made anew.
+	if human_model:
+		body_root.remove_child(human_model)
+		human_model.queue_free()
+	var look := NetworkManager.look
+	human_model = Looks.build(look)
+	human_model.rotation.y = PI # the people face +z, the player walks towards -z
+	body_root.add_child(human_model)
+	anim_player = Looks.add_animations(human_model, look["g"])
+	_anim_idle = "idle"
+	_anim_walk = "walk"
+	_anim_run = "run"
+	_current_anim = "idle"
+	anim_player.play("idle")
+	_pose = ArmPose.new()
+	Looks.skeleton(human_model).add_child(_pose)
+	_pose.setup([["Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand"], ["Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand"]], body_root)
+	_pose.poles = [Vector3(0.55, -1.0, 0.25), Vector3(-0.55, -1.0, 0.25)]
 
 func _build_realistic_human() -> void:
 	body_root = Node3D.new()
 	body_root.name = "ExplorerBody"
 	add_child(body_root)
 
-	var scene: PackedScene = load("res://assets/models/explorer_human.glb")
-	if scene:
-		human_model = scene.instantiate()
-		# Mixamo Soldier.glb is ~1.78m tall and faces +Z; face forward along -Z cleanly
-		human_model.rotation.y = 0.0
-		body_root.add_child(human_model)
-		anim_player = _find_anim_player(human_model)
-		if anim_player:
-			for aname in anim_player.get_animation_list():
-				var low := str(aname).to_lower()
-				var anim := anim_player.get_animation(aname)
-				if anim:
-					anim.loop_mode = Animation.LOOP_LINEAR
-				if "idle" in low:
-					_anim_idle = aname
-				elif "walk" in low:
-					_anim_walk = aname
-				elif "run" in low:
-					_anim_run = aname
-			if _anim_idle != "":
-				anim_player.play(_anim_idle)
-				_current_anim = _anim_idle
+	rebuild_look()
 
 	# Realistic 3D Carried Supply Props from Poly Haven!
 	carried_root = Node3D.new()
@@ -123,21 +114,6 @@ func _build_realistic_human() -> void:
 		carried_root.add_child(mi)
 		carried_props[k[0]] = mi
 
-	var sks := body_root.find_children("*", "Skeleton3D", true, false)
-	if not sks.is_empty():
-		_pose = ArmPose.new()
-		sks[0].add_child(_pose)
-		var names: Array = []
-		for side in ["Right", "Left"]:
-			var row: Array = []
-			for part in ["Arm", "ForeArm", "Hand"]:
-				for i in range(sks[0].get_bone_count()):
-					if str(sks[0].get_bone_name(i)).ends_with(side + part):
-						row.append(sks[0].get_bone_name(i))
-						break
-			names.append(row)
-		_pose.setup(names, body_root)
-		_pose.poles = [Vector3(0.55, -1.0, 0.25), Vector3(-0.55, -1.0, 0.25)] # this model looks towards -z
 	for id in Weapons.ORDER:
 		_guns[id] = Weapons.make_model(id)
 		_guns[id].visible = false
@@ -411,6 +387,7 @@ func _update_weapon(delta: float) -> void:
 	if not ready:
 		_reload_left = 0.0
 		aim_target = null
+		GameState.sights_on_target = false
 		return
 
 	var d: Dictionary = Weapons.DEF[w["id"]]
@@ -440,6 +417,7 @@ func _update_weapon(delta: float) -> void:
 	var head := global_position + Vector3(0, 1.55, 0)
 	var eye := camera.global_position + fwd * maxf(0.0, (head - camera.global_position).dot(fwd))
 	aim_target = _find_target(eye, fwd, float(d["range"]))
+	GameState.sights_on_target = aim_target != null
 	if trigger and _reload_left <= 0.0 and _cool <= 0.0 and (_trigger_ready or d["auto"]):
 		_trigger_ready = false
 		_combat_time = 2.0
@@ -613,11 +591,14 @@ func _update_human_animation(moving: bool, sprinting: bool) -> void:
 	if not anim_player:
 		return
 	var target := _anim_idle
+	var jog := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and not GameState.in_hq
 	if moving:
-		target = _anim_run if (sprinting and _anim_run != "") else (_anim_walk if _anim_walk != "" else _anim_idle)
+		target = _anim_run if sprinting or jog else _anim_walk
 	if target != "" and target != _current_anim:
 		anim_player.play(target, 0.18)
 		_current_anim = target
+	# Steps keep up with the ground
+	anim_player.speed_scale = 1.0 if not moving else (1.8 if sprinting else (1.12 if jog else 2.1))
 
 func _process_outside_walk(delta: float) -> void:
 	camera.current = true
@@ -885,6 +866,11 @@ func _scan_outside_interactables() -> void:
 			if d < best_d + 0.5:
 				best_d = d
 				best = {"kind": "talk", "who": who, "prompt": "[E] คุยกับ %s" % who.data["name"], "sub": who.data["job"] if not who.recruited else who.activity()}
+	if Missions.I:
+		var ms := Missions.I.prompt(global_position)
+		if not ms.is_empty() and float(ms["d"]) < best_d:
+			best_d = ms["d"]
+			best = ms
 
 	if cruiser_ref:
 		var cd_pos := cruiser_ref.get_exterior_door_world_pos()
@@ -1054,6 +1040,8 @@ func _trigger_current_interact() -> void:
 			if _pick_loot(it["type"], it["label"], it["amount"]):
 				world_ref.dropped.erase(it)
 				it["node"].queue_free()
+		"mission":
+			Missions.I.use(_current_interact["do"])
 		"talk":
 			crew.talk_to(_current_interact["who"])
 		"wh_door":

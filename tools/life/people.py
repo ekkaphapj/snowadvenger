@@ -6,7 +6,8 @@ from PIL import Image
 RB='/home/claude/microsoft/microsoft-rocketbox/Assets'
 OUT='/home/claude/art/out'
 P=[('anchalee','Professions/Medical_Female_02'),('mai','Professions/Medical_Female_03'),('nida','Adults/Female_Adult_07'),
-   ('dech','Professions/Construction_Male_03'),('somchai','Professions/Medical_Male_03'),('win','Adults/Male_Adult_17')]
+   ('dech','Professions/Construction_Male_03'),('somchai','Professions/Medical_Male_03'),('win','Adults/Male_Adult_17'),
+   ('kanya','Adults/Female_Adult_05'),('praew','Adults/Female_Adult_14'),('boon','Professions/Gardener_Male_01'),('korn','Adults/Male_Adult_02')]
 KEEP=['Pelvis','Spine','Spine1','Spine2','Neck','Head','MJaw','REyeBlinkTop','LEyeBlinkTop']+[s+' '+b for s in 'LR' for b in ('Clavicle','UpperArm','Forearm','Hand','Finger0','Finger1','Thigh','Calf','Foot','Toe0')]
 KEEP=['Bip01 '+k for k in KEEP]
 def reset(): bpy.ops.wm.read_factory_settings(use_empty=True); bpy.context.scene.render.fps=30
@@ -76,10 +77,11 @@ def make(name,path):
     if not cut: a[...,3]=255
     png=f'{OUT}/{name}_tex.png'; Image.fromarray(a).save(png)
     # two materials: solid, and cut-out for hair
-    idx=np.array([1 if p.material_index in cut else 0 for p in me.data.polygons],dtype=np.int32)
+    body=[i for i,m in enumerate(slots) if any(k in m for k in ('body','tools','stetoskop'))]
+    idx=np.array([2 if p.material_index in body else (1 if p.material_index in cut else 0) for p in me.data.polygons],dtype=np.int32)
     me.data.materials.clear()
     img=bpy.data.images.load(png)
-    for nm in (['skin','hair'] if cut else ['skin']):
+    for nm in ['skin','hair','clothes']:
         mt=bpy.data.materials.new(nm); mt.use_nodes=True; nt=mt.node_tree; bs=[n for n in nt.nodes if n.type=='BSDF_PRINCIPLED'][0]
         t=nt.nodes.new('ShaderNodeTexImage'); t.image=img; nt.links.new(t.outputs[0],bs.inputs['Base Color']); bs.inputs['Roughness'].default_value=0.78
         me.data.materials.append(mt)
@@ -95,9 +97,16 @@ def make(name,path):
         m=me.modifiers.new('a','ARMATURE'); m.object=arm
     for m in me.modifiers:
         if m.type=='ARMATURE': m.object=arm
-    me.parent=arm; me.name='Body'; arm.name='Rig'
+    me.parent=arm; arm.name='Rig'
+    # clothes apart from the head, so that they can be changed for the expedition suit
+    import bmesh
+    bd=me.copy(); bd.data=me.data.copy(); bpy.context.collection.objects.link(bd); me.name='Head'; bd.name='Body'
+    for o,drop in ((me,[2]),(bd,[0,1])):
+        bm=bmesh.new(); bm.from_mesh(o.data); bmesh.ops.delete(bm,geom=[f for f in bm.faces if f.material_index in drop],context='FACES'); bm.to_mesh(o.data); bm.free()
+        for i in reversed(range(3)):
+            if not any(p.material_index==i for p in o.data.polygons): o.data.materials.pop(index=i)
     export(f'{OUT}/{name}.glb',False)
-    print('MADE',name,sum(len(p.vertices)-2 for p in me.data.polygons),len(arm.data.bones),'height',max(v.co.z for v in me.data.vertices), 'cut',cut)
+    print('MADE',name,tris,len(arm.data.bones),'height',max(v.co.z for v in me.data.vertices), 'cut',cut)
 def export(f,anim):
     bpy.ops.export_scene.gltf(filepath=f,export_format='GLB',export_animations=anim,export_image_format='NONE' if True else 'AUTO',export_yup=True,export_def_bones=False,export_optimize_animation_size=True,
       **({'export_animation_mode':'ACTIONS','export_force_sampling':False} if anim else {}))
@@ -150,4 +159,4 @@ def anims(g,base):
     export(f'{OUT}/people_{g}_anims.glb',True)
 if __name__=='__main__':
     for n,p in P: make(n,p)
-    anims('f',P[0][1]); anims('m',P[4][1])
+    if 'anims' in sys.argv: anims('f',P[0][1]); anims('m',P[4][1])

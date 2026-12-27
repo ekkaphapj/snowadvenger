@@ -1,4 +1,5 @@
-People (anchalee, mai, nida, dech, somchai, win) and their animations are adapted from the
+People (anchalee, mai, nida, dech, somchai, win, kanya, praew, boon, korn), the expedition suits (suit_*),
+the heads, faces and hair (head_*, face_*, hair_*, cards_*) and the animations are adapted from the
 Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox
 
 MIT License. Copyright (c) Microsoft Corporation.

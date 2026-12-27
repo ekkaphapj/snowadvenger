@@ -64,6 +64,7 @@ var _lbl_interact_sub: Label
 var _js_ui: JavaScriptObject   # HTML forms in web/shell.html (real inputs, so phone keyboards open)
 var _js_action: JavaScriptObject
 var crew_ui: CrewUI
+var look_editor: LookEditor
 var _title_card: PanelContainer
 var _top_panel: PanelContainer
 var _carry_banner: PanelContainer
@@ -76,6 +77,11 @@ var _end_reason: Label
 var _end_stats: Label
 
 func _ready() -> void:
+	GameState.touch_menu_pressed.connect(open_menu)
+	if GameState.is_web:
+		var kept := str(JavaScriptBridge.eval("(function(){try{return localStorage.getItem('snowcruiser_look_speed')||''}catch(e){return ''}})()"))
+		if kept.is_valid_float():
+			GameState.look_speed = clampf(float(kept), 0.4, 2.0)
 	_font_reg = load("res://assets/fonts/ui_regular.ttf")
 	_font_bold = load("res://assets/fonts/ui_bold.ttf")
 
@@ -358,6 +364,12 @@ func _build_title_screen() -> void:
 		NetworkManager.auth_logout()
 	)
 	user_row.add_child(_lbl_user_welcome)
+	var btn_look := _make_button("แต่งตัวละคร", Color(0.60, 0.36, 0.08), 18 if touch else 14)
+	btn_look.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		look_editor.open()
+	)
+	user_row.add_child(btn_look)
 	user_row.add_child(btn_logout)
 
 	if not touch:
@@ -427,6 +439,8 @@ func _on_auth_succeeded(user: Dictionary) -> void:
 	_play_menu_box.visible = true
 	_title_card.visible = true
 	if _js_ui: _js_ui.hide()
+	if not NetworkManager.look_chosen: # straight after signing up
+		look_editor.open()
 	var dname := str(user.get("display_name", NetworkManager.player_name))
 	var ph := str(user.get("phone", NetworkManager.user_phone))
 	var wins := int(user.get("expeditions_won", 0))
@@ -790,6 +804,9 @@ func _build_hud() -> void:
 	_mobile_controls.name = "MobileControls"
 	_mobile_controls.prompt_banner = _interact_banner
 	add_child(_mobile_controls)
+	look_editor = LookEditor.new()
+	look_editor.host = self
+	add_child(look_editor)
 	crew_ui = CrewUI.new()
 	crew_ui.host = self
 	add_child(crew_ui)
@@ -820,6 +837,26 @@ func _place(c: Control, anchor: Vector2, r: Rect2, sc: float = 1.0) -> void:
 	c.offset_right = r.end.x; c.offset_bottom = r.end.y
 	c.scale = Vector2(sc, sc)
 
+func open_menu() -> void:
+	# Everything that is not needed every minute, on buttons big enough for a thumb.
+	var speeds := [["ช้า", 0.65], ["ปกติ", 1.0], ["เร็ว", 1.5]]
+	var at := 1
+	for i in 3:
+		if is_equal_approx(speeds[i][1], GameState.look_speed): at = i
+	var again := func(act: Callable) -> Callable:
+		return func():
+			act.call()
+			open_menu()
+	var view := "ในตัวละคร" if GameState.camera_view == GameState.CameraView.FIRST_PERSON else "จากด้านหลัง"
+	GameState.panel_requested.emit("เมนู", "เลือกแล้วเมนูจะยังเปิดอยู่ กด กลับไปเล่น เมื่อเสร็จ", [
+		["มุมมอง: " + view, again.call(GameState.toggle_camera_view)],
+		["ความเร็วกล้อง: " + str(speeds[at][0]), again.call(func(): GameState.set_look_speed(speeds[(at + 1) % 3][1]))],
+		["ไฟ: " + ("เปิด" if GameState.headlights_on else "ปิด"), again.call(func(): GameState.touch_lights_pressed.emit())],
+		["ฮีตเตอร์รถ: ระดับ %d" % GameState.heater_level, again.call(GameState.cycle_heater)],
+		["ยิงพลุ (เหลือ %d)" % GameState.flares, func(): GameState.touch_flare_pressed.emit()],
+		["กลับไปเล่น", func(): pass],
+	])
+
 func _apply_mobile_layout() -> void:
 	if not _coop_hud_panel:
 		return
@@ -843,20 +880,20 @@ func _apply_mobile_layout() -> void:
 	_carry_banner.grow_vertical = Control.GROW_DIRECTION_END
 	if mob:
 		var info := MobileControls.info_rect(vs)
-		var mid_w := 440.0 if tall else clampf(vs.x - 540.0, 300.0, 460.0)
+		var mid_w := 440.0 if tall else clampf(vs.x - 640.0, 280.0, 440.0)
 		_btn_touch_toggle.position = Vector2(14, 152)
-		_place(_hud_radar_panel, Vector2.ZERO, Rect2(12, 228 if tall else 152, 230, 214), 0.58)
+		_place(_hud_radar_panel, Vector2.ZERO, Rect2(12, 252 if tall else 152, 230, 214), 0.58)
 		_interact_banner.custom_minimum_size = Vector2(mid_w, 0)
 		_carry_banner.custom_minimum_size = Vector2(mid_w, 0)
-		_place(_interact_banner, Vector2(0.5, 1.0), Rect2(-mid_w * 0.5 + (0.0 if tall else 20.0), -300 if tall else -16, mid_w, 0))
+		_place(_interact_banner, Vector2(0.5, 1.0), Rect2(-mid_w * 0.5 - (0.0 if tall else 62.0), -440 if tall else -16, mid_w, 0))
 		var toast_w := 440.0 if tall else info.size.x
-		var toast_y := 240.0 if tall else info.end.y + 8.0
+		var toast_y := 304.0 if tall else info.end.y + 8.0
 		var toast_x := 164.0 if tall else info.position.x
 		_notif_box.custom_minimum_size = Vector2(toast_w, 0)
 		_place(_notif_box, Vector2.ZERO, Rect2(toast_x, toast_y, toast_w, 0))
 		_place(_carry_banner, Vector2(0.5, 0.5), Rect2(-mid_w * 0.5 + (0.0 if tall else 20.0), 20, mid_w, 0))
 		_place(_avalanche_banner, Vector2(0.5, 0.38), Rect2(-240, 0, 480, 48))
-		_place(_coop_hud_panel, Vector2(1.0, 0.0), Rect2(-276, 144, 260, 0))
+		_place(_coop_hud_panel, Vector2(1.0, 0.0), Rect2(-276, 252 if tall else 144, 260, 0))
 		_coop_hud_panel.custom_minimum_size = Vector2(260, 0)
 	else:
 		_btn_touch_toggle.position = Vector2(16, 14)
@@ -936,12 +973,12 @@ func _update_end_stats() -> void:
 		"ระยะทางขับขี่รวม: %.0f เมตร  |  เวลาเดินทาง: %02d:%02d\n" +
 		"ฝ่าพายุหิมะ: %d ครั้ง  |  หลบหิมะถล่ม: %d ครั้ง\n" +
 		"เก็บจุดเสบียง: %d จุด  |  ซ่อมแซมรถ: %d ครั้ง\n" +
-		"จัดการสัตว์ร้าย: %d ตัว  |  เพื่อนร่วมทีมที่สูญเสีย: %d คน"
+		"จัดการสัตว์ร้าย: %d ตัว  |  เพื่อนร่วมทีมที่สูญเสีย: %d คน\n%s"
 	) % [
 		GameState.distance_traveled, mins, secs,
 		GameState.storms_survived, GameState.avalanches_dodged,
 		GameState.caches_scavenged, GameState.repairs_made,
-		GameState.creatures_killed, GameState.crew_lost
+		GameState.creatures_killed, GameState.crew_lost, Missions.I.summary() if Missions.I else ""
 	]
 
 func _on_avalanche_warning(active: bool) -> void:

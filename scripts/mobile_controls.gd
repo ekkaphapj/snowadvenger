@@ -28,6 +28,9 @@ var _pedal_gas: Rect2
 var _pedal_brake: Rect2
 var _joy_center := Vector2.ZERO
 var _joy_knob := Vector2.ZERO
+var _look_home := Vector2.ZERO  # camera stick
+var _look_radius := 92.0
+var _look_stick := Vector2.ZERO # -1..1
 var _steer := 0.0
 var _pedal := 0
 var _was_driving := false
@@ -53,6 +56,7 @@ func _notification(what: int) -> void:
 func _release_all() -> void:
 	_touches.clear()
 	_pressed_zone.clear()
+	_look_stick = Vector2.ZERO
 	_steer = 0.0
 	_pedal = 0
 	GameState.touch_move = Vector2.ZERO
@@ -64,38 +68,55 @@ func _driving() -> bool:
 
 func _layout() -> void:
 	var vs := size
+	var tall := vs.x < vs.y
 	_zones.clear()
 	var x := vs.x - M - PILL.x
 	var step := PILL.x + 8.0
-	_zone("view", Rect2(Vector2(x, 12), PILL), "มุมมอง", C_BLUE)
-	_zone("lights", Rect2(Vector2(x - step, 12), PILL), "ไฟ เปิด" if GameState.headlights_on else "ไฟ ปิด", C_ORANGE if GameState.headlights_on else C_BLUE)
-	_zone("heater", Rect2(Vector2(x - step * 2.0, 12), PILL), "ฮีต %d" % GameState.heater_level, C_ORANGE if GameState.heater_level > 0 else C_BLUE)
-	if _driving():
-		_zone("flare", Rect2(Vector2(x, 78), PILL), "พลุ %d" % GameState.flares, C_RED)
-		_zone("low", Rect2(Vector2(x - step, 78), PILL), "เกียร์ต่ำ", C_ORANGE if GameState.touch_sprint_or_low_gear else C_BLUE)
-		_zone("exit", Rect2(Vector2(x - step * 2.0, 78), PILL), "ลุกจากที่", C_BLUE)
+	var driving := _driving()
+	var outside := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE
+	var door := ["ปิดประตู" if GameState.cruiser_door_open else "เปิดประตู", C_ORANGE if GameState.cruiser_door_open else C_BLUE]
+	# Seldom needed things (view, lights, heater, camera speed) live in the menu.
+	_zone("menu", Rect2(Vector2(x, 12), PILL), "เมนู", C_BLUE)
+	_zone("team", Rect2(Vector2(x - step, 12), PILL), "ทีม", C_GREEN)
+	_zone("missions", Rect2(Vector2(x - step * 2.0, 12), PILL), "ภารกิจ", C_ORANGE)
+	if driving:
+		_look_radius = 84.0 if tall else 66.0
 		_steer_rect = Rect2(Vector2(M, vs.y - M - STEER_SIZE.y), STEER_SIZE)
 		_pedal_gas = Rect2(vs - Vector2(M, M) - GAS_SIZE, GAS_SIZE)
-		_zone("team", Rect2(Vector2(x, 144), PILL), "ทีม", C_GREEN)
-		if absf(GameState.current_speed_kmh) < 6.0:
-			_zone("door", Rect2(Vector2(x - step, 144), PILL), "ปิดประตู" if GameState.cruiser_door_open else "เปิดประตู", C_ORANGE if GameState.cruiser_door_open else C_BLUE)
 		_pedal_brake = Rect2(Vector2(_pedal_gas.position.x - 10.0 - BRAKE_SIZE.x, vs.y - M - BRAKE_SIZE.y), BRAKE_SIZE)
-	else:
-		var sz := Vector2(196, 150)
-		_zone("interact", Rect2(vs - Vector2(M, M) - sz, sz), "", C_ORANGE if GameState.current_interact_visible else Color(0.16, 0.24, 0.33, 0.5))
-		_zone("team", Rect2(Vector2(x, 78), PILL), "ทีม", C_GREEN)
-		var outside := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE
-		if not outside or GameState.player_world_pos.distance_to(GameState.vehicle_pos) < 8.5:
-			_zone("door", Rect2(Vector2(x - step, 78), PILL), "ปิดประตู" if GameState.cruiser_door_open else "เปิดประตู", C_ORANGE if GameState.cruiser_door_open else C_BLUE)
-		if outside and GameState.carrying_type != "":
-			_zone("drop", Rect2(Vector2(x - step * 2.0, 78), PILL), "วางของ", C_BLUE)
-		elif outside and not GameState.loadout.is_empty():
-			var w := GameState.active_weapon()
-			_zone("weapon", Rect2(Vector2(x - step * 2.0, 78), PILL), "หยิบปืน" if w.is_empty() else str(Weapons.DEF[w["id"]]["short"]), C_BLUE if w.is_empty() else C_ORANGE)
-			if not w.is_empty():
-				var fire := Rect2(Vector2(vs.x - M - sz.x - 12.0 - 150.0, vs.y - M - 150.0), Vector2(150, 150))
-				_zone("fire", fire, "ยิง", C_RED)
-				_zone("reload", Rect2(Vector2(x, vs.y - M - sz.y - 10.0 - PILL.y), PILL), "บรรจุ", C_BLUE)
+		_look_home = Vector2(vs.x - M - _look_radius - 8.0, _pedal_gas.position.y - 14.0 - _look_radius)
+		var y := 78.0 if tall else _look_home.y - PILL.y * 0.5 - 33.0
+		var cx := x if tall else _look_home.x - _look_radius - 14.0 - PILL.x
+		_zone("low", Rect2(Vector2(cx, y), PILL), "เกียร์ต่ำ", C_ORANGE if GameState.touch_sprint_or_low_gear else C_BLUE)
+		_zone("exit", Rect2(Vector2(cx - step, y), PILL), "ลุกจากที่", C_BLUE)
+		var under := Vector2(cx - step * 2.0, y) if tall else Vector2(cx, y + 66.0)
+		if absf(GameState.current_speed_kmh) < 6.0:
+			_zone("door", Rect2(under, PILL), door[0], door[1])
+		else:
+			_zone("flare", Rect2(under, PILL), "พลุ %d" % GameState.flares, C_RED)
+		return
+	_look_radius = JOY_RADIUS if tall else 92.0
+	_look_home = vs - Vector2(M + _look_radius + 6.0, M + _look_radius + 6.0)
+	var stick_left := _look_home.x - _look_radius
+	# The interact button sits beside the camera stick: a short slide of the same thumb.
+	var sz := Vector2(178, 142) if tall else Vector2(150, 112)
+	var at := Vector2((M + JOY_RADIUS * 2.0 + 10.0 + stick_left - sz.x) * 0.5, vs.y - M - sz.y - 20.0) if tall else Vector2(stick_left - 12.0 - sz.x, vs.y - M - sz.y)
+	_zone("interact", Rect2(at, sz), "", C_ORANGE if GameState.current_interact_visible else Color(0.16, 0.24, 0.33, 0.5))
+	var row := 78.0
+	if not outside or GameState.player_world_pos.distance_to(GameState.vehicle_pos) < 8.5:
+		_zone("door", Rect2(Vector2(x, row), PILL), door[0], door[1])
+	if outside and GameState.carrying_type != "":
+		_zone("drop", Rect2(Vector2(x - step, row), PILL), "วางของ", C_BLUE)
+	elif outside and not GameState.loadout.is_empty():
+		var w := GameState.active_weapon()
+		_zone("weapon", Rect2(Vector2(x - step, row), PILL), "หยิบปืน" if w.is_empty() else str(Weapons.DEF[w["id"]]["short"]), C_BLUE if w.is_empty() else C_ORANGE)
+		if not w.is_empty():
+			# One trigger for each hand: aim with the right thumb and shoot with the left, or slide on the trigger itself.
+			var top := _look_home.y - _look_radius
+			var f := 150.0 if tall else 112.0
+			_zone("fire", Rect2(Vector2(vs.x - M - f, top - 12.0 - f) if tall else Vector2(stick_left - 12.0 - f, at.y - 10.0 - f), Vector2(f, f)), "ยิง", C_RED)
+			_zone("fire2", Rect2(Vector2(M + 8.0, vs.y - M - JOY_RADIUS * 2.0 - 30.0 - 84.0), Vector2(118, 84)), "ยิง", C_RED)
+			_zone("reload", Rect2(Vector2(vs.x - M - f - 10.0 - PILL.x, top - 12.0 - PILL.y) if tall else Vector2(x, top - 10.0 - PILL.y), PILL), "บรรจุ", C_BLUE)
 
 func _zone(id: String, r: Rect2, label: String, col: Color) -> void:
 	_zones[id] = {"rect": r, "label": label, "col": col}
@@ -134,10 +155,14 @@ func _finger_down(idx: int, pt: Vector2) -> void:
 	var id := _zone_at(pt)
 	if id == "" and not _driving() and prompt_banner and prompt_banner.visible and prompt_banner.get_global_rect().has_point(pt):
 		id = "interact"
-	if id == "fire":
+	if id.begins_with("fire"):
 		_touches[idx] = "fire"
 		_pressed_zone[idx] = id
 		GameState.fire_held = true
+		return
+	if id == "" and pt.distance_to(_look_home) < _look_radius + 24.0 and not _touches.values().has("cam"):
+		_touches[idx] = "cam"
+		_set_look(pt)
 		return
 	if id != "":
 		_touches[idx] = "tap"
@@ -174,9 +199,11 @@ func _finger_move(idx: int, pt: Vector2, rel: Vector2) -> void:
 				v = Vector2.ZERO
 			GameState.touch_move = Vector2(v.x, -v.y)
 			GameState.touch_sprint_or_low_gear = -v.y > 0.85
+		"cam":
+			_set_look(pt)
 		"look", "fire": # the thumb on the trigger can also aim
 			# Positions are in UI units, so undo the UI scale to keep the same turn per centimetre.
-			GameState.touch_look_delta += rel * 1.25 * get_window().content_scale_factor
+			GameState.touch_look_delta += rel * 0.62 * GameState.look_speed * get_window().content_scale_factor
 
 func _finger_up(idx: int) -> void:
 	match _touches.get(idx, ""):
@@ -189,8 +216,24 @@ func _finger_up(idx: int) -> void:
 			GameState.touch_sprint_or_low_gear = false
 		"fire":
 			GameState.fire_held = false
+		"cam":
+			_look_stick = Vector2.ZERO
 	_touches.erase(idx)
 	_pressed_zone.erase(idx)
+
+func _set_look(pt: Vector2) -> void:
+	_look_stick = ((pt - _look_home) / _look_radius).limit_length(1.0)
+
+func _turn_camera(delta: float) -> void:
+	# Gentle near the middle for aiming, quicker at the rim; slower again while the sights are on something.
+	var n := _look_stick.length()
+	if n < 0.10:
+		return
+	var push := pow((n - 0.10) / 0.90, 1.7)
+	var rate := _look_stick / n * push * Vector2(2.3, 1.35) * GameState.look_speed
+	if GameState.sights_on_target:
+		rate *= 0.5
+	GameState.touch_look_delta += rate * delta / 0.0052
 
 func _set_steer(pt: Vector2) -> void:
 	var v := clampf((pt.x - _steer_rect.get_center().x) / (_steer_rect.size.x * 0.34), -1.0, 1.0)
@@ -201,9 +244,8 @@ func _set_pedal(pt: Vector2) -> void:
 
 func _tap(id: String) -> void:
 	match id:
-		"view": GameState.toggle_camera_view()
-		"lights": GameState.touch_lights_pressed.emit()
-		"heater": GameState.cycle_heater()
+		"menu": GameState.touch_menu_pressed.emit()
+		"missions": GameState.touch_missions_pressed.emit()
 		"door": GameState.touch_door_pressed.emit()
 		"team": GameState.touch_team_pressed.emit()
 		"weapon": GameState.touch_weapon_pressed.emit()
@@ -215,9 +257,10 @@ func _tap(id: String) -> void:
 			GameState.touch_sprint_or_low_gear = not GameState.touch_sprint_or_low_gear
 			AudioManager.play_sfx("click")
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not visible:
 		return
+	_turn_camera(delta)
 	var driving := _driving()
 	if driving != _was_driving:
 		_was_driving = driving
@@ -265,15 +308,18 @@ func _draw() -> void:
 		draw_style_box(_style(z["col"], _pressed_zone.values().has(id)), r)
 		if id == "interact":
 			_draw_interact(r)
+		elif id == "fire2":
+			_text(r.get_center(), "ยิง", 30, r.size.x - 12.0)
 		elif id == "fire":
 			var w := GameState.active_weapon()
 			_text(r.get_center() - Vector2(0, 14), "ยิง", 40, r.size.x - 12.0)
-			_text(r.get_center() + Vector2(0, 34), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]], 23, r.size.x - 12.0, Color(1.0, 0.95, 0.75))
+			_text(r.get_center() + Vector2(0, 30), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]], 23, r.size.x - 12.0, Color(1.0, 0.95, 0.75))
 		else:
 			_text(r.get_center(), z["label"], 21, r.size.x - 12.0)
 	_draw_status()
 	if _driving():
 		_draw_driving()
+		_draw_look_stick()
 	else:
 		var on := _touches.values().has("joy")
 		draw_circle(_joy_center, JOY_RADIUS, Color(0.04, 0.11, 0.19, 0.50 if on else 0.36))
@@ -281,6 +327,17 @@ func _draw() -> void:
 		draw_circle(_joy_knob, 46.0, Color(0.20, 0.78, 0.95, 0.85))
 		if not on:
 			_text(_joy_center, "เดิน", 22, 90.0, Color(0.02, 0.10, 0.16))
+	_draw_look_stick()
+
+func _draw_look_stick() -> void:
+	var on := _touches.values().has("cam")
+	draw_circle(_look_home, _look_radius, Color(0.16, 0.10, 0.03, 0.46 if on else 0.32))
+	draw_arc(_look_home, _look_radius, 0.0, TAU, 56, Color(1.0, 0.76, 0.32, 0.75), 3.0, true)
+	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		_arrow(_look_home + d * (_look_radius - 15.0), d, 8.0, Color(1.0, 0.85, 0.5, 0.7))
+	var k := _look_home + _look_stick * (_look_radius - 18.0)
+	draw_circle(k, _look_radius * 0.42, Color(1.0, 0.72, 0.26, 0.88))
+	_text(k, "กล้อง", 20, _look_radius * 0.8, Color(0.16, 0.09, 0.0))
 
 func _draw_interact(r: Rect2) -> void:
 	if GameState.current_interact_visible:
@@ -349,20 +406,16 @@ func _draw_status() -> void:
 	var line := Rect2(info.position + Vector2(12, info.size.y - 9), Vector2(info.size.x - 24, 4))
 	draw_rect(line, Color(1, 1, 1, 0.15))
 	draw_rect(Rect2(line.position, Vector2(line.size.x * part, 4)), Color(0.28, 0.85, 0.68))
-
-	if size.x < size.y:
-		var w := minf(size.x - 40.0, 520.0)
-		var r := Rect2((size.x - w) * 0.5, size.y * 0.36, w, 62)
-		draw_style_box(_style(C_ORANGE), r)
-		_text(r.get_center(), "หมุนเครื่องเป็นแนวนอน เล่นง่ายกว่า", 26, w - 24.0)
+	if GameState.objective != "":
+		_text(info.position + Vector2(info.size.x * 0.5, 64), GameState.objective, 17, info.size.x - 16.0, Color(1.0, 0.80, 0.42))
 
 static func info_rect(vs: Vector2) -> Rect2:
 	if vs.x < vs.y:
-		return Rect2(12, 154, VITALS_SIZE.x, 64)
+		return Rect2(12, 154, vs.x - 24.0, 88)
 	var x0 := 12.0 + VITALS_SIZE.x + 10.0
 	var x1 := vs.x - M - PILL.x * 3.0 - 16.0 - 10.0
 	var w := minf(x1 - x0, 400.0)
-	return Rect2((x0 + x1 - w) * 0.5, 12, w, 64)
+	return Rect2((x0 + x1 - w) * 0.5, 12, w, 88)
 
 func _bar(p: Vector2, d: Array) -> void:
 	var part := clampf(d[1], 0.0, 1.0)

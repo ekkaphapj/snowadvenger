@@ -125,6 +125,8 @@ func prey() -> Array[Dictionary]:
 	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and GameState.crew_health > 0.0:
 		out.append({"pos": player.global_position, "who": player})
 	for n in crew.members:
+		if not n.recruited and n.hideout.x != INF:
+			continue # well hidden
 		if n.alive and not n.aboard:
 			out.append({"pos": n.global_position, "who": n})
 	return out

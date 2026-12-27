@@ -75,7 +75,7 @@ func _process(delta: float) -> void:
 		return
 	var focus := player.global_position
 	for c in pool:
-		if c.visible and not c.info["mutant"] and Vector2(c.global_position.x - focus.x, c.global_position.z - focus.z).length() > 175.0:
+		if c.visible and not c.keep and (not c.info["mutant"] or (c.home == null and c.home_station.is_empty())) and Vector2(c.global_position.x - focus.x, c.global_position.z - focus.z).length() > 175.0:
 			c.despawn()
 	_wake_lairs(focus)
 	_check_in -= delta

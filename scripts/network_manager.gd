@@ -113,8 +113,38 @@ func _load_config() -> void:
 		player_id = "p_%d_%d" % [Time.get_unix_time_from_system(), rng.randi_range(1000, 999999)]
 		save_config()
 
+signal look_changed
+var look: Dictionary = Looks.default_look()
+var look_chosen: bool = false # false until this account has been to the changing room
+
+func _look_key() -> String:
+	return "snowcruiser_look_" + (user_phone if user_phone != "" else "guest")
+
+func load_look() -> void:
+	# Each account keeps its own explorer on this device.
+	var raw := ""
+	if OS.has_feature("web"):
+		raw = str(JavaScriptBridge.eval("(function(){try{return localStorage.getItem('%s')||''}catch(e){return ''}})()" % _look_key()))
+	if raw == "":
+		var cfg := ConfigFile.new()
+		if cfg.load(CONFIG_PATH) == OK:
+			raw = str(cfg.get_value("look", _look_key(), ""))
+	look_chosen = raw.length() == 5
+	set_look(Looks.unpack(raw), false)
+
+func set_look(l: Dictionary, keep: bool = true) -> void:
+	look = Looks.clean(l)
+	if keep:
+		look_chosen = true
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("try{localStorage.setItem('%s','%s')}catch(e){}" % [_look_key(), Looks.pack(look)])
+		save_config()
+	look_changed.emit()
+
 func save_config() -> void:
 	var cfg := ConfigFile.new()
+	cfg.load(CONFIG_PATH) # keep what other accounts saved here
+	cfg.set_value("look", _look_key(), Looks.pack(look) if look_chosen else "")
 	cfg.set_value("mp", "server_url", server_url)
 	cfg.set_value("mp", "player_name", player_name)
 	cfg.set_value("mp", "player_id", player_id)
@@ -229,6 +259,7 @@ func _set_user(u_dict: Dictionary) -> void:
 	player_id = "u_" + user_phone
 	user_wins = int(u_dict.get("expeditions_won", 0))
 	user_best_distance = float(u_dict.get("best_distance", 0.0))
+	load_look()
 
 func auth_logout() -> void:
 	leave_room()
@@ -563,6 +594,8 @@ func _process(delta: float) -> void:
 func _do_sync() -> void:
 	_sync_busy = true
 	local_pose["is_sleeping"] = is_local_sleeping
+	# The look travels with the animation name, so friends see it without any change on the server.
+	local_pose["anim"] = str(local_pose.get("anim", "idle")).get_slice("|", 0) + "|" + Looks.pack(look)
 	var body_dict: Dictionary = {
 		"player_id": player_id,
 		"name": player_name,

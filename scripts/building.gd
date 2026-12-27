@@ -138,6 +138,11 @@ func door(id: String, label: String, axis: int, at: float, centre: float, y: flo
 	var leaf := Vector3(w, h, 0.07) if axis == 0 else Vector3(0.07, h, w)
 	box(piv, leaf, along * w * 0.5 + Vector3(0, h * 0.5, 0), mat)
 	var knob := Vector3(0.05, 0.16, 0.2) if axis == 0 else Vector3(0.2, 0.16, 0.05)
+	var plate := Vector3(w - 0.12, 0.26, 0.085) if axis == 0 else Vector3(0.085, 0.26, w - 0.12)
+	box(piv, plate, along * w * 0.5 + Vector3(0, 0.18, 0), frame)
+	if auto: # a little window
+		box(piv, Vector3(0.34, 0.52, 0.082) if axis == 0 else Vector3(0.082, 0.52, 0.34), along * w * 0.5 + Vector3(0, 1.58, 0), frame)
+		box(piv, Vector3(0.27, 0.45, 0.09) if axis == 0 else Vector3(0.09, 0.45, 0.27), along * w * 0.5 + Vector3(0, 1.58, 0), Decor.mat("ice"))
 	box(piv, knob, along * (w - 0.14) + Vector3(0, 1.05, 0), frame)
 	Scenery.merge_below(piv)
 	for s in [-1.0, 1.0]:
@@ -227,12 +232,20 @@ func finish(points: Array) -> void:
 		reach = reach.merge(Rect2(s.position.x, s.position.z, s.size.x, s.size.z))
 	for f in floors:
 		reach = reach.merge(f["rect"])
+	var dark: Array = []
+	for s in solids:
+		for f in floors:
+			var y: float = f["y"]
+			if absf(s.position.y - y) < 0.3 and s.size.y > 0.3 and (f["rect"] as Rect2).encloses(outer):
+				dark.append([Rect2(s.position.x, s.position.z, s.size.x, s.size.z), y + 0.0045, 0.34 if s.size.y > 2.2 else 0.5])
+				break
 	Scenery.merge_below(shell)
 	var labels: Array = []
 	for c in interior.get_children():
-		if c is Label3D:
+		if c is Label3D or c.has_meta("keep"):
 			labels.append(c)
 	Scenery.merge_below(interior, labels)
+	Decor.contact_shadows(interior, dark, outer.grow(-0.1))
 	for i in range(points.size()):
 		nav.add_point(i, points[i])
 	for i in range(points.size()):

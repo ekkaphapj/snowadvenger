@@ -2,19 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://hiitqigqtp3d"
-path="res://.godot/imported/explorer_human_file2.jpg-2a6b62f2e46be61551efa596f5ad80c9.ctex"
+uid="uid://o86g2f5ovkf7"
+path="res://.godot/imported/hair_m3.webp-b530f92112113656d80e642db7661b8f.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "a6b63d88a0ce6549dd221d1b4c57c50b"
 }
 
 [deps]
 
-source_file="res://assets/models/explorer_human_file2.jpg"
-dest_files=["res://.godot/imported/explorer_human_file2.jpg-2a6b62f2e46be61551efa596f5ad80c9.ctex"]
+source_file="res://assets/life/hair_m3.webp"
+dest_files=["res://.godot/imported/hair_m3.webp-b530f92112113656d80e642db7661b8f.ctex"]
 
 [params]
 
@@ -42,5 +39,5 @@ process/premult_alpha=false
 process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
-process/size_limit=1024
-detect_3d/compress_to=0
+process/size_limit=0
+detect_3d/compress_to=1

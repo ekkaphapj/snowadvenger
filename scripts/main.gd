@@ -6,10 +6,10 @@ var player: PlayerController
 var ui: GameUI
 var crew: CrewManager
 var wildlife: Wildlife
+var missions: Missions
 
 # Live 3D Remote Crewmate Avatars for Co-op Multiplayer (Cloudflare D1!)
 var _remote_avatars: Dictionary = {} # player_id -> { root, anim_player, label, mode, target_pos, target_yaw, in_cruiser }
-var _human_scene: PackedScene
 var _ui_bold_font: Font
 
 func _boot_stage(stage: int) -> void:
@@ -23,7 +23,6 @@ func _ready() -> void:
 	# Built in steps so phones show progress instead of freezing on a finished progress bar.
 	get_viewport().disable_3d = true # nothing worth drawing until the scene is complete
 	await _boot_stage(1)
-	_human_scene = load("res://assets/models/explorer_human.glb")
 	_ui_bold_font = load("res://assets/fonts/ui_bold.ttf")
 
 	world = AntarcticWorld.new()
@@ -70,6 +69,15 @@ func _ready() -> void:
 	combat.wildlife = wildlife
 	combat.crew = crew
 	add_child(combat)
+	missions = Missions.new()
+	missions.name = "Missions"
+	missions.world = world
+	missions.cruiser = cruiser
+	missions.player = player
+	missions.wildlife = wildlife
+	missions.crew = crew
+	add_child(missions)
+	missions.build()
 	await get_tree().process_frame
 
 	ui = GameUI.new()
@@ -131,7 +139,9 @@ func _warm_up_rest() -> void:
 				break
 	for i in range(models.size()):
 		var d: Node3D = models[i].duplicate(0)
-		d.position = Vector3(i * 1.5 - 6.8, 0, 0 if i < 6 else -4)
+		d.position = Vector3((i % 7) * 1.3 - 3.9, 0, -2.4 * (i / 7))
+		for mi in d.find_children("*", "MeshInstance3D", true, false):
+			mi.visible = true # everyday clothes and suits alike
 		cast.add_child(d)
 	var hq := world.hq.global_position
 	var ruin := world.ruins[0].global_position
@@ -186,6 +196,8 @@ func _reset_entities_to_alpha() -> void:
 	if world.is_world_ready:
 		wildlife.reset()
 		crew.reset()
+		missions.reset()
+		crew.hide_survivors()
 	var start_y := world.get_terrain_height(0.0, 0.0)
 	cruiser.reset_to_start(Vector3(0.0, start_y, 0.0))
 	player.reset_to_station_alpha()
@@ -228,15 +240,6 @@ func _clear_remote_avatars() -> void:
 			av["root"].queue_free()
 	_remote_avatars.clear()
 
-func _find_anim_player(n: Node) -> AnimationPlayer:
-	if n is AnimationPlayer:
-		return n
-	for c in n.get_children():
-		var r := _find_anim_player(c)
-		if r:
-			return r
-	return null
-
 func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 	var seen: Dictionary = {}
 	for p in NetworkManager.remote_players:
@@ -250,16 +253,11 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 		if not _remote_avatars.has(pid):
 			var root := Node3D.new()
 			root.name = "CrewAvatar_" + pid.left(8)
-			var ap: AnimationPlayer = null
-			if _human_scene:
-				var mdl: Node3D = _human_scene.instantiate()
-				root.add_child(mdl)
-				ap = _find_anim_player(mdl)
-				if ap:
-					for an in ap.get_animation_list():
-						var anim := ap.get_animation(an)
-						if anim:
-							anim.loop_mode = Animation.LOOP_LINEAR
+			var look := Looks.unpack(str(p.get("anim", "")).get_slice("|", 1))
+			var mdl := Looks.build(look)
+			mdl.rotation.y = PI
+			root.add_child(mdl)
+			var ap := Looks.add_animations(mdl, look["g"])
 			var lb := Label3D.new()
 			lb.font = _ui_bold_font
 			lb.font_size = 26
@@ -312,7 +310,7 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 
 		var ap_node: AnimationPlayer = av["ap"]
 		if ap_node:
-			var want := str(p.get("anim", "idle")).to_lower()
+			var want := str(p.get("anim", "idle")).get_slice("|", 0).to_lower()
 			var best_an := ""
 			for an in ap_node.get_animation_list():
 				if want in str(an).to_lower():

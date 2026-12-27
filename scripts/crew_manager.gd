@@ -37,9 +37,11 @@ var _was_night: bool = false
 var _player_room: String = ""
 var _medic_in: float = 0.0
 var _last_storm: float = 0.0
+var _idle_at_base: float = 0.0
+var _gossip_in: float = 9.0
 
 func build() -> void:
-	for d in CrewData.PEOPLE:
+	for d in CrewData.PEOPLE + CrewData.LOST:
 		var m := CrewMember.new()
 		add_child(m)
 		m.setup(d, self)
@@ -64,11 +66,38 @@ func reset() -> void:
 		s["by"] = ""
 	for m in members:
 		m.reset()
+	_idle_at_base = 0.0
 	for m in members:
-		m.place_at_random_spot()
+		if not m.data.has("look"):
+			m.place_at_random_spot()
+
+func hide_survivors() -> void:
+	# Two of the lost are still alive somewhere along the road: one in a small station, one in a laboratory.
+	if NetworkManager.is_multiplayer:
+		return
+	var lost := members.filter(func(m): return m.data.has("look"))
+	lost.shuffle()
+	var sts := world.abandoned_stations.filter(func(s): return float(s["center"].z) < -700.0)
+	var st: Dictionary = sts.pick_random()
+	wildlife._lairs.erase(st["id"])
+	_hide(lost[0], st["center"] + Vector3(float(st["door_side"]) * (float(st["half_w"]) - 0.95), 0.26, float(st["half_d"]) - 0.95), str(st["name"]))
+	var b: Building = world.ruins.pick_random()
+	var at := Vector3(5.7, 3.5, 9.2)
+	wildlife._lairs[b] = wildlife._lairs[b].filter(func(l): return (l[1] as Vector3).distance_to(at) > 6.0)
+	_hide(lost[1], b.global_position + at, b.title)
+
+func _hide(m: CrewMember, at: Vector3, where: String) -> void:
+	m.hideout = at
+	m.global_position = at
+	m.health = 55.0
+	m.trust = 25.0
+	Missions.I.add_rescue(m, at, where)
+
+func passengers() -> Array:
+	return members.filter(func(m): return m.passenger and m.alive)
 
 func team() -> Array:
-	return members.filter(func(m): return m.recruited and m.alive)
+	return members.filter(func(m): return m.recruited and m.alive and not m.passenger)
 
 func guards() -> Array:
 	return team().filter(func(m): return m.aboard or m.order == "guard" or m.global_position.distance_to(cruiser.global_position) < 14.0)
@@ -98,6 +127,13 @@ func _process(delta: float) -> void:
 			m.visible = true
 			if not m.aboard and world.building_at(m.global_position, 1.0):
 				world.building_at(m.global_position, 1.0).visitors.append(m.global_position)
+		elif m.hideout.x != INF:
+			m.visible = m.global_position.distance_to(player.global_position) < 60.0
+			if not m.visible:
+				continue
+		elif m.data.has("look"):
+			m.visible = false
+			continue
 		else:
 			m.visible = in_hq
 			if not in_hq:
@@ -112,6 +148,7 @@ func _process(delta: float) -> void:
 		_notice_in = 0.6
 		if not team().is_empty():
 			_notice()
+	_base_life(delta, in_hq)
 	_chat_in -= delta
 	if _chat_in <= 0.0:
 		_chat_in = randf_range(45.0, 95.0)
@@ -122,7 +159,43 @@ func _process(delta: float) -> void:
 			var b: Array = _banter[i]
 			_banter.remove_at(i)
 			if b[1].alive:
-				b[1].speak(b[2])
+				if b.size() > 3: b[1].murmur(b[2])
+				else: b[1].speak(b[2])
+
+func _base_life(delta: float, in_hq: bool) -> void:
+	# People at the centre talk to each other and greet whoever walks by.
+	var gs := GameState
+	if in_hq and gs.player_mode == gs.PlayerMode.ON_FOOT_OUTSIDE:
+		_gossip_in -= delta
+		if _gossip_in <= 0.0:
+			_gossip_in = 2.0
+			var staff := members.filter(func(m): return not m.recruited and m.alive and m.visible and m.hideout.x == INF and m.busy_until < gs.expedition_elapsed_sec and not m._spot.get("lie", false))
+			for m in staff:
+				if m.global_position.distance_to(player.global_position) < 3.4 and may_say(m, "pass", 100.0):
+					var h := gs.time_of_day
+					m.face(player.global_position, 1.0)
+					m.speak(CrewData.HELLO_PASSING["morning" if h > 5.0 and h < 10.0 else ("day" if h >= 10.0 and h < 17.0 else ("evening" if h >= 17.0 and h < 21.0 else "night"))].pick_random())
+					return
+			for a in staff:
+				for o in staff:
+					if a != o and a._moving < 0.1 and o._moving < 0.1 and a.global_position.distance_to(o.global_position) < 4.5 and may_say(a, "gossip", 60.0) and may_say(o, "gossip", 60.0):
+						var line: String = CrewData.GOSSIP.pick_random()
+						a.murmur(line.get_slice("|", 0))
+						_banter.append([4.0, o, line.get_slice("|", 1), true])
+						_gossip_in = randf_range(9.0, 18.0)
+						return
+	# Nobody likes standing about while the cruiser is still empty.
+	if away_from_base() or gs.player_mode != gs.PlayerMode.ON_FOOT_OUTSIDE:
+		_idle_at_base = 0.0
+		return
+	_idle_at_base += delta
+	if _idle_at_base > 28.0 and (gs.food < 14 or gs.medkits < 3 or gs.spare_parts < 8) and gs.get_current_weight_kg() < gs.MAX_CARGO_KG - 160.0:
+		_idle_at_base = 0.0
+		for m in team():
+			if m.order == "follow" and m._need == "" and m.trust > 30.0 and may_say(m, "load_self", 240.0) and not team().any(func(o): return o.order == "load"):
+				m.order = "load"
+				m.say("load_self")
+				return
 
 func _drop_crumbs() -> void:
 	if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
@@ -496,12 +569,19 @@ func on_creature_killed(_c: Creature, by: Node) -> void:
 	if by is CrewMember:
 		if may_say(by, "kill", 6.0): by.say("kill")
 	elif by is PlayerController:
+		for m in members:
+			if m.recruited and m.alive and not m.aboard and (_c.target == m or _c.global_position.distance_to(m.global_position) < 6.0):
+				CrewBrain.feel(m, "saved", _c.info["name"])
+				if may_say(m, "thanks_save", 20.0):
+					m.say("thanks_save")
+					return
 		_anyone("kill_you", 6.0)
 
 func on_death(m: CrewMember) -> void:
 	GameState.crew_lost += 1
 	GameState.notify("%s เสียชีวิตแล้ว" % m.data["name"], "danger")
 	for o in team():
+		CrewBrain.feel(o, "death", str(m.data["name"]))
 		_banter.append([3.5, o, CrewData.LINES["mourn"][randi() % 2].replace("{name}", m.data["name"])])
 
 # ------------------------------------------------------------------ talk
@@ -566,10 +646,11 @@ func _notice() -> void:
 			_seen_kinds[c] = gs.expedition_elapsed_sec
 			return
 	if absf(gs.current_speed_kmh) > 6.0:
-		for m in team():
+		for m in team() + passengers():
 			if not m.aboard and m.global_position.distance_to(cruiser.global_position) > 14.0 and may_say(m, "left", 9.0):
 				m.order = "follow"
 				m.say("left")
+				CrewBrain.feel(m, "left")
 				gs.notify("%s ยังไม่ได้ขึ้นรถ!" % m.data["name"], "warn")
 		for cr in world.crevasses:
 			var ahead := cruiser.global_position.z - float(cr["z"])
@@ -586,6 +667,15 @@ func _notice() -> void:
 				m.say("medic_you")
 				gs.notify("%s ทำแผลให้คุณ (+60%% เลือด, ใช้ยา 1 กล่อง)" % m.data["name"], "good")
 				return
+	if gs.medkits > 0 and _medic_in <= 0.0:
+		for m in team():
+			for o in team() + passengers():
+				if m.data["medic"] and m != o and m.aboard and o.aboard and o.health < 60.0:
+					_medic_in = 40.0
+					gs.medkits -= 1
+					o.health = minf(100.0, o.health + 60.0)
+					m.say("patch_mate", {"name": o.data["name"]})
+					return
 	if gs.crew_warmth < 38.0 and _anyone("you_cold", 45.0): return
 	if gs.crew_stamina < 28.0 and _anyone("you_tired", 60.0): return
 	if gs.crew_hunger < 32.0 and gs.food > 0 and _anyone("you_hungry", 80.0): return
@@ -648,18 +738,27 @@ func _hold(m: CrewMember, secs: float) -> void:
 	m.busy_until = GameState.expedition_elapsed_sec + secs
 
 func talk_to(m: CrewMember) -> void:
-	if not m.recruited:
+	if not m.recruited and m.hideout.x == INF:
 		m.leave_spot()
 		m._stand_up()
 	_hold(m, 600.0)
-	var hi: String = m.data["hello"].pick_random() if not m.recruited else CrewData.fill(["มีอะไรให้ช่วยไหม{q}", "ว่ามาได้เลย{p}", "หืม? ว่าไง{q}"].pick_random(), m.data["female"])
+	var hi := CrewBrain.greeting(m)
 	m.speak(hi)
 	_talk_menu(m, CrewData.fill(hi, m.data["female"]))
 
 func _talk_menu(m: CrewMember, txt: String) -> void:
+	if m.hideout.x != INF:
+		_rescue_menu(m, txt)
+		return
 	var opt: Array = [["คุยเล่น", func(): _chat(m)]]
+	if GameState.is_web:
+		opt.append(["พิมพ์คุยเอง", func(): _type_to(m)])
 	if m.recruited:
-		opt.append(["สั่งงาน", func(): order_menu(m)])
+		if not m.passenger:
+			opt.append(["สั่งงาน", func(): order_menu(m)])
+		opt.append(["ตอนนี้ควรทำอะไรดี?", func(): _answer(m, CrewBrain.advice(m))])
+		if away_from_base():
+			opt.append(["ข้างหน้ามีอะไรบ้าง?", func(): _answer(m, CrewBrain.about_ahead(m))])
 		opt.append(["ไหวไหม? เป็นยังไงบ้าง", func(): _how_are_you(m)])
 		if GameState.medkits > 0 and m.health < 85.0:
 			opt.append(["ให้ยา (เหลือ %d)" % GameState.medkits, func(): _give(m, "med")])
@@ -673,8 +772,52 @@ func _answer(m: CrewMember, txt: String) -> void:
 	m.speak(txt)
 	_talk_menu(m, CrewData.fill(txt, m.data["female"]))
 
+func _type_to(m: CrewMember) -> void:
+	var t = JavaScriptBridge.eval("window.prompt(%s,'')" % JSON.stringify("พูดกับ " + str(m.data["name"])))
+	if t == null or str(t).strip_edges() == "":
+		_talk_menu(m, "...")
+		return
+	_answer(m, CrewBrain.reply(m, str(t)))
+
+func _rescue_menu(m: CrewMember, txt: String) -> void:
+	var gs := GameState
+	var opt: Array = []
+	if gs.medkits > 0:
+		opt.append(["ทำแผลให้ (ใช้ยา 1 จาก %d)" % gs.medkits, func():
+			gs.medkits -= 1
+			_rescue(m, 90.0, 30.0)])
+	if gs.food > 0:
+		opt.append(["ให้อาหารร้อน (ใช้อาหาร 1 จาก %d)" % gs.food, func():
+			gs.food -= 1
+			_rescue(m, 70.0, 22.0)])
+	opt.append(["ลุกไหวไหม ไปขึ้นรถกัน", func(): _rescue(m, 45.0, 10.0)])
+	opt.append(["เกิดอะไรขึ้นที่นี่?", func(): _chat(m)])
+	opt.append(["รอตรงนี้ก่อนนะ", func(): _hold(m, 0.5)])
+	gs.panel_requested.emit(m.title(), txt, opt)
+
+func _rescue(m: CrewMember, health: float, trust: float) -> void:
+	m.hideout = Vector3(INF, 0, 0)
+	m.health = health
+	m.trust = 40.0 + trust
+	CrewBrain.feel(m, "rescued")
+	m.speak(m.data["yes"])
+	AudioManager.play_sfx("victory", -12.0)
+	m.passenger = team().size() >= MAX_TEAM
+	m.recruited = true
+	m.order = "follow"
+	m.task = ""
+	GameState.notify("%s มาด้วยแล้ว พาไปที่รถให้ได้! %s" % [m.data["name"], "(โดยสารไปถึง Omega)" if m.passenger else "(ร่วมทีม)"], "good")
+	_hold(m, 1.5)
+
+func on_mission_done(ms: Dictionary) -> void:
+	for m in team():
+		CrewBrain.feel(m, "mission", str(ms["title"]))
+	_anyone("mission_done", 5.0)
+
 func _chat(m: CrewMember) -> void:
-	var k: int = m.get_meta("chat", randi() % 4)
+	if may_say(m, "chat_trust", 50.0):
+		CrewBrain.feel(m, "chat")
+	var k: int = m.get_meta("chat", randi() % m.data["chat"].size())
 	m.set_meta("chat", (k + 1) % m.data["chat"].size())
 	_answer(m, m.data["chat"][k % m.data["chat"].size()])
 
@@ -689,11 +832,13 @@ func _how_are_you(m: CrewMember) -> void:
 	if m.hunger < 45.0: bits.append("หิวแล้ว")
 	if m.stamina < 45.0: bits.append("ง่วงสุด ๆ")
 	var t := "ยังสบายดี{p} ไปต่อได้" if bits.is_empty() else "ตอนนี้" + " ".join(bits) + "{p}"
+	t += " {i}%s" % CrewBrain.bond(m)
 	_answer(m, t + " (เลือด %.0f อุ่น %.0f อิ่ม %.0f แรง %.0f)" % [m.health, m.warmth, m.hunger, m.stamina])
 
 func _give(m: CrewMember, _what: String) -> void:
 	GameState.medkits -= 1
 	m.health = minf(100.0, m.health + 50.0)
+	CrewBrain.feel(m, "healed")
 	_answer(m, CrewData.LINES["thanks"][0])
 
 func _invite(m: CrewMember) -> void:
@@ -704,7 +849,7 @@ func _invite(m: CrewMember) -> void:
 		_answer(m, CrewData.LINES["refuse_full"][0])
 		return
 	var need: Array = m.data["need"]
-	if not need.is_empty():
+	if not need.is_empty() and m.trust < 55.0: # friends come without conditions
 		var have := 0.0
 		match need[0]:
 			"guns": have = GameState.locker_weapons.size() + GameState.loadout.size()

@@ -19,6 +19,10 @@ var warmth: float = 95.0
 var hunger: float = 90.0
 var stamina: float = 95.0
 
+var trust: float = 40.0          # how much they trust the player
+var memories: Array = []         # {what, detail, at, told}, see CrewBrain
+var passenger: bool = false      # rescued on the way, rides along to Omega
+var hideout := Vector3(INF, 0, 0) # where a survivor is waiting
 var order: String = "follow"   # standing order: follow, wait, guard, load, scavenge, drive
 var task: String = "routine"   # what they are doing this moment
 var weapon: Dictionary = {}    # {id, mag}
@@ -28,6 +32,8 @@ var lp: Vector3                # position inside the cruiser
 var busy_until: float = 0.0    # talking to the player
 
 var _model: Node3D
+var _clothes: MeshInstance3D   # everyday clothes, worn at the research centre
+var _suit: MeshInstance3D      # expedition suit, worn everywhere else
 var _ap: AnimationPlayer
 var _anim: String = ""
 var _pose: ArmPose
@@ -61,24 +67,23 @@ func setup(d: Dictionary, m: CrewManager) -> void:
 	world = m.world
 	cruiser = m.cruiser
 	name = d["id"]
-	_model = (load("res://assets/life/%s.glb" % d["id"]) as PackedScene).instantiate()
+	var g := "f" if d["female"] else "m"
+	if d.has("look"):
+		_model = Looks.build(d["look"]) # lives in the suit
+	else:
+		_model = (load("res://assets/life/%s.glb" % d["id"]) as PackedScene).instantiate()
+		for mi: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+			for i in range(mi.mesh.get_surface_count()):
+				mi.set_surface_override_material(i, _material(d["id"], mi.mesh.surface_get_material(i).resource_name == "hair"))
+			mi.visibility_range_end = 120.0
+			if mi.name == "Body":
+				_clothes = mi
+		_suit = Looks.wear_suit(_model, g, Looks.SUIT_COLORS[int(d.get("suit", 0))])
+		_suit.visible = false
 	add_child(_model)
-	var mi: MeshInstance3D = _model.find_children("*", "MeshInstance3D", true, false)[0]
-	for i in range(mi.mesh.get_surface_count()):
-		mi.set_surface_override_material(i, _material(d["id"], mi.mesh.surface_get_material(i).resource_name == "hair"))
-	mi.visibility_range_end = 120.0
-	var lib_scene: Node = (load("res://assets/life/people_%s_anims.glb" % ("f" if d["female"] else "m")) as PackedScene).instantiate()
-	var src: AnimationPlayer = lib_scene.find_children("*", "AnimationPlayer", true, false)[0]
-	_ap = AnimationPlayer.new()
-	_model.add_child(_ap)
-	for l in src.get_animation_library_list():
-		_ap.add_animation_library(l, src.get_animation_library(l))
-	lib_scene.free()
-	for a in _ap.get_animation_list():
-		_ap.get_animation(a).loop_mode = Animation.LOOP_LINEAR
-	var sk: Skeleton3D = _model.find_children("*", "Skeleton3D", true, false)[0]
+	_ap = Looks.add_animations(_model, g)
 	_pose = ArmPose.new()
-	sk.add_child(_pose)
+	Looks.skeleton(_model).add_child(_pose)
 	_pose.setup([["Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand"], ["Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand"]], _model)
 	_crate = MeshInstance3D.new()
 	_crate.position = Vector3(0, 0.95, 0.42)
@@ -119,6 +124,10 @@ func reset() -> void:
 		reparent(mgr, false)
 	alive = true
 	recruited = false
+	passenger = false
+	hideout = Vector3(INF, 0, 0)
+	trust = 40.0
+	memories.clear()
 	aboard = false
 	busy_until = 0.0
 	health = 100.0
@@ -143,6 +152,14 @@ func reset() -> void:
 	visible = false
 
 # ------------------------------------------------------------------ looks
+func _dress() -> void:
+	if _suit == null:
+		return
+	var out := aboard or not world.hq.covers(global_position, 0.2)
+	if _suit.visible != out:
+		_suit.visible = out
+		_clothes.visible = not out
+
 func play(a: String, speed: float = 1.0) -> void:
 	if _anim != a:
 		_anim = a
@@ -189,6 +206,14 @@ func speak(txt: String, extra: Dictionary = {}) -> void:
 	_bubble.text = txt
 	_bubble_left = clampf(2.2 + txt.length() * 0.06, 3.0, 8.0)
 	mgr.on_speech(self, txt)
+
+func murmur(txt: String) -> void:
+	# Talk between other people: seen above their heads, and only heard close by.
+	txt = CrewData.fill(txt, data["female"])
+	_bubble.text = txt
+	_bubble_left = clampf(2.4 + txt.length() * 0.06, 3.0, 7.0)
+	if global_position.distance_to(mgr.player.global_position) < 5.0:
+		GameState.chat_line.emit(str(data["name"]), txt, data["female"])
 
 func body_pos() -> Vector3:
 	return global_position
@@ -261,7 +286,7 @@ func needs(delta: float) -> void:
 func hurt(amount: float, by: Creature) -> void:
 	if not alive:
 		return
-	health = maxf(0.0, health - amount * 0.8)
+	health = maxf(0.0, health - amount * (0.45 if data.has("look") else 0.8)) # survivors are tough
 	AudioManager.play_sfx("hurt", -8.0, 1.25 if data["female"] else 0.95)
 	_hurt_flash = 0.4
 	if mgr.may_say(self, "hurt", 5.0):
@@ -453,11 +478,12 @@ func _stow_gun() -> void:
 func tick(delta: float) -> void:
 	_bubble_left -= delta
 	_bubble.visible = _bubble_left > 0.0
+	_dress()
 	if not alive:
 		return
 	_timer -= delta
 	_moving = maxf(0.0, _moving - delta * 6.0)
-	if recruited:
+	if recruited and not passenger:
 		needs(delta)
 		if not alive:
 			return
@@ -467,7 +493,10 @@ func tick(delta: float) -> void:
 		face(cruiser.visual_root.to_local(mgr.player.global_position) if aboard else mgr.player.global_position, delta * 6.0)
 		play("talk")
 	elif not recruited:
-		_routine(delta)
+		if hideout.x != INF:
+			_wait_for_help(delta)
+		else:
+			_routine(delta)
 	elif _fight(delta):
 		aim = _aim_pitch()
 	else:
@@ -499,12 +528,30 @@ func _stand_up() -> void:
 		_model.rotation = Vector3.ZERO
 		_model.position = Vector3.ZERO
 
+func _wait_for_help(delta: float) -> void:
+	# Curled up in a corner; looks up when somebody comes in.
+	global_position = hideout
+	play("crouch")
+	if mgr.player.global_position.distance_to(hideout) < 7.0 and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		face(mgr.player.global_position, delta * 3.0)
+		if mgr.may_say(self, "found", 25.0):
+			speak("ใครน่ะ... ช่วย{i}ด้วย!")
+
 # --- a normal day at the centre
 func _routine(delta: float) -> void:
 	if _spot.is_empty():
 		_stand_up()
 		var free := world.hq.spots.filter(func(s): return s["by"] == "")
-		_spot = free[randi() % free.size()]
+		var total := 0.0
+		for s in free:
+			total += CrewBrain.spot_weight(data, s)
+		var pick := randf() * total
+		_spot = free[-1]
+		for s in free:
+			pick -= CrewBrain.spot_weight(data, s)
+			if pick <= 0.0:
+				_spot = s
+				break
 		_spot["by"] = data["id"]
 		_timer = INF
 	var at: Vector3 = world.hq.global_position + _spot["pos"]
@@ -561,6 +608,9 @@ func _fight(delta: float) -> bool:
 		return false
 	_stand_up()
 	var d := global_position.distance_to(_target.global_position)
+	if health < 30.0 and d > 3.5: # no use dying a hero
+		_flee(delta, "badly_hurt")
+		return true
 	if weapon.is_empty():
 		_flee(delta, "flee")
 		return true
@@ -599,7 +649,7 @@ func _fight(delta: float) -> bool:
 		return true
 	_blind = 0.0
 	if _reload <= 0.0 and _shoot_in <= 0.0 and d < float(w["range"]):
-		var skill: float = data["aim"]
+		var skill: float = minf(0.97, float(data["aim"]) + (trust - 40.0) * 0.002)
 		_shoot_in = float(w["rate"]) + randf_range(0.35, 0.8) / skill
 		if w["auto"]:
 			_shoot_in = 0.12 if randf() < 0.72 else 0.9
@@ -794,7 +844,10 @@ func _follow(delta: float) -> void:
 			board(delta)
 		return
 	if aboard:
-		_go_out(delta, false)
+		if passenger:
+			_cabin_life(delta)
+		else:
+			_go_out(delta, false)
 		return
 	var p := mgr.player.global_position
 	var gap := 1.9 + 0.9 * mgr.team().find(self)

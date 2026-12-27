@@ -86,7 +86,33 @@ static func _material(k: String, part: String) -> StandardMaterial3D:
 	_materials[key] = m
 	return m
 
+var keep: bool = false        # part of a mission: stays although the player is far away
+var boss: bool = false
+
+func make_boss(title: String, den: Vector3) -> void:
+	info = info.duplicate()
+	info["name"] = title
+	info["hp"] = 640.0
+	info["dmg"] = 24.0
+	info["reach"] = 3.2
+	info["run"] = 5.4
+	info["sight"] = 30.0
+	hp = info["hp"]
+	boss = true
+	keep = true
+	scale = Vector3.ONE * 1.55
+	home_station = {"center": den, "reach": 46.0}
+
+func provoke(who: Node) -> void:
+	_anger = 40.0
+	target = who
+	_set_state("hunt")
+
 func spawn(at: Vector3, facing: float) -> void:
+	info = KIND[kind]
+	keep = false
+	boss = false
+	scale = Vector3.ONE
 	hp = info["hp"]
 	alive = true
 	state = "wander"
@@ -124,7 +150,7 @@ func ray_hit(from: Vector3, dir: Vector3, far: float) -> Vector2:
 		var t := c.dot(dir)
 		if t < 0.0:
 			continue
-		var r: float = h[1]
+		var r: float = float(h[1]) * scale.x
 		var off := c.length_squared() - t * t
 		if off < r * r:
 			var d := maxf(0.0, t - sqrt(r * r - off))
@@ -218,7 +244,7 @@ func _can_reach(p: Dictionary) -> bool:
 		if home:
 			return home.near(pos, 9.0)
 		if not home_station.is_empty():
-			return pos.distance_to(home_station["center"]) < 17.0
+			return pos.distance_to(home_station["center"]) < float(home_station.get("reach", 17.0))
 		return true
 	return not world.is_sheltered(pos)
 
@@ -380,7 +406,7 @@ func _face(p: Vector3, amount: float) -> void:
 	var d := p - global_position
 	if Vector2(d.x, d.z).length() > 0.05:
 		yaw = lerp_angle(yaw, atan2(d.x, d.z), clampf(amount, 0.0, 1.0))
-	rotation.y = yaw
+	rotation = Vector3(0, yaw, 0)
 
 func _strike(delta: float) -> void:
 	_speed = 0.0
