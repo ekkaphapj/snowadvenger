@@ -313,6 +313,7 @@ func _on_respawn() -> void:
 	GameState.crew_warmth = maxf(GameState.crew_warmth, 90.0)
 	GameState.crew_hunger = maxf(GameState.crew_hunger, 60.0)
 	GameState.crew_stamina = maxf(GameState.crew_stamina, 80.0)
+	GameState.set_armor(0) # it is back on the rack
 	_wake_player()
 
 func _clear_remote_avatars() -> void:
@@ -356,6 +357,7 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			_remote_avatars[pid] = {
 				"root": root, "ap": ap, "label": lb,
 				"in_cruiser": in_cruiser, "cur_anim": "",
+				"model": mdl, "g": look["g"],
 				"track": NetTrack.new(), "walked": 0.0, "mode": pmode
 			}
 
@@ -385,7 +387,15 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 
 		var ap_node: AnimationPlayer = av["ap"]
 		if ap_node:
+			var bits := str(p.get("anim", "idle")).split("|")
+			var suit := bits.size() > 2 and bits[2] == "1"
+			if suit != bool(av.get("suit", false)):
+				av["suit"] = suit
+				Armor.dress(av["model"], av["g"], suit)
+			av["model"].transform = Transform3D(Basis(Vector3.UP, PI)) * (PlayerController.LYING if bits[0] == "lie" else Transform3D.IDENTITY)
 			var want := "sit" if pmode == GameState.PlayerMode.DRIVING else str(p.get("anim", "idle")).get_slice("|", 0).to_lower()
+			if want == "lie":
+				want = "idle"
 			var best_an := ""
 			for an in ap_node.get_animation_list():
 				if want in str(an).to_lower():

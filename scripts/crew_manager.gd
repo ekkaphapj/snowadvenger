@@ -116,6 +116,7 @@ func away_from_base() -> bool:
 func _process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
 		return
+	count_suits()
 	var in_hq := world.hq.interior.visible
 	for m in members:
 		if m.recruited or not m.alive:
@@ -953,6 +954,8 @@ func order_menu(m: CrewMember) -> void:
 		opt.append(["ซ่อมรถ (อะไหล่ %d)" % gs.spare_parts, func(): give_order(m, "repair")])
 		opt.append(["ทำอาหารให้ทุกคน (อาหาร %d)" % gs.food, func(): give_order(m, "cook")])
 		opt.append(["ไปนอนพัก", func(): give_order(m, "rest")])
+		if m.aboard and (m.armored or gs.suits_free() > 0):
+			opt.append(["ถอดชุดเกราะเก็บที่ราว" if m.armored else "ใส่ชุดเกราะ (ว่าง %d ชุด)" % gs.suits_free(), func(): suit_up(m, not m.armored)])
 	if not inside and m.aboard and cruiser.kind == "rover":
 		opt.push_front(["วิทยุถาม: รอบตัวฉันมีอะไรบ้าง", func(): Radio.ask_radar(self, m)])
 	if not away_from_base():
@@ -965,6 +968,44 @@ func order_menu(m: CrewMember) -> void:
 			opt.append(["ไปขนเสบียงจาก " + str(s["name"]), func(): give_order(m, "scavenge")])
 	opt.append(["ไม่มีอะไร", func(): pass])
 	gs.panel_requested.emit("สั่งงาน " + str(m.data["name"]), _status(m) + "\n" + CrewData.skill_line(m.data), opt)
+
+func count_suits() -> void:
+	# Worn by companions, and by the other players (the third part of what they send as their pose).
+	var n := members.filter(func(m): return m.armored).size()
+	for p in NetworkManager.remote_players:
+		var bits := str(p.get("anim", "")).split("|")
+		if bits.size() > 2 and bits[2] != "0":
+			n += 1
+	if n != GameState.armor_others:
+		GameState.armor_others = n
+		GameState.armor_changed.emit()
+
+func suit_up(m: CrewMember, on: bool) -> void:
+	if on and GameState.suits_free() <= 0:
+		GameState.notify("ชุดเกราะมีคนใส่ครบ 3 ชุดแล้ว", "warn")
+		return
+	m.set_armor(on)
+	count_suits()
+	AudioManager.play_sfx("armor_on" if on else "armor_off")
+	m.speak("ใส่แล้ว{p} อุ่นดีจัง หนักหน่อยแต่วิ่งไวขึ้นเยอะ" if on else "ถอดแล้ว{p} ค่อยเบาตัวหน่อย")
+
+## At the rack: everybody aboard can be dressed from here.
+func armor_menu(player: PlayerController) -> void:
+	var gs := GameState
+	var aboard := team().filter(func(m): return m.aboard)
+	var opt: Array = [["ถอดชุดของฉัน" if gs.armor == 1 else "ใส่ชุดเกราะ", player.toggle_armor]]
+	for m in aboard:
+		opt.append([("ให้ %s ถอดชุด" if m.armored else "ให้ %s ใส่ชุด") % m.data["name"], func(): suit_up(m, not m.armored)])
+	if not aboard.is_empty():
+		var all: bool = gs.armor == 1 and aboard.all(func(m): return m.armored)
+		opt.append(["ทุกคนถอดชุด" if all else "ทุกคนใส่ชุด", func():
+			if (gs.armor == 1) == all:
+				player.toggle_armor()
+			for m in aboard:
+				if m.armored == all:
+					suit_up(m, not all)])
+	opt.append(["ปิด", func(): pass])
+	gs.panel_requested.emit("ราวชุดเกราะ (ว่าง %d/%d ชุด)" % [gs.suits_free(), Armor.COUNT], "อยู่ข้างนอกแล้วไม่หนาว วิ่งไวขึ้น และทนการโจมตีได้กว่าเท่าตัว แต่เหนื่อยและหิวไวขึ้น", opt)
 
 func next_stop() -> Dictionary:
 	# The next place ahead on the road where something is left to find.

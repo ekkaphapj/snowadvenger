@@ -57,6 +57,7 @@ var _think: float = 0.0
 var _job: Dictionary = {}
 var _stride: float = 0.0
 var _sack: Array = []          # loot collected on this trip
+var armored: bool = false      # one of the three suits from the truck
 var _need: String = ""         # eat, sleep, heal, warm
 var _hurt_flash: float = 0.0
 var _pump_at: float = 0.0
@@ -124,6 +125,7 @@ static func _material(id: String, hair: bool) -> StandardMaterial3D:
 func reset() -> void:
 	if get_parent() != mgr and is_inside_tree():
 		reparent(mgr, false)
+	set_armor(false)
 	alive = true
 	recruited = false
 	passenger = false
@@ -157,10 +159,19 @@ func reset() -> void:
 func _dress() -> void:
 	if _suit == null:
 		return
-	var out := aboard or not world.hq.covers(global_position, 0.2)
+	var out := aboard or armored or not world.hq.covers(global_position, 0.2)
 	if _suit.visible != out:
 		_suit.visible = out
 		_clothes.visible = not out
+
+func set_armor(on: bool) -> void:
+	if armored == on:
+		return
+	armored = on
+	if _suit:
+		_dress()
+	Armor.dress(_model, "f" if data["female"] else "m", on)
+	GameState.armor_changed.emit()
 
 func play(a: String, speed: float = 1.0) -> void:
 	if _anim != a:
@@ -258,7 +269,9 @@ func needs(delta: float) -> void:
 		elif sheltered: felt = maxf(gs.outside_temp + 18.0, -4.0)
 		elif alpha: felt = gs.outside_temp + 10.0
 		else: felt = gs.outside_temp
-	if felt < 4.0:
+	if felt < 4.0 and armored:
+		pass
+	elif felt < 4.0:
 		warmth = maxf(0.0, warmth - clampf((4.0 - felt) * 0.12, 0.3, 4.8) * delta)
 	elif felt > 10.0:
 		warmth = minf(100.0, warmth + clampf((felt - 10.0) * 0.25, 0.6, 3.6) * delta)
@@ -269,9 +282,11 @@ func needs(delta: float) -> void:
 		drain = 0.28
 	elif order == "drive" and task == "drive":
 		drain = 0.26
+	if armored:
+		drain *= Armor.TIRING
 	if _need != "sleep":
 		stamina = maxf(0.0, stamina - drain * delta)
-	hunger = maxf(0.0, hunger - (0.24 if not sheltered else (0.17 if gs.vehicle_pos.z < -30.0 else 0.05)) * delta)
+	hunger = maxf(0.0, hunger - (0.24 if not sheltered else (0.17 if gs.vehicle_pos.z < -30.0 else 0.05)) * (Armor.HUNGRY if armored else 1.0) * delta)
 	var hp := 0.0
 	if stamina <= 0.5 and not sheltered: hp += 3.0
 	if warmth <= 1.0: hp += 3.0
@@ -289,6 +304,8 @@ func needs(delta: float) -> void:
 func hurt(amount: float, by: Creature) -> void:
 	if not alive:
 		return
+	if armored:
+		amount *= Armor.TOUGH
 	if hideout.x != INF and mgr.player.global_position.distance_to(global_position) > 24.0:
 		return # they have kept hidden this long; nothing finds them before we come
 	health = maxf(0.0, health - amount * (0.45 if data.has("look") else 1.05 - 0.09 * data["levels"][CrewData.FIGHT])) # survivors are tough
@@ -306,6 +323,7 @@ func die() -> void:
 		return
 	alive = false
 	speak(CrewData.LINES["die"][0])
+	set_armor(false)
 	drop_load()
 	_pose.want = 0.0
 	if order == "drive":
@@ -356,7 +374,7 @@ func _walk(run: bool, delta: float) -> void:
 	var to := _path[0]
 	var flat := Vector3(to.x - p.x, 0, to.z - p.z)
 	var tired := 0.7 if stamina < 15.0 or health < 25.0 else 1.0
-	var speed := (4.6 if run and carrying.is_empty() else 2.7) * tired
+	var speed := (4.6 if run and carrying.is_empty() else 2.7) * tired * (Armor.FAST if armored else 1.0)
 	if aboard:
 		speed = 1.7
 	var step := flat.limit_length(speed * delta)
@@ -523,11 +541,11 @@ func _animate(talking: bool) -> void:
 	elif not talking and _anim in ["walk", "run"]:
 		play("talk" if _bubble_left > 1.0 else "idle")
 
-func _rest_pose(a: String, lie: bool, y: float) -> void:
+func _rest_pose(a: String, lie: bool, y: float, feet: float = -0.85) -> void:
 	# On a bed the standing pose is simply laid down.
 	if lie:
 		_model.rotation = Vector3(-PI * 0.5, 0, 0)
-		_model.position = Vector3(0, y, -0.85).rotated(Vector3.UP, 0.0)
+		_model.position = Vector3(0, y, feet)
 	else:
 		_model.rotation = Vector3.ZERO
 		_model.position = Vector3(0, y, 0)
@@ -551,7 +569,8 @@ func _wait_for_help(delta: float) -> void:
 func _routine(delta: float) -> void:
 	if _spot.is_empty():
 		_stand_up()
-		var free := world.hq.spots.filter(func(s): return s["by"] == "")
+		var here: Vector3 = mgr.player.global_position - world.hq.global_position
+		var free := world.hq.spots.filter(func(s): return s["by"] == "" and (s["pos"] as Vector3).distance_to(here) > 0.9)
 		var total := 0.0
 		for s in free:
 			total += CrewBrain.spot_weight(data, s)
@@ -574,7 +593,7 @@ func _routine(delta: float) -> void:
 			_turn(deg_to_rad(_spot["yaw"]), 1.0)
 			if _spot["lie"]:
 				global_position = at + Vector3(0, -0.28, 0)
-			_rest_pose(_spot["anim"], _spot["lie"], 0.86 if _spot["lie"] else 0.0)
+			_rest_pose(_spot["anim"], _spot["lie"], 0.86 if _spot["lie"] else 0.0, 0.85)
 			_timer = randf_range(25.0, 70.0)
 	elif _timer <= 0.0:
 		leave_spot()

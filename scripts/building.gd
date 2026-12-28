@@ -229,6 +229,10 @@ func add_spot(pos: Vector3, yaw: float, anim: String, what: String, lie: bool = 
 	spots.append({"pos": pos, "yaw": yaw, "anim": anim, "what": what, "lie": lie, "by": ""})
 
 ## Call once after everything is placed: merges meshes and works out who can walk where.
+func taken(at: Vector3) -> bool:
+	# One of the staff is on this chair or bed.
+	return spots.any(func(s): return s["by"] != "" and (s["pos"] as Vector3).distance_to(at) < 0.7)
+
 func finish(points: Array) -> void:
 	reach = outer
 	for r in ramps:

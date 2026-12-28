@@ -465,6 +465,7 @@ static func rooms(c: SnowCruiser) -> void:
 	c.interior_interactables.append_array([
 		{"id": "drive_seat", "deck": 1, "pos": Vector3(-0.55, F + 0.8, -4.00), "radius": 1.25},
 		{"id": "control", "deck": 1, "pos": Vector3(-1.0, F + 0.8, -1.73), "radius": 1.5},
+		{"id": "armor", "deck": 1, "pos": Vector3(1.30, F + 0.8, 0.95), "radius": 0.95},
 		{"id": "gun_locker", "deck": 1, "pos": Vector3(1.5, F + 0.8, -1.95), "radius": 1.3},
 		{"id": "heater", "deck": 1, "pos": Vector3(-1.7, F + 0.8, 0.70), "radius": 1.25},
 		{"id": "cruiser_door_in", "deck": 1, "pos": Vector3(1.6, F + 0.8, 0.10), "radius": 1.5},
@@ -538,8 +539,9 @@ static func _doorway(c: SnowCruiser, p: Node3D) -> void:
 	Decor.cyl(p, 0.036, 0.05, Vector3(2.18, F + 1.50, 1.04), "green", Vector3(0, 0, 90), 18)
 	Decor.cyl(p, 0.036, 0.05, Vector3(2.18, F + 1.36, 1.04), "red", Vector3(0, 0, 90), 18)
 	Decor.pic(p, "exit", Vector3(2.235, F + 2.16, 0.10), 0.42, "x-", "glow")
-	for i in range(2):
-		Decor.suit_on_hook(p, Vector3(1.05 + i * 0.46, F + 1.98, 1.27), "z-", ["orange", "red"][i])
+	c.suits = Armor.rack(p, Vector3(0.96, F, 1.05), 0.48, 28.0)
+	c._add_solid_box(1, 0.78, 2.35, 0.90, 1.42)
+	_label(c, "ชุดเกราะ", Vector3(1.44, F + 2.14, 1.31), 180.0, 0.0042)
 	# heater opposite the door
 	Decor.box(p, Vector3(0.52, 0.98, 1.05), Vector3(-1.98, F + 0.50, 0.70), "olive")
 	Decor.box(p, Vector3(0.02, 0.44, 0.86), Vector3(-1.715, F + 0.34, 0.70), "dark")

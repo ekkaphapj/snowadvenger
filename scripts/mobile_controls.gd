@@ -111,6 +111,8 @@ func _layout() -> void:
 			_zone("door", Rect2(at - Vector2(0, big.y + 12.0), big), "ปิดประตูรถ", C_ORANGE) # within reach of the thumb while it stands open
 		else:
 			_zone("door", Rect2(Vector2(x, row), PILL), door[0], door[1])
+	if not outside or GameState.armor != 0:
+		_zone("armor", Rect2(Vector2(x - step * 2.0, row), PILL), "ถอดเกราะ" if GameState.armor == 1 else "ใส่เกราะ", C_GREEN if GameState.armor == 1 else C_BLUE)
 	if outside and GameState.carrying_type != "":
 		_zone("drop", Rect2(Vector2(x - step, row), PILL), "วาง %d/%d" % [GameState.carried.size(), GameState.MAX_CARRY], C_BLUE)
 	elif outside and not GameState.loadout.is_empty():
@@ -254,6 +256,7 @@ func _tap(id: String) -> void:
 		"missions": GameState.touch_missions_pressed.emit()
 		"door": GameState.touch_door_pressed.emit()
 		"team": GameState.touch_team_pressed.emit()
+		"armor": GameState.touch_armor_pressed.emit()
 		"weapon": GameState.touch_weapon_pressed.emit()
 		"reload": GameState.touch_reload_pressed.emit()
 		"drop": GameState.touch_drop_pressed.emit()

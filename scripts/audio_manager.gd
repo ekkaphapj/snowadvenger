@@ -44,7 +44,7 @@ func load_rest() -> void:
 		"door_slam": "res://assets/audio/door_slam.wav",
 	}
 	for n in ["bear_growl", "bear_huff", "mutant_growl", "mutant_scream", "mutant_click", "seal_moan", "mammoth_rumble", "howl_far", "claw_metal",
-			"step_giant", "step_snow0", "step_snow1", "step_snow2", "step_snow3", "step_floor0", "step_floor1", "step_floor2", "step_metal0", "step_metal1", "step_metal2", "radar_ping", "radio_in"]:
+			"step_giant", "step_snow0", "step_snow1", "step_snow2", "step_snow3", "step_floor0", "step_floor1", "step_floor2", "step_metal0", "step_metal1", "step_metal2", "radar_ping", "radio_in", "armor_on", "armor_off"]:
 		sfx_map[n] = "res://assets/audio/%s.wav" % n
 	for k in sfx_map:
 		var res = load(sfx_map[k])

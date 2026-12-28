@@ -277,8 +277,6 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 			var cx := 3.3 + i * 1.13
 			b.prop(b.interior, "dining_chair_02", Vector3(cx, g, tz - 0.78), 0.0)
 			b.prop(b.interior, "dining_chair_02", Vector3(cx, g, tz + 0.78), 180.0)
-			b.cyl(b.interior, 0.13, 0.02, Vector3(cx, g + 0.8, tz - 0.25), m["white"])
-			b.cyl(b.interior, 0.04, 0.1, Vector3(cx + 0.25, g + 0.84, tz + 0.2), m["orange"], Vector3.ZERO, 8)
 	b.box(b.interior, Vector3(7.0, 0.95, 0.7), Vector3(5.6, g + 0.48, -11.2), m["steel"], true)
 	b.box(b.interior, Vector3(7.0, 0.05, 0.8), Vector3(5.6, g + 0.98, -11.2), m["white"])
 	for i in range(5):
@@ -290,6 +288,11 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 		for z in [-4.5, -8.6]:
 			_ceiling_light(b, m, Vector3(x, g + h - 0.05, z))
 	b.stations.append({"id": "canteen", "pos": Vector3(5.2, g, -10.4), "r": 2.0})
+	for tz in [-5.0, -8.4]: # every chair has a plate in front of it
+		for i in range(4):
+			for s: float in [-1.0, 1.0]:
+				var cx := 3.3 + i * 1.13
+				b.stations.append({"id": "seat", "kind": "sit", "pos": Vector3(cx, g, tz + s * 1.25), "r": 1.05, "place": Vector3(cx, g, tz + s * 0.65), "yaw": 180.0 if s > 0.0 else 0.0})
 
 	# food and equipment store
 	_shelf(b, m, Vector3(-4.6, g, -7.0), false, 8.0, 3)
@@ -303,6 +306,8 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	# medical room
 	_bed(b, m, Vector3(-9.2, g, -4.2), false, m["white"])
 	_bed(b, m, Vector3(-9.2, g, -7.2), false, m["white"])
+	for z in [-4.2, -7.2]:
+		b.stations.append({"id": "hq_bed", "kind": "lie", "pos": Vector3(-8.7, g, z), "r": 1.6, "place": Vector3(-9.2, g, z), "yaw": 0.0})
 	_bench(b, m, Vector3(-7.4, g, -11.3), true, 4.2, 5)
 	b.prop(b.interior, "medical_box", Vector3(-5.7, g + 0.95, -11.3), 0.0, 1.3)
 	b.box(b.interior, Vector3(0.04, 0.7, 0.22), Vector3(-5.13, g + 1.8, -6.0), m["red_cloth"])
@@ -379,8 +384,9 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	for i in range(4):
 		b.box(b.interior, Vector3(0.5, 1.9, 0.6), Vector3(3.4, u + 0.95, 8.8 + i * 0.68), Decor.mat("birch"), true)
 		b.box(b.interior, Vector3(0.5, 1.9, 0.6), Vector3(-3.6, u + 0.95, 8.8 + i * 0.68), Decor.mat("birch"), true)
-	b.stations.append({"id": "hq_bed", "pos": Vector3(7.4, u, 7.1), "r": 2.4})
-	b.stations.append({"id": "hq_bed", "pos": Vector3(0.4, u, 7.1), "r": 2.4})
+	for x in [8.8, 1.84]: # six beds in the two bedrooms
+		for i in range(3):
+			b.stations.append({"id": "hq_bed", "kind": "lie", "pos": Vector3(x - 0.7, u, 4.2 + i * 2.9), "r": 1.75, "place": Vector3(x, u, 4.2 + i * 2.9), "yaw": -90.0})
 	b.prop(b.interior, "mid_century_lounge_chair", Vector3(-5.0, u, 10.4), 200.0)
 
 	b.lamp(Vector3(5, g + 2.7, -6.5), Color(1.0, 0.93, 0.80), 1.5, 9.5)

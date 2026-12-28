@@ -712,7 +712,7 @@ func _do_sync() -> void:
 	_sync_busy = true
 	local_pose["is_sleeping"] = is_local_sleeping
 	# The look travels with the animation name, so friends see it without any change on the server.
-	local_pose["anim"] = str(local_pose.get("anim", "idle")).get_slice("|", 0) + "|" + Looks.pack(look)
+	local_pose["anim"] = str(local_pose.get("anim", "idle")).get_slice("|", 0) + "|" + Looks.pack(look) + ("|%d" % GameState.armor if GameState.armor != 0 else "")
 	if _radio_text != "":
 		local_pose["status_text"] = _radio_text
 	var body_dict: Dictionary = {

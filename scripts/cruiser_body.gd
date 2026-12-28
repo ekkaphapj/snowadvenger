@@ -551,9 +551,9 @@ static func _engine_room(c: SnowCruiser, p: Node3D, y: float) -> void:
 	Decor.extinguisher(p, Vector3(1.35, y, -2.45), "z-")
 
 static func _hall(c: SnowCruiser, p: Node3D, y: float) -> void:
-	for i in range(2):
-		Decor.suit_on_hook(p, Vector3(1.00 + i * 0.46, y + 1.98, 1.17), "z-", ["orange", "red"][i])
-	Decor.box(p, Vector3(1.0, 0.07, 0.04), Vector3(1.23, y + 2.03, 1.15), "wood")
+	c.suits = Armor.rack(p, Vector3(0.98, y, 0.93), 0.49, 28.0)
+	c._add_solid_box(1, 0.78, 2.35, 0.78, 1.30)
+	c._add_room_sign("ชุดเกราะ", Vector3(1.47, y + 2.16, 1.18), 180.0)
 	Decor.box(p, Vector3(1.5, 0.014, 1.5), Vector3(1.45, y + 0.012, 0.10), "dark") # mat
 	Decor.pic(p, "exit", Vector3(2.245, y + 2.22, 0.10), 0.52, "x-", "glow")
 	# gun cabinet with a rail of rifles

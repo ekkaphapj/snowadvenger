@@ -122,13 +122,14 @@ func _ready() -> void:
 	NetworkManager.driver_claim_result.connect(_on_driver_claim_result)
 	GameState.touch_interact_pressed.connect(_on_touch_exit_seat)
 	GameState.touch_flare_pressed.connect(_on_touch_flare)
+	GameState.armor_changed.connect(show_suits)
 	GameState.touch_lights_pressed.connect(_on_touch_lights)
 
 # ------------------------------------------------------------------ which vehicle
 # Each truck is built once below its own node and kept, so changing one's mind on the menu is instant.
 const PARTS := ["body", "door_pivot", "_interior_root", "_glass_root", "_glass_parts", "steering_wheel_node", "stove_fire_light", "_cockpit_display", "_radar_vp",
 	"wheels", "front_wheel_pivots", "spare_tire_meshes", "headlights", "cabin_lights", "beacon_light", "snow_spray_l", "snow_spray_r", "exhaust_particles",
-	"interior_doors", "interior_box_colliders", "interior_circle_colliders", "interior_interactables", "control", "_furnished", "_mat_hull"]
+	"interior_doors", "interior_box_colliders", "interior_circle_colliders", "interior_interactables", "control", "_furnished", "_mat_hull", "suits"]
 
 var kind: String = "polar"
 var plan: Dictionary = Vehicles.LIST["polar"]
@@ -136,6 +137,7 @@ var body: Node3D
 var busy: bool = false       # the inside of a vehicle is being built
 var _built: Dictionary = {}  # kind -> the parts named above
 var _may_furnish: bool = false
+var suits: Array[MeshInstance3D] = [] # armour on the rack; the ones in use are hidden
 
 func set_vehicle(k: String) -> void:
 	# Swaps the truck. Whoever is aboard has to get out first (see CrewManager.reset).
@@ -166,7 +168,7 @@ func set_vehicle(k: String) -> void:
 		await build_interior()
 
 func _build_body() -> void:
-	for n in ["_glass_parts", "wheels", "front_wheel_pivots", "spare_tire_meshes", "headlights", "cabin_lights", "interior_doors", "interior_box_colliders", "interior_circle_colliders", "interior_interactables"]:
+	for n in ["_glass_parts", "wheels", "front_wheel_pivots", "spare_tire_meshes", "headlights", "cabin_lights", "interior_doors", "interior_box_colliders", "interior_circle_colliders", "interior_interactables", "suits"]:
 		var empty: Array = get(n).duplicate() # keeps the element type
 		empty.clear()
 		set(n, empty)
@@ -208,13 +210,20 @@ func build_interior() -> void:
 		Scenery.merge_below(d["pivot"])
 		keep.append(d["pivot"])
 	keep.append_array(spare_tire_meshes)
+	keep.append_array(suits)
 	Scenery.merge_below(_interior_root, keep, "Rooms")
 	_furnished = true
 	_glass_ready = false
 	_update_spare_tire_visuals()
+	show_suits()
 	_update_interior_visibility()
 	await get_tree().process_frame
 	busy = false
+
+func show_suits() -> void:
+	var free := GameState.suits_free()
+	for i in range(suits.size()):
+		suits[i].visible = i < free
 
 func floor_y(deck: int) -> float:
 	return Vehicles.F if kind == "rover" else (DECK1_Y if deck == 1 else DECK2_Y)
@@ -384,6 +393,7 @@ func _register_stations() -> void:
 		# Deck 1 Stations
 		{"id": "door_button",     "deck": 1, "pos": Vector3(1.95, DECK1_Y + 0.8, 1.02),  "radius": 0.85},
 		{"id": "cruiser_door_in", "deck": 1, "pos": Vector3(2.0, DECK1_Y + 0.8, 0.10),   "radius": 2.1},
+		{"id": "armor",           "deck": 1, "pos": Vector3(1.40, DECK1_Y + 0.8, 0.85),  "radius": 1.0},
 		{"id": "gun_locker",      "deck": 1, "pos": Vector3(1.9, DECK1_Y + 0.8, -1.40),  "radius": 1.5},
 		{"id": "workbench",       "deck": 1, "pos": Vector3(0.9, DECK1_Y + 0.8, -3.70),  "radius": 2.4},
 		{"id": "galley",          "deck": 1, "pos": Vector3(-0.9, DECK1_Y + 0.8, 2.65),  "radius": 2.2},

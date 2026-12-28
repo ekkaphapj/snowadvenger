@@ -737,6 +737,11 @@ func _build_hud() -> void:
 	var mb := _music_button(13)
 	mb.position = Vector2(186, 14)
 	_hud_root.add_child(mb)
+	_armor_btn = _make_button("", Color(0.10, 0.36, 0.30, 0.9), 13)
+	_armor_btn.position = Vector2(300, 14)
+	_armor_btn.focus_mode = Control.FOCUS_NONE
+	_armor_btn.pressed.connect(func(): GameState.touch_armor_pressed.emit())
+	_hud_root.add_child(_armor_btn)
 	_mark_music()
 
 	# LIVE CO-OP CREW ROSTER HUD (Visible only in Multiplayer mode!)
@@ -1005,6 +1010,7 @@ func _mark_music() -> void:
 		b.text = ("เพลง: เปิด" if on else "เพลง: ปิด") + ("" if b == _music_btns[0] or GameState.is_mobile else "  [M]")
 
 var _music_btns: Array[Button] = []
+var _armor_btn: Button
 
 func _music_button(size: int) -> Button:
 	var b := _make_button("", Color(0.20, 0.26, 0.42, 0.9), size)
@@ -1139,6 +1145,9 @@ func _update_hud() -> void:
 		_vit_panel.pivot_offset = Vector2.ZERO
 
 	_door_btn.visible = GameState.cruiser_door_open and not GameState.mobile_controls_enabled and (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE or GameState.player_world_pos.distance_to(GameState.vehicle_pos) < 9.0)
+	var on_foot := GameState.player_mode != GameState.PlayerMode.DRIVING
+	_armor_btn.visible = not GameState.mobile_controls_enabled and on_foot and (GameState.armor != 0 or GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER)
+	_armor_btn.text = "ถอดชุดเกราะ  [X]" if GameState.armor == 1 else "ใส่ชุดเกราะ  [X]"
 	_carry_banner.visible = (GameState.carrying_type != "")
 	if _carry_banner.visible:
 		_lbl_carry.text = "ถือ %d/%d: %s%s" % [GameState.carried.size(), GameState.MAX_CARRY, GameState.carrying_label, "" if GameState.mobile_controls_enabled else "  •  [G] วางลงพื้น"]
@@ -1154,11 +1163,11 @@ func _update_hud() -> void:
 	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
 		_lbl_mode_title.text = "เดินในรถ " + str(Vehicles.of(GameState.vehicle)["name"])
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: เปิด-ปิดประตูรถ | T: สั่งงานทีม\n" + ("หน้าไปหลัง: ขับรถ/เรดาร์/ตู้ปืน/ครัว/เก็บของ/นอน" if GameState.vehicle == "rover" else "ชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/ควบคุม/นอน")
+		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: ประตูรถ | T: ทีม | X: ชุดเกราะ\n" + ("หน้าไปหลัง: ขับรถ/เรดาร์/ตู้ปืน/ครัว/เก็บของ/นอน" if GameState.vehicle == "rover" else "ชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/ควบคุม/นอน")
 	else:
 		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดิน | Shift: วิ่ง | E: โต้ตอบ/คุย/หยิบ | C: ประตูรถ | T: ทีม\nคลิกซ้าย: ยิง | Q: สลับปืน | R: บรรจุกระสุน | G: วางของ"
+		_lbl_controls_hint.text = "WASD: เดิน | Shift: วิ่ง | E: โต้ตอบ/คุย/หยิบ | C: ประตูรถ | T: ทีม\nคลิกซ้าย: ยิง | Q: สลับปืน | R: บรรจุกระสุน | G: วางของ | X: เกราะ"
 
 	if _avalanche_banner.visible:
 		_avalanche_banner.modulate.a = 0.7 + 0.3 * sin(Time.get_ticks_msec() * 0.015)

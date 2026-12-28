@@ -362,6 +362,26 @@ static func dress_hq(b: Building, g: float, u: float) -> void:
 	for i in range(9):
 		var q := 3.1 + (i % 5) * 0.95
 		cyl(p, 0.028, 0.15, Vector3(q, g + 0.86, -5.02 if i < 5 else -8.42), ["red", "green", "clay"][i % 3], Vector3.ZERO, 8, 0.016)
+	for tz in [-5.0, -8.4]: # a hot plate at every chair
+		for i in range(8):
+			var c := Vector3(3.3 + (i % 4) * 1.13, g + 0.79, tz + (0.27 if i < 4 else -0.27))
+			cyl(p, 0.135, 0.016, c + Vector3(0, 0.008, 0), "white", Vector3.ZERO, 18)
+			ball(p, Vector3(0.13, 0.075, 0.12), c + Vector3(-0.045, 0.03, 0), "plate") # rice
+			ball(p, Vector3(0.11, 0.045, 0.13), c + Vector3(0.05, 0.022, 0.01), ["orange", "clay", "yellow", "green"][posmod(i * 3 + int(tz), 4)]) # curry
+			for k in range(3):
+				ball(p, Vector3(0.03, 0.022, 0.03), c + Vector3(0.02 + k * 0.03, 0.048, -0.03 + 0.03 * (k % 2)), ["green", "red", "birch"][k])
+			cyl(p, 0.034, 0.10, c + Vector3(0.19, 0.05, 0.02), ["navy", "red", "white", "green"][i % 4], Vector3.ZERO, 12)
+		for x in [3.85, 6.1]: # a pot of soup and a basket of bread to share
+			cyl(p, 0.11, 0.11, Vector3(x, g + 0.845, tz), "steel", Vector3.ZERO, 16)
+			cyl(p, 0.10, 0.01, Vector3(x, g + 0.900, tz), "orange", Vector3.ZERO, 16)
+			cyl(p, 0.12, 0.06, Vector3(x + 0.95, g + 0.82, tz), "birch", Vector3.ZERO, 14, 0.14)
+			for k in range(4):
+				pill(p, 0.032, 0.13, Vector3(x + 0.89 + k * 0.04, g + 0.87, tz - 0.02 + 0.03 * (k % 2)), "tan", Vector3(90, 25 * k, 0))
+	for i in range(4): # trays on the serving counter
+		var c := Vector3(3.5 + i * 1.2, g + 1.02, -10.98)
+		box(p, Vector3(0.42, 0.03, 0.26), c, "steel")
+		for k in range(6):
+			ball(p, Vector3(0.10, 0.07, 0.09), c + Vector3(-0.13 + (k % 3) * 0.13, 0.04, -0.055 + 0.11 * (k / 3)), ["orange", "clay", "green", "tan"][i])
 	for z in [-5.0, -8.4]:
 		box(p, Vector3(0.15, 0.10, 0.10), Vector3(6.65, g + 0.84, z), "white")
 		ball(p, Vector3(0.36, 0.13, 0.36), Vector3(4.05, g + 0.84, z), "wood")

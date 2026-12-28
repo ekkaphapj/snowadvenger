@@ -28,6 +28,8 @@ signal player_down(reason: String)       # shared game: out for a few seconds, t
 signal respawn_now
 signal woke_up(words: String)
 signal music_changed(on: bool)
+signal armor_changed()                 # a suit was put on, taken off or hung back
+signal touch_armor_pressed
 signal vehicle_chosen(kind: String)
 signal touch_door_pressed
 signal touch_team_pressed
@@ -75,6 +77,8 @@ var is_aiming: bool = false
 var sights_on_target: bool = false
 var look_speed: float = 1.0              # camera speed chosen in the menu
 var objective: String = ""               # one line about the mission being followed
+var armor: int = 0                     # the player's armour suit: 0 on the rack, 1 worn, 2 folded on the back
+var armor_others: int = 0              # suits worn by companions and other players
 var creatures_killed: int = 0
 var crew_lost: int = 0
 var npc_driving: bool = false
@@ -273,6 +277,9 @@ func start_new_expedition() -> void:
 	locker_ammo = {"9mm": 24, "12g": 0, "308": 0, "556": 0}
 	locker_weapons.append({"id": "pistol", "mag": 12})
 	armory = {"pistol": 3, "shotgun": 2, "rifle": 2, "carbine": 2}
+	armor = 0
+	armor_others = 0
+	armor_changed.emit()
 	fire_held = false
 	is_aiming = false
 	creatures_killed = 0
@@ -312,6 +319,14 @@ func start_new_expedition() -> void:
 	set_player_mode(PlayerMode.ON_FOOT_OUTSIDE)
 	set_phase(Phase.PLAYING)
 	notify("อรุณสวัสดิ์! เดินลงไปชั้น 1 ชวนเพื่อนร่วมทีม หยิบอาวุธ แล้วขนเสบียงขึ้นรถไป Station Omega", "info")
+
+func suits_free() -> int:
+	return maxi(0, Armor.COUNT - armor_others - (1 if armor != 0 else 0))
+
+func set_armor(state: int) -> void:
+	if armor != state:
+		armor = state
+		armor_changed.emit()
 
 func notify(text: String, kind: String = "info") -> void:
 	notification_added.emit(text, kind)
@@ -496,7 +511,9 @@ func update_survival(delta: float) -> void:
 			felt_temp = outside_temp
 
 	# 1. WARMTH
-	if felt_temp < 4.0:
+	if felt_temp < 4.0 and armor == 1:
+		pass # heated from the inside
+	elif felt_temp < 4.0:
 		var chill_rate := clampf((4.0 - felt_temp) * 0.14, 0.35, 5.5)
 		crew_warmth = maxf(0.0, crew_warmth - chill_rate * delta)
 	elif felt_temp > 10.0:
@@ -510,7 +527,7 @@ func update_survival(delta: float) -> void:
 		if near_alpha:
 			energy_drain = 0.85
 		else:
-			energy_drain = 1.3 + storm_intensity * 2.6
+			energy_drain = 1.3 + (0.0 if armor == 1 else storm_intensity * 2.6)
 	elif is_in_abandoned_station or in_ruin:
 		energy_drain = 0.55 if not in_ruin else 0.30
 	elif in_hq:
@@ -523,10 +540,14 @@ func update_survival(delta: float) -> void:
 
 	if crew_hunger < 20.0:
 		energy_drain *= 1.55
+	if armor == 1: # heavy to carry
+		energy_drain *= Armor.TIRING
 	crew_stamina = maxf(0.0, crew_stamina - energy_drain * delta)
 
 	# 3. HUNGER (Must cook & eat hot meals in the Snow Cruiser's Galley/Dining room!)
 	var hunger_drain := 0.28 if outdoors_exposed else (0.20 if vehicle_pos.z < -30.0 else 0.08)
+	if armor == 1:
+		hunger_drain *= Armor.HUNGRY
 	crew_hunger = maxf(0.0, crew_hunger - hunger_drain * delta)
 
 	# Proactive helpful alerts
@@ -562,7 +583,9 @@ func update_survival(delta: float) -> void:
 	if crew_health <= 0.0 and _hurt_recent > 0.0:
 		trigger_game_over("คุณถูก%sทำร้ายจนเสียชีวิต (พกปืนและชวนเพื่อนไปด้วยจะปลอดภัยกว่า)" % hurt_by)
 	elif crew_health <= 0.0:
-		if crew_stamina <= 1.0 and outdoors_exposed:
+		if crew_stamina <= 1.0 and outdoors_exposed and armor == 1:
+			trigger_game_over("คุณหมดแรงกลางหิมะ ชุดเกราะกันหนาวได้ แต่ใส่นาน ๆ แล้วเหนื่อยไว ต้องกลับไปพักที่รถ")
+		elif crew_stamina <= 1.0 and outdoors_exposed:
 			trigger_game_over("คุณอยู่ด้านนอกรถนานเกินไปจนพลังงานหมดและหนาวแข็งเสียชีวิตกลางหิมะ!")
 		elif crew_stamina <= 1.0:
 			trigger_game_over("ร่างกายอ่อนเพลียหมดแรงจนเสียชีวิต (ควรนอนพักในห้องนอนเป็นระยะ)")
@@ -729,6 +752,9 @@ func sleep_in_quarters() -> bool:
 func hurt(amount: float, by: String) -> void:
 	if phase != Phase.PLAYING or down_for > 0.0:
 		return
+	if armor == 1:
+		amount *= Armor.TOUGH
+		AudioManager.play_sfx("impact", -10.0, 1.7)
 	hurt_by = by
 	_hurt_recent = 6.0
 	crew_health = maxf(0.0, crew_health - amount)

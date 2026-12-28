@@ -75,3 +75,10 @@ save('claw_metal',x,22050,.8)
 # two bleeps for the radar, a squelch for the radio
 t=T(.34); save('radar_ping',np.sin(2*np.pi*1180*t)*np.exp(-t*16)+.4*np.sin(2*np.pi*1770*t)*np.exp(-t*22),22050,.7)
 t=T(.22); save('radio_in',f(N(len(t)),700,3200)*np.where(t<.13,1,.2)*np.exp(-t*6)+.5*np.sin(2*np.pi*1450*t)*(t>.14)*np.exp(-(t-.14)*40),22050,.6)
+# the armour suit: clamps, then a rising (or falling) servo
+for n,up in (('armor_on',1),('armor_off',0)):
+    t=T(1.05); u=t/1.05; fr=260+520*(u if up else 1-u); w=np.sin(2*np.pi*np.cumsum(fr)/R)+.5*np.sin(4*np.pi*np.cumsum(fr)/R)
+    x=.16*w*np.interp(u,(0,.12,.7,1),(0,1,.8,0))+.10*f(N(len(t)),1800,5000)*np.interp(u,(0,.3,.8,1),(0,1,.5,0))
+    for at in ((.05,.42,.86) if up else (.02,.30,.55)):
+        q=np.clip(t-at,0,None); x+=(t>=at)*(.9*f(N(len(t)),400,4200)*np.exp(-q*70)+.5*np.sin(2*np.pi*190*q)*np.exp(-q*38))
+    save(n,x,22050,.75)

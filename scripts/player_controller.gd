@@ -54,6 +54,8 @@ func _ready() -> void:
 	GameState.touch_team_pressed.connect(func():
 		if crew: crew.team_menu())
 	GameState.touch_reload_pressed.connect(reload)
+	GameState.touch_armor_pressed.connect(toggle_armor)
+	GameState.armor_changed.connect(func(): Armor.dress(human_model, NetworkManager.look["g"], GameState.armor == 1))
 	GameState.touch_drop_pressed.connect(drop_carried)
 	GameState.touch_weapon_pressed.connect(GameState.next_weapon)
 
@@ -67,6 +69,8 @@ func rebuild_look() -> void:
 	human_model.rotation.y = PI # the people face +z, the player walks towards -z
 	body_root.add_child(human_model)
 	anim_player = Looks.add_animations(human_model, look["g"])
+	if GameState.armor == 1:
+		Armor.dress(human_model, look["g"], true)
 	_anim_idle = "idle"
 	_anim_walk = "walk"
 	_anim_run = "run"
@@ -190,6 +194,7 @@ func wake_in_bedroom() -> void:
 	var x := 7.15 if str(NetworkManager.look.get("g", "m")) == "m" else 0.15
 	var at := world_ref.hq.global_position + Vector3(x, 3.7, 4.2 + 2.9 * (randi() % 3))
 	at.y = world_ref.get_floor_height_for_player(at)
+	_end_act()
 	global_position = at
 	GameState.player_world_pos = at
 	yaw = PI * 0.5
@@ -313,6 +318,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if slot < GameState.loadout.size():
 					GameState.weapon_slot = -1 if GameState.weapon_slot == slot else slot
 					AudioManager.play_sfx("click")
+			KEY_X: toggle_armor()
 			KEY_G: drop_carried()
 
 	if event.is_action_pressed("toggle_view"):
@@ -354,6 +360,11 @@ func _process(delta: float) -> void:
 		)
 
 	_show_carried()
+	if not _act.is_empty():
+		GameState.consume_touch_look()
+		_process_act(delta)
+		_publish_pose()
+		return
 	_update_weapon(delta)
 
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
@@ -371,9 +382,11 @@ func _process(delta: float) -> void:
 		_process_cruiser_interior_walk(delta)
 		_scan_interior_interactables()
 
-	# Publish live player pose for Cloudflare D1 Co-op Multiplayer!
+	_publish_pose()
+
+func _publish_pose() -> void:
 	if NetworkManager.is_multiplayer:
-		var anim_key := "idle"
+		var anim_key := str(_act.get("kind", "idle"))
 		if _current_anim == _anim_run and _anim_run != "":
 			anim_key = "run"
 		elif _current_anim == _anim_walk and _anim_walk != "":
@@ -404,6 +417,103 @@ func toggle_cruiser_door() -> void:
 	cruiser_ref.toggle_door()
 
 # ------------------------------------------------------------------ weapons
+func toggle_armor() -> void:
+	# On and off at the rack in the truck; outside it can be folded onto the back and put on again.
+	if GameState.phase != GameState.Phase.PLAYING or GameState.down_for > 0.0 or not _act.is_empty():
+		return
+	if GameState.player_mode == GameState.PlayerMode.DRIVING:
+		GameState.notify("ลุกจากที่นั่งคนขับก่อน จึงใส่หรือถอดชุดเกราะได้", "warn")
+		return
+	var aboard := GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER
+	match GameState.armor:
+		1:
+			GameState.set_armor(0 if aboard else 2)
+			AudioManager.play_sfx("armor_off")
+			GameState.notify("ถอดชุดเกราะเก็บเข้าราวแล้ว" if aboard else "ถอดชุดเกราะพับสะพายหลังไว้ กดใส่ได้อีกเมื่อต้องการ", "info")
+		2:
+			GameState.set_armor(1)
+			AudioManager.play_sfx("armor_on")
+			GameState.notify("ใส่ชุดเกราะแล้ว", "good")
+		_:
+			if not aboard:
+				GameState.notify("ชุดเกราะอยู่ในรถ ขึ้นไปใส่ในรถก่อน", "warn")
+			elif GameState.suits_free() <= 0:
+				GameState.notify("ชุดเกราะมีคนใส่ครบ 3 ชุดแล้ว", "warn")
+			else:
+				GameState.set_armor(1)
+				AudioManager.play_sfx("armor_on")
+				GameState.notify("ใส่ชุดเกราะแล้ว! ไม่หนาว วิ่งไว ทนขึ้น แต่จะเหนื่อยและหิวไวกว่าเดิม", "good")
+
+# ------------------------------------------------------------------ sitting down to eat, lying down to sleep
+const LYING := Transform3D(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(0, 0.84, 0.85)) # flat on the back, relative to someone facing +z
+var _act: Dictionary = {} # kind, at, yaw, back (where to stand up), t
+
+func _begin_act(s: Dictionary) -> void:
+	_act = {"kind": s["kind"], "at": world_ref.hq.global_position + s["place"], "yaw": deg_to_rad(s["yaw"]) + PI, "back": global_position, "look": yaw, "t": 0.0, "done": 0}
+	GameState.weapon_slot = -1
+	_apply_interact_prompt({})
+	body_root.visible = true
+	carried_root.visible = false
+	global_position = _act["at"]
+	yaw = _act["yaw"]
+	body_root.rotation = Vector3(0, yaw, 0)
+	var lie: bool = _act["kind"] == "lie"
+	human_model.transform = Transform3D(Basis(Vector3.UP, PI)) * (LYING if lie else Transform3D.IDENTITY)
+	_current_anim = "idle" if lie else "sit"
+	anim_player.play(_current_anim, 0.2)
+	anim_player.speed_scale = 0.3 if lie else 1.0
+
+func _end_act() -> void:
+	if _act.is_empty():
+		return
+	global_position = _act["back"]
+	yaw = _act["look"]
+	_act = {}
+	human_model.transform = Transform3D(Basis(Vector3.UP, PI))
+	carried_root.visible = true
+	_current_anim = ""
+	_update_visibility()
+
+func _process_act(delta: float) -> void:
+	var a := _act
+	a["t"] += delta
+	var t: float = a["t"]
+	var lie: bool = a["kind"] == "lie"
+	if GameState.down_for > 0.0 or GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		_end_act()
+		return
+	var face := Vector3(-sin(a["yaw"]), 0, -cos(a["yaw"])) # the way a seated person looks; a sleeper's feet point there too
+	var side := Vector3(-face.z, 0, face.x)
+	var focus: Vector3 = a["at"] + Vector3(0, 1.0, 0)
+	var eye := focus + (face * 1.9 + side * 0.5 + Vector3(0, 1.25, 0) if lie else face * 1.7 + side * 1.0 + Vector3(0, 0.75, 0))
+	eye = focus.lerp(eye, clampf(world_ref.trace(focus, eye) - 0.06, 0.2, 1.0))
+	camera.current = true
+	camera.global_position = camera.global_position.lerp(eye, minf(1.0, delta * 7.0))
+	camera.look_at(focus, Vector3.UP)
+	GameState.player_world_pos = global_position
+	if lie:
+		if a["done"] == 0 and t > 1.2:
+			a["done"] = 1
+			var f := GameState.fuel # the building has its own heating
+			GameState.fuel = maxf(f, 20.0)
+			GameState.sleep_in_quarters()
+			GameState.crew_stamina = 100.0
+			GameState.fuel = f
+		if t > 3.0:
+			_end_act()
+	else:
+		# Spoon by spoon; walking away early leaves the rest on the plate.
+		GameState.crew_hunger = minf(100.0, GameState.crew_hunger + delta * 28.0)
+		GameState.crew_warmth = minf(100.0, GameState.crew_warmth + delta * 12.0)
+		GameState.crew_stamina = minf(100.0, GameState.crew_stamina + delta * 7.0)
+		if t > 0.6 + 1.4 * a["done"]:
+			a["done"] += 1
+			AudioManager.play_sfx("eat", -4.0, 1.0 + 0.06 * a["done"])
+		if (t > 3.6 and GameState.crew_hunger >= 99.5) or (t > 0.8 and _get_walk_input().length() > 0.4):
+			if GameState.crew_hunger >= 99.5:
+				GameState.notify("อิ่มแล้ว! พร้อมออกเดินทาง", "good")
+			_end_act()
+
 func _can_fight() -> bool:
 	return GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and not GameState.ui_modal
 
@@ -659,16 +769,17 @@ func _update_human_animation(moving: bool, sprinting: bool) -> void:
 		anim_player.play(target, 0.18)
 		_current_anim = target
 	# Steps keep up with the ground
-	anim_player.speed_scale = 1.0 if not moving else (1.8 if sprinting else (1.12 if jog else 2.1))
+	anim_player.speed_scale = 1.0 if not moving else (1.8 if sprinting else (1.12 if jog else 2.1)) * (1.18 if GameState.armor == 1 else 1.0)
 
 func _process_outside_walk(delta: float) -> void:
 	camera.current = true
 	var inp := _get_walk_input()
 	var sprinting := (Input.is_action_pressed("low_gear") or GameState.touch_sprint_or_low_gear) and GameState.carrying_type == "" and GameState.crew_stamina > 12.0
 	var fatigue_mul := 0.58 if GameState.crew_stamina < 18.0 else 1.0
-	var speed := (5.8 if sprinting else 3.6) * (0.82 if GameState.carrying_type != "" else 1.0) * fatigue_mul
+	var suit := Armor.FAST if GameState.armor == 1 else 1.0
+	var speed := (5.8 if sprinting else 3.6) * suit * (0.82 if GameState.carrying_type != "" else 1.0) * fatigue_mul
 	if sprinting and inp.length() > 0.1:
-		GameState.crew_stamina = maxf(0.0, GameState.crew_stamina - 3.5 * delta)
+		GameState.crew_stamina = maxf(0.0, GameState.crew_stamina - 3.5 * (Armor.TIRING if GameState.armor == 1 else 1.0) * delta)
 
 	var fwd_vec := Vector3(-sin(yaw), 0.0, -cos(yaw))
 	var right_vec := Vector3(cos(yaw), 0.0, -sin(yaw))
@@ -894,12 +1005,21 @@ func _scan_outside_interactables() -> void:
 	var bd := world_ref.building_at(global_position, 1.0)
 	if bd:
 		var o := bd.global_position
+		var near: Dictionary = {}
+		var near_d := 999.0
 		for s in bd.stations:
-			var at: Vector3 = o + s["pos"] + Vector3(0, 1.0, 0)
-			var d := p.distance_to(at)
-			if d < float(s["r"]) and d < best_d + 0.6:
-				best_d = d
-				best = _station_prompt(s["id"])
+			var d := p.distance_to(o + s["pos"] + Vector3(0, 1.0, 0))
+			if d < float(s["r"]) and d < near_d:
+				if s["id"] == "seat" and bd.taken(s["place"]):
+					continue
+				near_d = d
+				near = s
+		if not near.is_empty() and near_d < best_d + 0.6:
+			best_d = near_d
+			best = _station_prompt(near["id"])
+			best["station"] = near
+			if near["id"] == "hq_bed" and bd.taken(near["place"]):
+				best = {"kind": "none", "prompt": "เตียงนี้มีคนนอนอยู่", "sub": "ไปเตียงอื่นที่ว่างได้"}
 		for l in bd.loot:
 			if l["taken"]:
 				continue
@@ -1037,6 +1157,9 @@ func _scan_interior_interactables() -> void:
 				"workbench":
 					pr = "[E] ซ่อมบำรุงรถด้วยอะไหล่ (เหลือ %d ชุด)" % GameState.spare_parts
 					sub = "เครื่องยนต์ %.0f%% | ตัวถัง %.0f%% | ยางล้อ %.0f%%" % [GameState.engine_integrity, GameState.hull_integrity, GameState.tire_integrity]
+				"armor":
+					pr = "[E] ราวชุดเกราะ (ว่าง %d/%d ชุด)" % [GameState.suits_free(), Armor.COUNT]
+					sub = "ไม่หนาว วิ่งไว ทนขึ้น แต่เหนื่อยและหิวไว" + ("" if GameState.mobile_controls_enabled else "  •  กด [X] ใส่/ถอดได้ทุกที่ในรถ")
 				"gun_locker":
 					pr = "[E] เปิดตู้ปืน (%d กระบอก)" % GameState.locker_weapons.size()
 					sub = _loadout_text()
@@ -1053,11 +1176,12 @@ func _scan_interior_interactables() -> void:
 
 func _station_prompt(id: String) -> Dictionary:
 	match id:
+		"seat": return {"kind": "hq", "id": id, "prompt": "[E] นั่งกินข้าว", "sub": "ข้าวร้อน ๆ ฟรี! อิ่มเต็มและอุ่นขึ้น"}
 		"canteen": return {"kind": "hq", "id": id, "prompt": "[E] กินข้าวร้อน ๆ ที่โรงอาหาร", "sub": "ฟรี! อิ่มเต็ม อุ่นขึ้น ก่อนออกเดินทาง"}
 		"supply": return {"kind": "hq", "id": id, "prompt": "[E] หยิบลังอาหาร (+3 ชุด)", "sub": "ห้องเก็บเสบียง — ขนไปไว้ในรถ"}
 		"clinic": return {"kind": "hq", "id": id, "prompt": "[E] ทำแผลและตรวจร่างกาย", "sub": "ห้องพยาบาล — สุขภาพเต็ม 100%"}
 		"armory": return {"kind": "hq", "id": id, "prompt": "[E] เลือกปืนและกระสุน", "sub": "ห้องเก็บอาวุธ — " + _loadout_text()}
-	return {"kind": "hq", "id": id, "prompt": "[E] นอนพักที่ศูนย์วิจัย", "sub": "ฟื้นแรงเต็มที่ก่อนออกเดินทาง"}
+	return {"kind": "hq", "id": id, "prompt": "[E] นอนพักบนเตียง", "sub": "นอน 3 ชั่วโมง ตื่นมาแรงเต็ม"}
 
 func _use_station(id: String) -> void:
 	match id:
@@ -1075,11 +1199,8 @@ func _use_station(id: String) -> void:
 			GameState.notify("ตรวจร่างกายเรียบร้อย สุขภาพเต็ม 100%", "good")
 		"armory":
 			armory_menu()
-		_:
-			var f := GameState.fuel # the building has its own heating
-			GameState.fuel = maxf(f, 20.0)
-			GameState.sleep_in_quarters()
-			GameState.fuel = f
+		"seat", "hq_bed":
+			_begin_act(_current_interact["station"])
 
 func _apply_interact_prompt(best: Dictionary) -> void:
 	_current_interact = best
@@ -1137,6 +1258,8 @@ func _trigger_current_interact() -> void:
 			AudioManager.play_sfx("click")
 			cruiser_local_pos = cruiser_ref.get_interior_entry_local_pos()
 			yaw = PI * 0.5
+			if GameState.armor == 2:
+				GameState.set_armor(0)
 			GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
 			GameState.notify("ขึ้นมาในรถแล้ว! เดินไปหน้ารถเพื่อขับ หรือไปที่จอเรดาร์หลังคนขับ" if cruiser_ref.kind == "rover" else "ขึ้นมาในรถ 2 ชั้นแล้ว! กด E เปิดประตูห้องต่างๆ หรือเดินขึ้นบันไดไปชั้น 2 เพื่อขับรถ", "info")
 		"interior_door":
@@ -1197,6 +1320,8 @@ func _trigger_current_interact() -> void:
 					GameState.repair_smart()
 				"spare_tire":
 					GameState.swap_spare_tire()
+				"armor":
+					crew.armor_menu(self)
 				"gun_locker":
 					if GameState.carrying_type.get_slice(":", 0) in ["weapon", "ammo"]:
 						GameState.deposit_carried_supply()
