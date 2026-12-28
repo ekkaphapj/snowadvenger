@@ -11,12 +11,13 @@ const SMALLEST := 0.5
 var _full: float = 1.0     # scale that fits this screen's pixel budget
 var _time: float = 0.0
 var _frames: int = 0
-var _good_windows: int = 0
 var _trial_ms: float = 0.0 # frame time before the last reduction, while its effect is being checked
 var _undo_scale: float = 1.0
 var _undo_msaa: int = 0
 var _locked: bool = false  # lowering the resolution does not help here (e.g. a phone capped at 30 fps)
-var _may_raise: bool = true
+var _retry: float = 24.0    # seconds of smooth play before a sharper picture is tried again
+var _smooth: float = 0.0
+var _raised: bool = false
 var _settle: float = 1.0
 var _started: bool = false
 
@@ -28,7 +29,7 @@ func _ready() -> void:
 func _fit_screen() -> void:
 	# Phone screens have three device pixels per point: far more than the 3D view needs.
 	var px := float(get_window().size.x) * float(get_window().size.y)
-	var budget := 1.2e6 if GameState.is_mobile else (2.3e6 if GameState.is_web else 4.2e6)
+	var budget := 1.75e6 if GameState.is_mobile else (3.4e6 if GameState.is_web else 5.0e6)
 	# Never exactly 1 on phones: Godot uses other shaders for an unscaled view, and switching
 	# between the two during play would mean preparing all of them again.
 	var most := 0.85 if GameState.is_mobile else 1.0
@@ -36,17 +37,31 @@ func _fit_screen() -> void:
 	if not _started:
 		return
 	_set_scale(_full)
+	get_viewport().msaa_3d = _best_msaa() as Viewport.MSAA
 	_trial_ms = 0.0
 	_locked = false
-	_may_raise = true
+	_smooth = 0.0
+	_retry = 24.0
+
+func _best_msaa() -> int:
+	return Viewport.MSAA_2X if GameState.is_mobile else Viewport.MSAA_4X
 
 func start() -> void:
 	_started = true
 	_fit_screen()
 
+func ready_to_judge() -> void:
+	_settle = 2.0
+
+func settle(sec: float) -> void:
+	# The world is still loading or has just changed completely: slow frames now say nothing about this device.
+	_settle = maxf(_settle, sec)
+	_time = 0.0
+	_frames = 0
+
 func _set_scale(s: float) -> void:
 	get_viewport().scaling_3d_scale = s
-	_settle = 0.6
+	_settle = maxf(_settle, 0.6)
 
 func _process(delta: float) -> void:
 	if not _started:
@@ -54,7 +69,7 @@ func _process(delta: float) -> void:
 	if delta > 0.25: # tab in the background, or loading
 		_time = 0.0
 		_frames = 0
-		_settle = 0.6
+		_settle = maxf(_settle, 0.6)
 		return
 	if _settle > 0.0:
 		_settle -= delta
@@ -80,7 +95,10 @@ func _judge(ms: float) -> void:
 			_locked = true
 			return
 	if ms > SLOW_MS:
-		_good_windows = 0
+		_smooth = 0.0
+		if _raised: # that was too much after all
+			_retry *= 3.0
+		_raised = false
 		if _locked:
 			return
 		if vp.msaa_3d == Viewport.MSAA_DISABLED and vp.scaling_3d_scale <= SMALLEST + 0.01:
@@ -88,14 +106,19 @@ func _judge(ms: float) -> void:
 		_trial_ms = ms
 		_undo_scale = vp.scaling_3d_scale
 		_undo_msaa = vp.msaa_3d
-		_may_raise = false # it was too much once; do not swing back and forth
 		if vp.msaa_3d != Viewport.MSAA_DISABLED:
-			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.msaa_3d = (Viewport.MSAA_2X if vp.msaa_3d == Viewport.MSAA_4X else Viewport.MSAA_DISABLED) as Viewport.MSAA
 			_settle = 0.6
 		else:
 			_set_scale(maxf(SMALLEST, vp.scaling_3d_scale * (0.72 if ms > 33.0 else 0.85)))
-	elif ms < FAST_MS and _may_raise and vp.scaling_3d_scale < _full - 0.01:
-		_good_windows += 1
-		if _good_windows >= 5:
-			_good_windows = 0
-			_set_scale(minf(_full, vp.scaling_3d_scale * 1.1))
+	elif ms < FAST_MS and (vp.scaling_3d_scale < _full - 0.01 or vp.msaa_3d < _best_msaa()):
+		_smooth += WINDOW_SEC
+		if _smooth >= _retry:
+			_smooth = 0.0
+			_raised = true
+			_locked = false
+			if vp.scaling_3d_scale < _full - 0.01:
+				_set_scale(minf(_full, vp.scaling_3d_scale * 1.18))
+			else:
+				vp.msaa_3d = (vp.msaa_3d + 1) as Viewport.MSAA
+				_settle = 0.6

@@ -43,7 +43,7 @@ func _ready() -> void:
 	await _boot_stage(3)
 	cruiser.reset_to_start(Vector3(0.0, world.get_terrain_height(0.0, 0.0), 0.0))
 	await _boot_stage(4)
-	var governor := QualityGovernor.new()
+	governor = QualityGovernor.new()
 	add_child(governor) # first: the shaders depend on whether the 3D view is scaled
 	get_viewport().disable_3d = false
 	# The first picture takes the longest: draw it while the loading page still covers the screen.
@@ -51,7 +51,10 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await _boot_stage(5)
 	governor.start()
+	governor.settle(3600.0) # judged once everything is loaded, see _warm_up_rest()
 	_load_rest()
+
+var governor: QualityGovernor
 
 func _load_rest() -> void:
 	# People, animals, buildings and far terrain: downloaded and built while the menu is on screen.
@@ -164,6 +167,14 @@ func _warm_up_rest() -> void:
 		for mi in d.find_children("*", "MeshInstance3D", true, false):
 			mi.visible = true # everyday clothes and suits alike
 		cast.add_child(d)
+	# Only the hidden camera sees the stand-ins, in case play has already begun.
+	const BACKSTAGE := 1 << 18
+	for r in [samples, cast]:
+		for v in r.find_children("*", "VisualInstance3D", true, false):
+			if not v is Light3D:
+				v.layers = BACKSTAGE
+	for c: Camera3D in [player.camera, cruiser.camera]:
+		c.cull_mask &= ~BACKSTAGE
 	var hq := world.hq.global_position
 	var ruin := world.ruins[0].global_position
 	var pass_x := world.get_corridor_center_x(-1400.0)
@@ -210,6 +221,7 @@ func _warm_up_rest() -> void:
 		await RenderingServer.frame_post_draw
 	cruiser.warm_up_interior = false
 	world.warm_up_building = null
+	governor.ready_to_judge()
 	cast.queue_free()
 	samples.queue_free()
 	vp.queue_free()
@@ -225,6 +237,8 @@ func _reset_entities_to_alpha() -> void:
 	player.reset_to_station_alpha()
 
 func _on_phase_changed(new_phase: int) -> void:
+	if new_phase == GameState.Phase.PLAYING:
+		governor.settle(4.0)
 	if new_phase == GameState.Phase.PLAYING and GameState.distance_traveled < 1.0 and not NetworkManager.is_multiplayer:
 		world.reset_world()
 		_reset_entities_to_alpha()

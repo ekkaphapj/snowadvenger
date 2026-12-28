@@ -4,13 +4,15 @@ import numpy as np, math, random, json, sys
 R='/home/claude/snowadvenger/assets/'
 S=2
 W,H=2048,1024
+HD=Image.new('RGBA',(W*2,H*2),(0,0,0,0))   # assets/life/decor_hd.webp, for computers
 A=Image.new('RGBA',(W*S//2*1,H*S//2*1),(0,0,0,0))   # drawn at full size, tiles are drawn at 2x and reduced
 rects={}
+import os; HERE=os.path.dirname(os.path.abspath(__file__))+'/'
 rnd=random.Random(4); nr=np.random.RandomState(4)
 def F(s,b=True): return ImageFont.truetype(R+'fonts/ui_%s.ttf'%('bold' if b else 'regular'),int(s*2))
 def tile(name,x,y,w,h,fn,alpha=False):
     im=Image.new('RGBA',(w*2,h*2),(0,0,0,0) if alpha else (255,255,255,255)); d=ImageDraw.Draw(im)
-    fn(im,d,w*2,h*2); im=im.resize((w,h),Image.LANCZOS); A.paste(im,(x,y)); rects[name]=[x,y,w,h]
+    fn(im,d,w*2,h*2); HD.paste(im,(x*2,y*2)); im=im.resize((w,h),Image.LANCZOS); A.paste(im,(x,y)); rects[name]=[x,y,w,h]
 def noise(w,h,o=5):
     a=np.zeros((h,w),np.float32); f=1
     for i in range(o):
@@ -29,13 +31,17 @@ def antarctica(cx,cy,r):
         p.append((cx+q*math.cos(a)*1.15,cy+q*math.sin(a)))
     return p
 def m_map(im,d,w,h):
-    paper(im,(176,205,220)); 
-    for i in range(1,12): d.line([(w*i/12,0),(w*i/12,h)],fill=(150,185,205),width=2); d.line([(0,h*i/12),(w,h*i/12)],fill=(150,185,205),width=2)
-    for k,c in ((1.0,(238,243,246)),(0.8,(226,236,242)),(0.55,(212,226,236)),(0.3,(198,216,230))): d.polygon(antarctica(w*.5,h*.54,h*.38*k),fill=c,outline=(120,150,170))
-    pts=[(w*.30,h*.70),(w*.38,h*.62),(w*.44,h*.50),(w*.53,h*.46),(w*.60,h*.36),(w*.69,h*.34)]
-    d.line(pts,fill=(205,40,30),width=8,joint='curve')
-    for p,n in zip(pts,("ALPHA","BRAVO","CHARLIE","DELTA","ZERO","OMEGA")): d.ellipse([p[0]-11,p[1]-11,p[0]+11,p[1]+11],fill=(205,40,30)); d.text((p[0]+16,p[1]-20),n,font=F(12),fill=(30,40,60))
-    d.rectangle([0,0,w,h*.10],fill=(24,52,84)); ctext(d,w,h*.018,"แผนที่เส้นทางสำรวจ ALPHA - OMEGA",F(16),(240,240,230))
+    n=noise(w,h,7); yy,xx=np.mgrid[0:h,0:w]; mk=Image.new('L',(w,h)); ImageDraw.Draw(mk).polygon(antarctica(w*.5,h*.56,h*.40),fill=255); soft=np.asarray(mk.filter(ImageFilter.GaussianBlur(26)))/255.; k=np.asarray(mk)/255.
+    e=np.clip(soft*1.5-.3,0,1)*(.55+.6*n); gy,gx=np.gradient(np.asarray(Image.fromarray(np.uint8(e*255)).filter(ImageFilter.GaussianBlur(1.6))).astype(float)); sh=np.clip(1+(gx+gy)*.05,.72,1.25)
+    land=np.array((226,236,240))*(sh[...,None]); sea=np.array((132,176,200))*(.80+.30*soft+.05*n)[...,None]; g=sea*(1-k[...,None])+land*k[...,None]
+    for lv in np.arange(.15,1.1,.09): c=np.abs(e-lv)<.0035; g[c&(k>0)]=(150,176,192)
+    im.paste(Image.fromarray(np.uint8(np.clip(g,0,255))).convert('RGBA')); d=ImageDraw.Draw(im); d.line(antarctica(w*.5,h*.56,h*.40)+antarctica(w*.5,h*.56,h*.40)[:1],fill=(70,104,130),width=2)
+    for i in range(1,12): d.line([(w*i/12,h*.1),(w*i/12,h)],fill=(104,146,172),width=1); d.line([(0,h*i/12),(w,h*i/12)],fill=(104,146,172),width=1)
+    pts=[(w*.29,h*.72),(w*.37,h*.64),(w*.43,h*.52),(w*.53,h*.48),(w*.60,h*.38),(w*.69,h*.36)]; d.line(pts,fill=(255,255,255),width=9,joint='curve'); d.line(pts,fill=(206,44,30),width=5,joint='curve')
+    for p,t in zip(pts,("ALPHA","BRAVO","CHARLIE","DELTA","ZERO","OMEGA")): d.ellipse([p[0]-8,p[1]-8,p[0]+8,p[1]+8],fill=(206,44,30),outline=(255,255,255),width=2); d.text((p[0]+13,p[1]-13),t,font=F(8.5),fill=(24,40,62),stroke_width=2,stroke_fill=(240,246,248))
+    cx,cy,r=w*.10,h*.84,h*.10; d.ellipse([cx-r,cy-r,cx+r,cy+r],outline=(24,52,84),width=2)
+    for a in range(4): t=a*math.pi/2; d.polygon([(cx+math.cos(t)*r*.95,cy+math.sin(t)*r*.95),(cx+math.cos(t+.8)*r*.2,cy+math.sin(t+.8)*r*.2),(cx+math.cos(t-.8)*r*.2,cy+math.sin(t-.8)*r*.2)],fill=(206,44,30) if a==3 else (24,52,84))
+    d.rectangle([0,0,w,h*.10],fill=(20,46,74)); ctext(d,w,h*.02,"แผนที่เส้นทางสำรวจ ALPHA - OMEGA",F(13),(240,240,230))
 def m_safety(im,d,w,h):
     paper(im,(245,196,40)); d.polygon([(w*.5,h*.10),(w*.84,h*.46),(w*.16,h*.46)],fill=(20,20,20)); d.polygon([(w*.5,h*.17),(w*.76,h*.43),(w*.24,h*.43)],fill=(245,196,40))
     d.rectangle([w*.47,h*.25,w*.53,h*.36],fill=(20,20,20)); d.ellipse([w*.465,h*.375,w*.535,h*.41],fill=(20,20,20))
@@ -55,8 +61,9 @@ def mount(im,d,w,h,sky,aur=False):
         p=[(0,h)]; y=h*lay
         for x in range(0,w+1,w//14): p.append((x,y+rnd.uniform(-1,1)*h*.13*(1.2-lay)))
         d.polygon(p+[(w,h)],fill=c)
-def m_photo1(im,d,w,h): mount(im,d,w,h,((60,110,180),(240,190,150)))
-def m_photo2(im,d,w,h): mount(im,d,w,h,((8,14,40),(20,60,80)),True)
+def shot(im,n): im.paste(Image.open(HERE+n).convert('RGBA').resize(im.size,Image.LANCZOS)) # taken in the game
+def m_photo1(im,d,w,h): shot(im,'photo1.jpg')
+def m_photo2(im,d,w,h): shot(im,'photo2.jpg')
 def m_white(im,d,w,h):
     im.paste((246,248,249,255),(0,0,w,h)); f=F(12,False)
     d.text((w*.04,h*.05),"แผนสัปดาห์นี้",font=F(17),fill=(190,40,40)); 
@@ -70,39 +77,65 @@ def m_cork(im,d,w,h):
         x=w*(.05+.31*(i%3))+rnd.uniform(-8,8); y=h*(.08+.45*(i//3))+rnd.uniform(-8,8); q=Image.new('RGBA',(int(w*.27),int(h*.37)),c+(255,)); e=ImageDraw.Draw(q); e.text((q.width/2,8),t,font=F(9.5),fill=(40,40,50),anchor='mt')
         for k in range(5): e.line([(14,54+k*24),(q.width-rnd.randint(16,70),54+k*24)],fill=(150,150,155),width=4)
         q=q.rotate(rnd.uniform(-5,5),expand=True,resample=Image.BICUBIC); im.alpha_composite(q,(int(x),int(y))); d.ellipse([x+q.width/2-8,y+2,x+q.width/2+8,y+18],fill=(200,40,40))
-def scr(im): im.paste((6,16,24,255),(0,0,im.width,im.height))
+def scr(im,a=(5,14,24),b=(10,28,44)):
+    w,h=im.size; t=np.linspace(0,1,h)[:,None,None]; g=np.array(a)*(1-t)+np.array(b)*t; im.paste(Image.fromarray(np.uint8(np.broadcast_to(g,(h,w,3)))).convert('RGBA'))
+def glowline(im,p,c,wd):
+    o=Image.new('RGBA',im.size); ImageDraw.Draw(o).line(p,fill=c+(150,),width=wd*4,joint='curve'); im.alpha_composite(o.filter(ImageFilter.GaussianBlur(wd*2))); ImageDraw.Draw(im).line(p,fill=c+(255,),width=wd,joint='curve')
+def bar(d,w,h,t,c): d.rectangle([0,0,w,h*.115],fill=(14,46,66)); d.rectangle([0,h*.115,w,h*.115+2],fill=c); d.text((w*.03,h*.012),t,font=F(8.5),fill=(214,238,248))
 def m_scr1(im,d,w,h):
-    scr(im); 
-    for i in range(1,8): d.line([(w*i/8,0),(w*i/8,h)],fill=(16,40,52),width=2); d.line([(0,h*i/8),(w,h*i/8)],fill=(16,40,52),width=2)
-    for c,k in (((80,230,180),.4),((255,170,60),.65),((90,170,255),.8)): d.line([(x,h*k+math.sin(x*.03+k*9)*h*.08+rnd.uniform(-6,6)) for x in range(0,w,6)],fill=c,width=5)
-    d.rectangle([0,0,w,h*.12],fill=(20,70,90)); d.text((12,6),"SEISMIC / ALPHA",font=F(10),fill=(200,240,240))
+    scr(im); d=ImageDraw.Draw(im)
+    for i in range(1,16): d.line([(w*i/16,0),(w*i/16,h)],fill=(18,44,60),width=1)
+    for i in range(1,10): d.line([(0,h*i/10),(w,h*i/10)],fill=(18,44,60),width=1)
+    for c,k,sd in (((90,240,190),.32,1),((255,180,80),.58,2),((100,180,255),.82,3)):
+        r=np.random.RandomState(sd); q=np.convolve(r.randn(w+40),np.ones(5)/5,'same')[20:20+w]; env=.25+np.exp(-((np.arange(w)/w-.3*sd+.05)/.09)**2)*1.6; glowline(im,[(x,h*k+q[x]*env[x]*h*.055) for x in range(0,w,2)],c,2)
+    d=ImageDraw.Draw(im); bar(d,w,h,"SEISMIC  •  ALPHA",(90,240,190)); d.text((w*.78,h*.012),"12 Hz",font=F(8.5),fill=(90,240,190))
 def m_scr2(im,d,w,h):
-    scr(im); 
-    for k in range(5): d.polygon(antarctica(w*.5,h*.55,h*(.40-.07*k)),outline=(40,150+20*k,190),width=3)
-    for i in range(40): 
-        a=i/40*12; r=i/40*h*.22; d.ellipse([w*.62+r*math.cos(a)-7,h*.42+r*math.sin(a)-7,w*.62+r*math.cos(a)+7,h*.42+r*math.sin(a)+7],fill=(230,240,255,200))
-    d.text((12,8),"พายุ: ใกล้เข้ามา",font=F(12),fill=(255,190,80))
+    n=noise(w,h,6); yy,xx=np.mgrid[0:h,0:w]; x=(xx-w*.60)/h; y=(yy-h*.52)/h; r=np.hypot(x,y); a=np.arctan2(y,x); sp=.5+.5*np.sin(a*2+r*17); st=np.clip((sp*.75+n*.7-.42)*np.exp(-(r/.40)**2)*1.9,0,1)
+    sea=np.array((8,30,46)); land=np.array((40,66,78)); mk=Image.new('L',(w,h)); ImageDraw.Draw(mk).polygon(antarctica(w*.46,h*.60,h*.40),fill=255); k=(np.asarray(mk)/255.)[...,None]
+    b=sea*(1-k)+land*(.8+.5*n[...,None])*k; pal=np.array([(40,120,190),(70,210,170),(250,220,90),(240,110,60),(250,250,255)],float); q=st*3.999; i=q.astype(int); f=(q-i)[...,None]; c=pal[i]*(1-f)+pal[np.minimum(i+1,4)]*f; al=np.clip(st*2.2,0,.92)[...,None]
+    im.paste(Image.fromarray(np.uint8(b*(1-al)+c*al)).convert('RGBA')); d=ImageDraw.Draw(im)
+    for i in range(1,8): d.line([(w*i/8,0),(w*i/8,h)],fill=(30,66,84),width=1)
+    for i in range(1,6): d.line([(0,h*i/6),(w,h*i/6)],fill=(30,66,84),width=1)
+    bar(d,w,h,"เรดาร์พายุ",(255,190,80)); d.text((w*.66,h*.012),"ใกล้เข้ามา",font=F(8.5),fill=(255,190,80))
+    for t,q in (("ALPHA",(.20,.74)),("OMEGA",(.62,.36))): d.ellipse([w*q[0]-5,h*q[1]-5,w*q[0]+5,h*q[1]+5],fill=(255,255,255)); d.text((w*q[0]+10,h*q[1]-12),t,font=F(7),fill=(255,255,255))
 def m_scr3(im,d,w,h):
     scr(im)
     for i in range(13): d.text((14,10+i*h*.073),"".join(rnd.choice("01 ABCDEF:/.-") for _ in range(rnd.randint(14,34))),font=F(8.5,False),fill=(90,240,140))
     d.text((14,h*.9),"> K-7 ... NO SIGNAL",font=F(10),fill=(255,90,80))
 def m_scr4(im,d,w,h):
-    scr(im)
+    scr(im,(3,8,12),(4,16,22)); d=ImageDraw.Draw(im)
     for i in range(3):
-        c=((80,240,120),(90,190,255),(255,210,80))[i]; y=h*(.22+.28*i); p=[]
-        for x in range(0,w,5):
-            q=(x%120)/120; p.append((x,y-(h*.13 if .45<q<.5 else (-h*.06 if .5<=q<.55 else math.sin(q*6.28)*4))))
-        d.line(p,fill=c,width=5); d.text((w*.82,y-h*.08),("72","98","16")[i],font=F(15),fill=c)
+        c=((90,250,140),(100,200,255),(255,214,90))[i]; y=h*(.24+.27*i); p=[]
+        for x in range(0,int(w*.74),2):
+            q=(x%96)/96
+            if i==0: v=1.0*math.exp(-((q-.50)/.012)**2)-.28*math.exp(-((q-.535)/.012)**2)-.16*math.exp(-((q-.465)/.010)**2)+.20*math.exp(-((q-.72)/.05)**2)+.12*math.exp(-((q-.36)/.03)**2)
+            elif i==1: v=.75*math.exp(-((q-.35)/.11)**2)+.28*math.exp(-((q-.62)/.09)**2)
+            else: v=.45+.38*math.sin(x*.022)
+            p.append((x,y+h*.07-v*h*.15))
+        glowline(im,p,c,2); d=ImageDraw.Draw(im); d.text((w*.77,y-h*.10),("72","98","16")[i],font=F(17),fill=c); d.text((w*.77,y-h*.155),("HR","SpO2","RESP")[i],font=F(5.5),fill=c)
 def m_rack(im,d,w,h):
-    im.paste((22,24,28,255),(0,0,w,h))
-    for i in range(12):
-        y=h*(.02+.081*i); d.rectangle([w*.05,y,w*.95,y+h*.07],fill=(38,42,48),outline=(12,12,14),width=3)
-        for k in range(9): d.line([(w*(.35+k*.05),y+10),(w*(.35+k*.05),y+h*.07-10)],fill=(16,17,20),width=6)
-        for k in range(4): d.ellipse([w*(.09+k*.055),y+h*.025,w*(.09+k*.055)+12,y+h*.025+12],fill=rnd.choice([(60,255,110),(60,255,110),(255,180,40),(60,160,255),(40,44,50)]))
+    im.paste((16,18,21,255),(0,0,w,h)); u=h/13
+    for i in range(13):
+        y=u*i+2; k=(0,1,0,2,0,0,1,0,2,0,1,0,3)[i]; d.rounded_rectangle([w*.03,y,w*.97,y+u-4],5,fill=(44,48,54)); d.line([(w*.04,y+2),(w*.96,y+2)],fill=(84,90,98),width=2); d.line([(w*.04,y+u-6),(w*.96,y+u-6)],fill=(20,22,25),width=2)
+        for q in (.06,.94): d.ellipse([w*q-5,y+u/2-7,w*q+5,y+u/2+3],fill=(120,126,132),outline=(20,20,22))
+        if k==0:
+            for c in range(7):
+                x=w*(.13+c*.085); d.rounded_rectangle([x,y+8,x+w*.072,y+u-12],3,fill=(26,29,33),outline=(70,76,84)); d.line([(x+w*.018,y+14),(x+w*.018,y+u-18)],fill=(90,96,104),width=3); d.ellipse([x+w*.045,y+u-24,x+w*.045+7,y+u-17],fill=rnd.choice([(70,255,130),(70,255,130),(80,170,255),(255,180,50)]))
+            for c in range(3): d.ellipse([w*(.77+c*.05),y+u*.36,w*(.77+c*.05)+8,y+u*.36+8],fill=rnd.choice([(70,255,130),(70,255,130),(40,46,50)]))
+        elif k==1:
+            for r in range(2):
+                for c in range(12): x=w*(.12+c*.066); d.rectangle([x,y+7+r*(u*.40),x+w*.048,y+7+r*(u*.40)+u*.28],fill=(12,13,15),outline=(96,102,110)); d.rectangle([x+3,y+7+r*u*.40,x+9,y+11+r*u*.40],fill=rnd.choice([(90,255,140),(255,190,60),(30,34,36)]))
+        elif k==2:
+            for r in range(5):
+                for c in range(26): d.ellipse([w*(.12+c*.03),y+8+r*8,w*(.12+c*.03)+5,y+13+r*8],fill=(14,15,17))
+        else: d.rectangle([w*.14,y+9,w*.60,y+u-13],fill=(6,26,34)); d.text((w*.16,y+6),"UPS 98%",font=F(9),fill=(90,240,190)); d.ellipse([w*.76,y+10,w*.76+u-26,y+u-16],fill=(30,120,60),outline=(170,176,182),width=3)
 def m_books(im,d,w,h):
-    im.paste((40,28,20,255),(0,0,w,h)); x=6
-    while x<w-20:
-        b=rnd.randint(18,44); t=rnd.randint(0,int(h*.25)); c=rnd.choice([(140,40,36),(36,70,110),(48,90,60),(190,160,90),(60,60,66),(120,80,130),(200,196,184)]); d.rectangle([x,t,x+b,h],fill=c); d.rectangle([x+4,t+h*.15,x+b-4,t+h*.22],fill=(230,215,170)); d.line([(x+b,t),(x+b,h)],fill=(15,12,10),width=4); x+=b+3
+    im.paste((26,19,14,255),(0,0,w,h)); x=4; T=("ICE CORE","GEOLOGY","คู่มือช่าง","POLAR","เข็มทิศ","WEATHER","MAPS","นิยาย","MEDIC","RADIO")
+    while x<w-24:
+        b=rnd.randint(24,46); t=rnd.randint(int(h*.02),int(h*.26)); c=np.array(rnd.choice([(128,38,34),(34,62,98),(44,80,58),(168,138,78),(56,58,64),(96,66,104),(188,182,168),(172,88,36)])); q=np.zeros((h-t,b,3)); sh=np.sin(np.linspace(.35,2.8,b))[None,:,None]; q[:]=c*(.45+.62*sh); q*=1-.06*nr.rand(h-t,b,1); im.paste(Image.fromarray(np.uint8(np.clip(q,0,255))).convert('RGBA'),(x,t))
+        gold=(222,196,128) if sum(c)<420 else (60,44,34)
+        for f in (.07,.10,.86,.89): d.line([(x+2,t+(h-t)*f),(x+b-3,t+(h-t)*f)],fill=gold,width=2)
+        l=Image.new('RGBA',(int((h-t)*.7),b)); ImageDraw.Draw(l).text((l.width/2,b/2),rnd.choice(T),font=F(min(b*.27,9.5)),fill=gold,anchor='mm'); im.alpha_composite(l.rotate(90,expand=True),(x,t+int((h-t)*.14))); x+=b+2
 def m_eye(im,d,w,h):
     paper(im,(246,246,242))
     for i,t in enumerate(("E","F P","T O Z","L P E D","P E C F D","E D F C Z P")): ctext(d,w,h*(.05+[0,.27,.45,.60,.73,.84][i]),t,F([44,28,20,15,12,9][i]),(20,20,20))
@@ -120,10 +153,17 @@ def m_clock(im,d,w,h):
     for i in range(12): a=i/12*6.283; d.line([(w/2+math.cos(a)*w*.36,h/2+math.sin(a)*w*.36),(w/2+math.cos(a)*w*.42,h/2+math.sin(a)*w*.42)],fill=(30,34,40),width=8)
     d.line([(w/2,h/2),(w*.68,h*.36)],fill=(20,20,24),width=12); d.line([(w/2,h/2),(w*.40,h*.16)],fill=(20,20,24),width=8)
 def m_panel(im,d,w,h):
-    im.paste((92,102,104,255),(0,0,w,h)); d.rectangle([5,5,w-5,h-5],outline=(50,56,58),width=6)
-    for i in range(3): x=w*(.18+.3*i); d.ellipse([x-w*.11,h*.08,x+w*.11,h*.08+w*.22],fill=(240,240,232),outline=(20,20,22),width=8); a=rnd.uniform(3.4,6); d.line([(x,h*.08+w*.11),(x+math.cos(a)*w*.08,h*.08+w*.11+math.sin(a)*w*.08)],fill=(200,30,20),width=6)
-    for r in range(3):
-        for c in range(7): x=w*(.09+c*.125); y=h*(.52+r*.155); d.rounded_rectangle([x,y,x+w*.08,y+h*.10],8,fill=rnd.choice([(200,50,40),(60,170,80),(230,190,60),(40,44,48),(210,214,214)]))
+    n=noise(w,h,7); g=np.array((74,82,88))*(.94+.10*n[...,None]); im.paste(Image.fromarray(np.uint8(np.clip(g,0,255))).convert('RGBA')); d=ImageDraw.Draw(im); d.rounded_rectangle([4,4,w-5,h-5],12,outline=(124,134,140),width=3); d.rounded_rectangle([8,8,w-9,h-9],10,outline=(36,41,45),width=3)
+    for q in ((18,18),(w-18,18),(18,h-18),(w-18,h-18)): d.ellipse([q[0]-6,q[1]-6,q[0]+6,q[1]+6],fill=(150,158,164),outline=(30,34,38)); d.line([(q[0]-4,q[1]-3),(q[0]+4,q[1]+3)],fill=(40,44,48),width=2)
+    for i,t in enumerate(("BAR","°C","VOLT")):
+        x=w*(.19+.31*i); r=w*.115; y=h*.10+r; d.ellipse([x-r-5,y-r-5,x+r+5,y+r+5],fill=(28,31,34),outline=(168,176,182),width=3); d.ellipse([x-r+3,y-r+3,x+r-3,y+r-3],fill=(18,22,26))
+        for k in range(21):
+            a=math.radians(140+k*13); l=.70 if k%5==0 else .82; d.line([(x+math.cos(a)*r*l,y+math.sin(a)*r*l),(x+math.cos(a)*r*.92,y+math.sin(a)*r*.92)],fill=(240,90,60) if k>16 else (232,238,240),width=3 if k%5==0 else 1)
+        a=math.radians(140+rnd.uniform(70,190)); d.line([(x-math.cos(a)*r*.16,y-math.sin(a)*r*.16),(x+math.cos(a)*r*.78,y+math.sin(a)*r*.78)],fill=(255,120,40),width=4); d.ellipse([x-7,y-7,x+7,y+7],fill=(190,196,200)); d.text((x,y+r*.52),t,font=F(5.5),fill=(200,208,212),anchor='mm')
+    for c in range(8): # breakers
+        x=w*(.075+c*.110); y=h*.56; d.rounded_rectangle([x,y,x+w*.078,y+h*.17],4,fill=(22,25,28)); up=rnd.random()<.8; yy=y+h*(.015 if up else .085); d.rounded_rectangle([x+6,yy,x+w*.078-6,yy+h*.07],3,fill=(210,216,220) if up else (150,156,160)); d.line([(x+8,yy+h*.035),(x+w*.078-8,yy+h*.035)],fill=(120,126,130),width=2); d.ellipse([x+w*.039-5,y-16,x+w*.039+5,y-6],fill=(80,250,130) if up else (250,70,50))
+    for c in range(8): # push buttons
+        x=w*(.115+c*.110); y=h*.865; col=((200,48,38),(46,160,76),(46,160,76),(230,180,50),(52,58,64),(52,58,64),(60,120,200),(200,48,38))[c]; d.ellipse([x-19,y-19,x+19,y+19],fill=(150,158,164),outline=(30,34,38),width=2); d.ellipse([x-14,y-14,x+14,y+14],fill=col); d.ellipse([x-8,y-11,x+3,y-4],fill=tuple(min(255,v+70) for v in col))
 def m_ctrl(im,d,w,h): # window blind
     for i in range(16): c=200+int(28*math.sin(i*1.3)); d.rectangle([0,h*i/16,w,h*(i+1)/16],fill=(c,c-4,c-14)); d.line([(0,h*i/16),(w,h*i/16)],fill=(120,118,110),width=6)
 def m_label(im,d,w,h): paper(im,(240,238,228)); d.rectangle([0,0,w,h*.28],fill=(200,60,40)); ctext(d,w,h*.02,"เสบียง",F(13),(255,255,255)); [d.rectangle([w*(.1+i*.045),h*.42,w*(.1+i*.045)+rnd.choice([5,9,14]),h*.72],fill=(20,20,20)) for i in range(18)]; ctext(d,w,h*.75,"ALPHA-%d"%rnd.randint(100,999),F(10),(40,40,40))
@@ -139,8 +179,9 @@ def m_bio(im,d,w,h):
     d.ellipse([w*.44,h*.42-w*.06,w*.56,h*.42+w*.06],fill=(20,20,20)); ctext(d,w,h*.76,"เขตชีวภัย ห้ามเข้า",F(13),(20,20,20)); 
     n=noise(w,h); a=np.array(im).astype(float); a[...,:3]*=(.55+.55*n)[...,None]; im.paste(Image.fromarray(np.uint8(np.clip(a,0,255))))
 def m_menu(im,d,w,h):
-    im.paste((34,44,40,255),(0,0,w,h)); d.rectangle([0,0,w-1,h-1],outline=(140,100,60),width=16); ctext(d,w,h*.08,"เมนูวันนี้",F(17),(255,240,190))
-    for i,t in enumerate(("ข้าวต้มปลา","แกงส้มแห้ง","กาแฟดำ (เหลือน้อย)","ไข่ผง... อีกแล้ว")): ctext(d,w,h*(.30+.15*i),t,F(12.5,False),(235,240,235))
+    n=noise(w,h,7); g=np.array((38,50,46))*(.72+.55*n[...,None]); im.paste(Image.fromarray(np.uint8(np.clip(g,0,255))).convert('RGBA')); d=ImageDraw.Draw(im); ctext(d,w,h*.07,"เมนูวันนี้",F(18),(255,236,180)); d.line([(w*.2,h*.235),(w*.8,h*.235)],fill=(220,226,220),width=2)
+    for i,(t,p) in enumerate((("ข้าวต้มปลา","06:30"),("แกงส้มแห้ง","12:00"),("กาแฟดำ","เหลือน้อย"),("ไข่ผง... อีกแล้ว","18:00"))): d.text((w*.08,h*(.29+.15*i)),t,font=F(11,False),fill=(236,240,236)); d.text((w*.93,h*(.31+.15*i)),p,font=F(7.5,False),fill=(255,206,130),anchor='rt')
+    ctext(d,w,h*.90,"ล้างจานเองด้วย",F(7.5,False),(170,200,190))
 # --- with alpha, for the derelict places
 def bl(im,r): return im.filter(ImageFilter.GaussianBlur(r))
 def rough(im,k=.55):
@@ -195,7 +236,7 @@ tile('hands',0,600,288,360,m_hands,True); tile('claw',290,600,220,300,m_claw,Tru
 tile('papers',1250,520,320,320,m_papers,True); tile('crack',1576,320,300,300,m_crack,True); tile('frost',1576,630,460,200,m_frost,True); tile('leaf',1576,836,190,180,m_leaf,True); tile('graf3',1250,850,320,150,graf("ช่วยด้วย|วันที่ 23",(110,10,10,235),30),True)
 A.save('/home/claude/art/out/decor.png'); json.dump(rects,open('/home/claude/art/out/decor.json','w'))
 print("const UV := {"+", ".join('"%s": Rect2(%d, %d, %d, %d)'%(k,*v) for k,v in rects.items())+"}")
-A.save(R+'life/decor.webp',quality=90,exact=True)
+A.save(R+'life/decor.webp',quality=90,exact=True); HD.save(R+'life/decor_hd.webp',quality=84,method=6,exact=True)
 # grime: R broad stains, G streaks running down, B fine grain, tileable
 N=512
 def tn(fr,sd):

@@ -66,7 +66,27 @@ static func _lathe(profile: PackedVector2Array, sides: int) -> ArrayMesh:
 			for k: Array in [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]]:
 				var a: float = TAU * float(k[0]) / sides
 				q.append(Vector3(profile[k[1]].x, cos(a) * profile[k[1]].y, sin(a) * profile[k[1]].y))
-			for v in [0, 1, 2, 1, 3, 2]:
+			for v in [0, 2, 1, 1, 2, 3]:
+				st.add_vertex(q[v])
+	st.generate_normals()
+	return st.commit()
+
+## A mudguard: a rounded lip swept over the wheel. `s`: which side of the vehicle.
+static func _arch(s: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var r := WHEEL_R + 0.24
+	var pr := [Vector2(0.0, 0.0), Vector2(0.36, 0.0), Vector2(0.42, -0.05), Vector2(0.44, -0.03), Vector2(0.44, 0.05), Vector2(0.40, 0.09), Vector2(0.0, 0.10)] # outwards, up
+	var steps := 26
+	for j in range(pr.size() - 1):
+		st.set_smooth_group(j)
+		for i in range(steps):
+			var q: Array[Vector3] = []
+			for k: Array in [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]]:
+				var a := deg_to_rad(-12.0 + 204.0 * float(k[0]) / steps)
+				var o: Vector2 = pr[k[1]]
+				q.append(Vector3(s * o.x, sin(a) * (r + o.y), cos(a) * (r + o.y)))
+			for v in ([0, 1, 2, 1, 3, 2] if s < 0.0 else [0, 2, 1, 1, 2, 3]):
 				st.add_vertex(q[v])
 	st.generate_normals()
 	return st.commit()
@@ -89,10 +109,10 @@ static func wheel_mesh(c: SnowCruiser) -> ArrayMesh:
 			lug.transform = Transform3D(Basis(Vector3.RIGHT, b) * Basis(Vector3.UP, s * 0.28), Vector3(s * w * 0.50, cos(b) * r * 0.968, sin(b) * r * 0.968))
 			var side := c._add_box(root, Vector3(0.05, 0.16, 0.13), Vector3.ZERO, c._mat_rubber)
 			side.transform = Transform3D(Basis(Vector3.RIGHT, b), Vector3(s * w * 0.98, cos(b) * r * 0.885, sin(b) * r * 0.885))
-	_mi(root, _lathe(PackedVector2Array([Vector2(-w * 0.86, r * 0.62), Vector2(-w * 0.94, r * 0.575), Vector2(-w * 0.80, r * 0.535)]), 36), c._mat_accent)
-	_mi(root, _lathe(PackedVector2Array([Vector2(w * 0.80, r * 0.535), Vector2(w * 0.94, r * 0.575), Vector2(w * 0.86, r * 0.62)]), 36), c._mat_accent)
-	_mi(root, _lathe(PackedVector2Array([Vector2(-w * 0.70, 0.0), Vector2(-w * 0.70, r * 0.16), Vector2(-w * 0.40, r * 0.22), Vector2(-w * 0.34, r * 0.46), Vector2(-w * 0.82, r * 0.54)]), 24), c._mat_dark_metal)
-	_mi(root, _lathe(PackedVector2Array([Vector2(w * 0.82, r * 0.54), Vector2(w * 0.34, r * 0.46), Vector2(w * 0.40, r * 0.22), Vector2(w * 0.70, r * 0.16), Vector2(w * 0.70, 0.0)]), 24), c._mat_dark_metal)
+	_mi(root, _lathe(PackedVector2Array([Vector2(-w * 0.80, r * 0.535), Vector2(-w * 0.94, r * 0.575), Vector2(-w * 0.86, r * 0.62)]), 36), c._mat_accent)
+	_mi(root, _lathe(PackedVector2Array([Vector2(w * 0.86, r * 0.62), Vector2(w * 0.94, r * 0.575), Vector2(w * 0.80, r * 0.535)]), 36), c._mat_accent)
+	_mi(root, _lathe(PackedVector2Array([Vector2(-w * 0.70, 0.0), Vector2(-w * 0.70, r * 0.16), Vector2(-w * 0.40, r * 0.22), Vector2(-w * 0.34, r * 0.46), Vector2(-w * 0.82, r * 0.54)]), 24), c._mat_dish)
+	_mi(root, _lathe(PackedVector2Array([Vector2(w * 0.82, r * 0.54), Vector2(w * 0.34, r * 0.46), Vector2(w * 0.40, r * 0.22), Vector2(w * 0.70, r * 0.16), Vector2(w * 0.70, 0.0)]), 24), c._mat_dish)
 	c._add_cyl(root, r * 0.15, w * 1.52, Vector3.ZERO, c._mat_rim, Vector3(0, 0, 90))
 	for i in range(10):
 		var a := TAU * i / 10.0
@@ -172,7 +192,6 @@ static func exterior(c: SnowCruiser) -> void:
 		c._add_box(p, Vector3(0.14, 0.07, 0.46), Vector3(s * 2.70, 3.42, 1.35), black) # porch light
 		c._add_box(p, Vector3(0.10, 0.04, 0.40), Vector3(s * 2.72, 3.375, 1.35), c._mat_dash_glow)
 	c._add_box(p, Vector3(5.24, 5.18, 0.12), Vector3(0, 3.81, 9.84), paint) # back
-	c._add_box(p, Vector3(5.24, 2.10, 0.12), Vector3(0, 5.35, -4.05), paint) # front of the box above the cab roof line
 	c._add_box(p, Vector3(5.62, 0.16, 14.45), Vector3(0, 6.48, 2.95), trim)
 	c._add_box(p, Vector3(5.50, 0.10, 14.30), Vector3(0, 6.60, 2.95), paint)
 
@@ -186,14 +205,19 @@ static func exterior(c: SnowCruiser) -> void:
 	for z in [-0.60, 0.80]:
 		c._add_box(p, Vector3(0.75, 0.05, 0.05), Vector3(2.98, 0.64, z), black, Vector3(0, 0, -52))
 	c._add_cyl(p, 0.022, 1.3, Vector3(2.76, 2.2, 1.12), c._mat_rim)
+	# door buttons beside the opening
+	c._add_box(p, Vector3(0.05, 0.34, 0.22), Vector3(2.645, 1.62, 1.62), black)
+	c._add_box(p, Vector3(0.05, 0.28, 0.16), Vector3(2.66, 1.62, 1.62), c._mat_rim)
+	c._add_cyl(p, 0.042, 0.04, Vector3(2.69, 1.68, 1.62), c._mat_accent, Vector3(0, 0, 90))
+	c._add_cyl(p, 0.042, 0.04, Vector3(2.69, 1.56, 1.62), c._mat_tail_light, Vector3(0, 0, 90))
 	c.door_pivot = Node3D.new()
-	c.door_pivot.position = Vector3(2.55, 1.25, -0.70)
+	c.door_pivot.position = Vector3(2.55, 0.0, -0.70)
 	c.visual_root.add_child(c.door_pivot)
-	c._add_box(c.door_pivot, Vector3(0.12, 2.10, 1.60), Vector3(0, 1.05, 0.80), paint)
-	c._add_box(c.door_pivot, Vector3(0.15, 0.62, 0.52), Vector3(0, 1.55, 0.86), black)
-	c._add_box(c.door_pivot, Vector3(0.16, 0.50, 0.40), Vector3(0, 1.55, 0.86), c._mat_glass_ext)
-	c._add_box(c.door_pivot, Vector3(0.17, 0.05, 1.44), Vector3(0, 0.62, 0.80), c._mat_accent)
-	c._add_box(c.door_pivot, Vector3(0.22, 0.20, 0.09), Vector3(0, 1.08, 1.44), c._mat_rim)
+	c._add_box(c.door_pivot, Vector3(0.12, 2.10, 1.60), Vector3(0, 2.30, 0.80), paint)
+	c._add_box(c.door_pivot, Vector3(0.15, 0.62, 0.52), Vector3(0, 2.80, 0.86), black)
+	c._add_box(c.door_pivot, Vector3(0.16, 0.50, 0.40), Vector3(0, 2.80, 0.86), c._mat_glass_ext)
+	c._add_box(c.door_pivot, Vector3(0.17, 0.05, 1.44), Vector3(0, 1.87, 0.80), c._mat_accent)
+	c._add_box(c.door_pivot, Vector3(0.22, 0.20, 0.09), Vector3(0, 2.33, 1.44), c._mat_rim)
 	Scenery.merge_below(c.door_pivot)
 
 	# ---- cab
@@ -258,10 +282,10 @@ static func exterior(c: SnowCruiser) -> void:
 	for z: float in AXLES:
 		for s: float in [-1.0, 1.0]:
 			_mi(p, _lathe(PackedVector2Array([Vector2(0.0, WHEEL_R + 0.24), Vector2(0.001, 0.0)]), 28), c._mat_void, Vector3(s * 2.632, WHEEL_R + 0.06, z))
-			for i in range(11):
-				var a := deg_to_rad(-8.0 + i * 19.6)
-				var r := WHEEL_R + 0.31
-				c._add_box(p, Vector3(0.44, 0.09, 0.52), Vector3(s * 2.80, WHEEL_R + 0.06 + sin(a) * r, z + cos(a) * r), black, Vector3(90.0 - rad_to_deg(a), 0, 0))
+			_mi(p, _arch(s), black, Vector3(s * 2.58, WHEEL_R + 0.06, z))
+			for a in [18.0, 54.0, 90.0, 126.0, 162.0]:
+				var q := Vector3(s * 2.99, WHEEL_R + 0.06 + sin(deg_to_rad(a)) * (WHEEL_R + 0.275), z + cos(deg_to_rad(a)) * (WHEEL_R + 0.275))
+				c._add_cyl(p, 0.018, 0.09, q, c._mat_rim, Vector3(0, 0, 90))
 	for s: float in [-1.0, 1.0]:
 		c._add_box(p, Vector3(0.70, 0.95, 0.04), Vector3(s * 2.70, 0.95, 8.86), black) # mud flaps
 
@@ -402,6 +426,7 @@ static func rooms(c: SnowCruiser) -> void:
 	_control_room(c, p, d2)
 	_bunks(c, p, d2)
 
+	_fittings(c, p)
 	# ceiling lights
 	for ld in [[3.64, -3.7, 1.0], [3.64, -0.2, 1.0], [3.64, 2.65, 1.0], [3.64, 5.45, 1.05], [3.64, 8.0, 0.9], [6.20, -5.0, 0.55], [6.22, -1.4, 1.0], [6.22, 3.0, 0.62], [6.22, 6.55, 0.85]]:
 		c._add_box(p, Vector3(0.95, 0.03, 0.16), Vector3(0.30, ld[0], ld[1]), Decor.mat("white"))
@@ -523,8 +548,8 @@ static func _engine_room(c: SnowCruiser, p: Node3D, y: float) -> void:
 
 static func _hall(c: SnowCruiser, p: Node3D, y: float) -> void:
 	for i in range(2):
-		Decor.suit_on_hook(p, Vector3(1.28 + i * 0.55, y + 1.98, 1.17), "z-", ["orange", "red"][i])
-	Decor.box(p, Vector3(1.2, 0.07, 0.04), Vector3(1.55, y + 2.03, 1.15), "wood")
+		Decor.suit_on_hook(p, Vector3(1.00 + i * 0.46, y + 1.98, 1.17), "z-", ["orange", "red"][i])
+	Decor.box(p, Vector3(1.0, 0.07, 0.04), Vector3(1.23, y + 2.03, 1.15), "wood")
 	Decor.box(p, Vector3(1.5, 0.014, 1.5), Vector3(1.45, y + 0.012, 0.10), "dark") # mat
 	Decor.pic(p, "exit", Vector3(2.245, y + 2.22, 0.10), 0.52, "x-", "glow")
 	# gun cabinet with a rail of rifles
@@ -537,6 +562,77 @@ static func _hall(c: SnowCruiser, p: Node3D, y: float) -> void:
 		g.rotation_degrees = Vector3(90, 0, 0)
 		p.add_child(g)
 	c._add_room_sign("ตู้ปืน", Vector3(2.22, y + 1.94, -1.50), -90.0)
+
+static func _fittings(c: SnowCruiser, p: Node3D) -> void:
+	# The small things that make a cabin: switches, sockets, vents, speakers, blinds, grab handles, lashing rails.
+	for d in c.interior_doors:
+		var y := SnowCruiser.DECK1_Y if d["deck"] == 1 else SnowCruiser.DECK2_Y
+		var r: float = d["x_center"] + d["half_w"]
+		for s: float in [-1.0, 1.0]:
+			Decor.box(p, Vector3(0.09, 0.13, 0.018), Vector3(r + 0.30, y + 1.30, d["z"] + s * 0.068), "plate")
+			Decor.box(p, Vector3(0.035, 0.055, 0.02), Vector3(r + 0.28, y + 1.30, d["z"] + s * 0.074), "white")
+			Decor.box(p, Vector3(0.035, 0.055, 0.02), Vector3(r + 0.32, y + 1.30, d["z"] + s * 0.074), "white")
+			Decor.box(p, Vector3(0.16, 0.09, 0.018), Vector3(r + 0.34, y + 0.32, d["z"] + s * 0.068), "dark")
+			for k in [-0.035, 0.035]:
+				Decor.cyl(p, 0.024, 0.02, Vector3(r + 0.34 + k, y + 0.32, d["z"] + s * 0.072), "trim", Vector3(90, 0, 0), 14)
+	for v in [[1, -4.4], [1, 0.35], [1, 2.1], [1, 6.2], [2, -2.4], [2, 2.0], [2, 5.7]]: # fresh air and a loudspeaker
+		var top: float = 3.665 if v[0] == 1 else 6.25
+		Decor.cyl(p, 0.17, 0.02, Vector3(1.05, top, v[1]), "plate", Vector3.ZERO, 24)
+		for k in range(3):
+			Decor.cyl(p, 0.135 - k * 0.04, 0.018, Vector3(1.05, top - 0.012 - k * 0.006, v[1]), "dark" if k % 2 == 0 else "plate", Vector3.ZERO, 24)
+		Decor.cyl(p, 0.055, 0.035, Vector3(-0.75, top - 0.01, float(v[1]) + 0.3), "white", Vector3.ZERO, 20)
+		Decor.cyl(p, 0.010, 0.012, Vector3(-0.75, top - 0.032, float(v[1]) + 0.3), "red", Vector3.ZERO, 8)
+	for w in WINDOWS: # a bright liner frame, and a blind rolled up above it
+		var z: float = (w[1] + w[2]) * 0.5
+		var l: float = w[2] - w[1]
+		for s: float in [-1.0, 1.0]:
+			for k: float in [-1.0, 1.0]:
+				Decor.box(p, Vector3(0.035, 0.05, l + 0.17), Vector3(s * 2.24, (w[3] + w[4]) * 0.5 + k * ((w[4] - w[3]) * 0.5 + 0.045), z), "trim")
+				Decor.box(p, Vector3(0.035, w[4] - w[3] + 0.06, 0.05), Vector3(s * 2.24, (w[3] + w[4]) * 0.5, z + k * (l * 0.5 + 0.045)), "trim")
+			Decor.cyl(p, 0.034, l + 0.16, Vector3(s * 2.205, float(w[4]) + 0.085, z), "grey", Vector3(90, 0, 0), 14)
+			Decor.box(p, Vector3(0.012, 0.09, l - 0.02), Vector3(s * 2.215, float(w[4]) + 0.02, z), "grey")
+			Decor.cyl(p, 0.008, l, Vector3(s * 2.215, float(w[4]) - 0.03, z), "steel", Vector3(90, 0, 0), 8)
+	# hall: door button, handrails and the instructions beside the opening
+	var y1 := SnowCruiser.DECK1_Y
+	Decor.box(p, Vector3(0.05, 0.36, 0.13), Vector3(2.215, y1 + 1.42, 1.075), "dark")
+	Decor.cyl(p, 0.036, 0.05, Vector3(2.18, y1 + 1.50, 1.075), "green", Vector3(0, 0, 90), 18)
+	Decor.cyl(p, 0.036, 0.05, Vector3(2.18, y1 + 1.36, 1.075), "red", Vector3(0, 0, 90), 18)
+	for z in [-0.83, 1.00]:
+		Decor.cyl(p, 0.017, 0.85, Vector3(2.14, y1 + 1.05 if z < 0.0 else y1 + 0.62, z), "orange", Vector3.ZERO, 12)
+	# lashing rails in the hold, conduits in the engine room
+	for s: float in [-1.0, 1.0]:
+		for h in [0.45, 1.20]:
+			Decor.box(p, Vector3(0.02, 0.05, 1.7), Vector3(s * 2.235, y1 + h, 7.9), "steel")
+	for k in range(3):
+		Decor.cyl(p, 0.018, 3.2, Vector3(2.20, y1 + 2.02 + k * 0.055, -4.2), ["orange", "dark", "steel"][k], Vector3(90, 0, 0), 10)
+	# cab: overhead console, door cards, sun visors, floor mats, pedals, a flask
+	var y2 := SnowCruiser.DECK2_Y
+	Decor.box(p, Vector3(1.9, 0.13, 0.42), Vector3(0.5, y2 + 2.27, -6.72), "satin")
+	Decor.pic(p, "panel", Vector3(0.05, y2 + 2.265, -6.505), 0.62, "z+", "pic", 0, 0.105)
+	Decor.pic(p, "scr1", Vector3(0.95, y2 + 2.265, -6.505), 0.20, "z+", "glow", 0, 0.10)
+	for x in [-0.95, 1.95]:
+		Decor.box(p, Vector3(0.62, 0.22, 0.03), Vector3(x if x < 0.0 else 1.78, y2 + 2.16, -6.98), "grey", Vector3(-28, 0, 0))
+	for s: float in [-1.0, 1.0]:
+		Decor.box(p, Vector3(0.05, 0.62, 2.35), Vector3(s * 2.235, y2 + 0.50, -5.35), "hide")
+		Decor.box(p, Vector3(0.12, 0.06, 1.10), Vector3(s * 2.17, y2 + 0.74, -5.55), "satin")
+		Decor.box(p, Vector3(0.03, 0.05, 0.26), Vector3(s * 2.13, y2 + 0.62, -5.95), "chrome")
+		Decor.box(p, Vector3(0.03, 0.025, 2.35), Vector3(s * 2.215, y2 + 0.83, -5.35), "orange")
+		Decor.cyl(p, 0.10, 0.02, Vector3(s * 2.205, y2 + 0.36, -5.0), "dark", Vector3(0, 0, 90), 20)
+		Decor.cyl(p, 0.016, 0.42, Vector3(s * 2.15, y2 + 1.45, -7.02), "orange", Vector3(-14, 0, 0), 12)
+	for x in [0.0, 1.38]:
+		Decor.box(p, Vector3(0.70, 0.014, 0.85), Vector3(x, y2 + 0.012, -6.25), "dark")
+	for k in range(3):
+		Decor.box(p, Vector3(0.085, 0.13, 0.025), Vector3(-0.17 + k * 0.17, y2 + 0.17, -6.93), "steel", Vector3(-32, 0, 0))
+	for s: float in [-1.0, 1.0]: # air vents in the dash
+		for k in range(4):
+			Decor.box(p, Vector3(0.26, 0.012, 0.03), Vector3(s * 1.42, y2 + 0.50 + k * 0.034, -6.57 + k * 0.012), "satin", Vector3(-30, -s * 14.0, 0))
+	Decor.cyl(p, 0.036, 0.22, Vector3(0.69, y2 + 0.70, -5.72), "steel", Vector3.ZERO, 16)
+	Decor.cyl(p, 0.038, 0.05, Vector3(0.69, y2 + 0.83, -5.72), "red", Vector3.ZERO, 16)
+	# outside, now that the pictures are here: flag, number plates, notices
+	for s: float in [-1.0, 1.0]:
+		var f := "x+" if s > 0.0 else "x-"
+		Decor.pic(p, "flag", Vector3(s * 2.702, 5.86, -3.45), 0.42, f)
+		Decor.pic(p, "label", Vector3(s * 2.640, 1.86, 7.95), 0.30, f)
 
 static func _galley(c: SnowCruiser, p: Node3D, y: float) -> void:
 	_cupboards(p, Vector3(-1.94, y + 0.45, 2.68), Vector3(0.62, 0.88, 2.55), 5, 1.0, "white")

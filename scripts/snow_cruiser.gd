@@ -31,7 +31,7 @@ var heater_glow_mat: StandardMaterial3D
 var stove_fire_light: OmniLight3D
 var _cockpit_display: CockpitDisplay
 var _display_timer: float = 0.0
-var _mat_seat: StandardMaterial3D
+var _mat_seat: Material
 var wheels: Array[Node3D] = []
 var front_wheel_pivots: Array[Node3D] = []
 var spare_tire_meshes: Array[Node3D] = []
@@ -69,22 +69,23 @@ var _last_track_pos: Vector3 = Vector3(9999, 0, 9999)
 
 # Shared Materials
 var _mat_hull: ShaderMaterial
-var _mat_accent: StandardMaterial3D
-var _mat_yellow: StandardMaterial3D
+var _mat_dish: Material
+var _mat_accent: Material
+var _mat_yellow: Material
 var _mat_glass: StandardMaterial3D
 var _mat_glass_ext: ShaderMaterial
-var _mat_rubber: StandardMaterial3D
+var _mat_rubber: Material
 var _mat_void: StandardMaterial3D
-var _mat_trim: StandardMaterial3D
+var _mat_trim: Material
 var _mat_tail_light: StandardMaterial3D
 var _mat_lamp: StandardMaterial3D
 var _mat_beacon: StandardMaterial3D
 var _mat_dash_glow: StandardMaterial3D
-var _mat_rim: StandardMaterial3D
-var _mat_dark_metal: StandardMaterial3D
-var _mat_int_white: StandardMaterial3D
-var _mat_door_frame: StandardMaterial3D
-var _mat_cab_trim: StandardMaterial3D
+var _mat_rim: Material
+var _mat_dark_metal: Material
+var _mat_int_white: Material
+var _mat_door_frame: Material
+var _mat_cab_trim: Material
 var _mat_solar: StandardMaterial3D
 
 var control: ControlRoom          # cameras and gauges on the upper deck
@@ -130,11 +131,10 @@ func _ready() -> void:
 
 func build_interior() -> void:
 	# Everything inside, and the parts of the vehicle that only matter once somebody is playing.
-	for m in [_mat_seat]:
-		m.normal_enabled = true
-		m.normal_texture = load("res://assets/pbr/brown_leather/nor.jpg")
-		m.normal_scale = 0.6
+	Decor.in_truck = true
 	CruiserBody.rooms(self)
+	Decor.in_truck = false
+	Scenery.forget_slabs()
 	await get_tree().process_frame
 	_register_stations()
 	var keep: Array = [steering_wheel_node, control]
@@ -155,22 +155,26 @@ func _snow_mat() -> StandardMaterial3D:
 	return snow
 
 func _create_materials() -> void:
-	var metal_nor = load("res://assets/pbr/metal_plate/nor.jpg")
-	_mat_hull = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.165, 0.195, 0.225), "frost_amount": 0.42, "smooth_panels": 1.0})
+	_mat_hull = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.33, 0.375, 0.42), "frost_amount": 0.42, "detail": load("res://assets/life/detail.webp")})
 	_mat_glass_ext = Scenery.shader_material("res://assets/shaders/glass_exterior.gdshader")
 
-	_mat_accent = _plain(Color(0.95, 0.27, 0.04), 0.42)
-	_mat_yellow = _plain(Color(0.95, 0.42, 0.04), 0.40)
-	_mat_rubber = _plain(Color(0.028, 0.029, 0.032), 0.80)
+	# outside, under the sky
+	_mat_accent = Decor.finish([Color(0.95, 0.27, 0.04), 0.34, 0.0, "paint"], 0.0)
+	_mat_yellow = Decor.finish([Color(0.95, 0.42, 0.04), 0.30, 0.0, "paint"], 0.0)
+	_mat_rubber = Decor.finish([Color(0.030, 0.031, 0.034), 0.72, 0.0, "leather"], 0.0)
 	_mat_void = _plain(Color(0.006, 0.006, 0.007), 1.0)
 	_mat_void.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_mat_trim = _plain(Color(0.060, 0.068, 0.078), 0.55)
-	_mat_seat = _plain(Color(0.15, 0.16, 0.18), 0.75)
-	_mat_int_white = _plain(Color(0.80, 0.82, 0.82), 0.46)
-	_mat_door_frame = _plain(Color(0.20, 0.23, 0.26), 0.55)
-	_mat_cab_trim = _plain(Color(0.13, 0.145, 0.165), 0.70)
+	_mat_trim = Decor.finish([Color(0.060, 0.068, 0.078), 0.42, 0.2, "leather"], 0.0)
+	_mat_int_white = Decor.finish([Color(0.80, 0.82, 0.82), 0.40, 0.0, "paint"], 0.0)
+	_mat_dish = Decor.finish([Color(0.34, 0.36, 0.38), 0.38, 0.5, "brushed"], 0.0)
 	_mat_solar = _plain(Color(0.012, 0.03, 0.09), 0.12)
 	_mat_solar.metallic = 0.4
+	_mat_rim = Decor.finish([Color(0.62, 0.65, 0.68), 0.30, 0.8, "brushed"], 0.0)
+	_mat_dark_metal = Decor.finish([Color(0.085, 0.095, 0.11), 0.42, 0.6, "leather"], 0.0)
+	# inside
+	_mat_seat = Decor.finish(Decor.LOOK["hide"], 2.0)
+	_mat_door_frame = Decor.finish(Decor.LOOK["satin"], 2.0)
+	_mat_cab_trim = Decor.finish([Color(0.115, 0.125, 0.14), 0.62, 0.0, "leather"], 2.0)
 
 	_mat_tail_light = _lit(Color(0.9, 0.05, 0.03), Color(1.0, 0.06, 0.02), 1.6)
 	_mat_lamp = _lit(Color(1.0, 0.95, 0.85), Color(1.0, 0.90, 0.72), 1.5)
@@ -184,14 +188,6 @@ func _create_materials() -> void:
 	_mat_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_glass.roughness = 0.04
 	_mat_glass.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	_mat_rim = _plain(Color(0.60, 0.64, 0.68), 0.34)
-	_mat_rim.metallic = 0.70
-	_mat_dark_metal = _plain(Color(0.085, 0.095, 0.11), 0.52)
-	_mat_dark_metal.metallic = 0.55
-	_mat_dark_metal.normal_enabled = true
-	_mat_dark_metal.normal_texture = metal_nor
-	_mat_dark_metal.uv1_triplanar = true
 
 func _plain(c: Color, rough: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -208,9 +204,12 @@ func _lit(c: Color, e: Color, power: float) -> StandardMaterial3D:
 
 func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	mi.mesh = bm
+	if mat == _mat_hull or mat == _mat_glass or mat == _mat_glass_ext or mat == CruiserBody._wall_mat or (mat is ShaderMaterial and mat.shader.resource_path.ends_with("room.gdshader")):
+		var bm := BoxMesh.new() # panels that must meet without a visible joint
+		bm.size = size
+		mi.mesh = bm
+	else:
+		mi.mesh = Scenery.slab(size, clampf(minf(size.x, minf(size.y, size.z)) * 0.38, 0.003, 0.05) if mat == _mat_seat else -1.0)
 	mi.material_override = mat
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
@@ -223,7 +222,7 @@ func _add_cyl(parent: Node3D, radius: float, height: float, pos: Vector3, mat: M
 	cm.top_radius = radius
 	cm.bottom_radius = radius
 	cm.height = height
-	cm.radial_segments = 10 if radius < 0.05 else 20
+	cm.radial_segments = 10 if radius < 0.03 else 20
 	cm.rings = 0
 	mi.mesh = cm
 	mi.material_override = mat
@@ -257,10 +256,10 @@ func _add_room_sign(txt: String, pos: Vector3, yaw_deg: float, px_sz: float = 0.
 	var lb := Label3D.new()
 	lb.text = txt
 	lb.font = load("res://assets/fonts/ui_bold.ttf")
-	lb.font_size = 24
-	lb.pixel_size = px_sz
+	lb.font_size = 48
+	lb.pixel_size = px_sz / 2.0
 	lb.modulate = Color(0.95, 0.97, 1.0)
-	lb.outline_size = 6
+	lb.outline_size = 10
 	lb.outline_modulate = Color(0.04, 0.06, 0.10)
 	lb.double_sided = false
 	lb.position = pos
@@ -282,7 +281,7 @@ func _add_partition_with_door(door_id: String, door_name: String, deck: int, bz:
 	for x in [l, r]:
 		_add_box(p, Vector3(0.09, h + 0.06, 0.18), Vector3(x, fy + h * 0.5, bz), _mat_door_frame)
 	_add_box(p, Vector3(w + 0.18, 0.09, 0.18), Vector3(door_x, fy + h + 0.03, bz), _mat_door_frame)
-	_add_box(p, Vector3(w, 0.03, 0.18), Vector3(door_x, fy + 0.010, bz), _mat_rim)
+	_add_box(p, Vector3(w, 0.03, 0.18), Vector3(door_x, fy + 0.010, bz), Decor.mat("steel"))
 	var led_mat := _lit(Color(1.0, 0.35, 0.16), Color(1.0, 0.26, 0.10), 2.4)
 	_add_box(p, Vector3(0.05, 0.16, 0.16), Vector3(r + 0.13, fy + 1.20, bz), led_mat)
 	_add_room_sign(fwd_sign, Vector3(door_x, fy + h + 0.20, bz + 0.075), 0.0, 0.0050)
@@ -293,14 +292,14 @@ func _add_partition_with_door(door_id: String, door_name: String, deck: int, bz:
 	pivot.position = Vector3(l + 0.05, fy, bz)
 	p.add_child(pivot)
 	var dw := w - 0.10
-	_add_box(pivot, Vector3(dw, h - 0.05, 0.06), Vector3(dw * 0.5, h * 0.5, 0.0), _mat_int_white)
-	_add_box(pivot, Vector3(dw, 0.20, 0.068), Vector3(dw * 0.5, 1.02, 0.0), _mat_rim)
-	_add_box(pivot, Vector3(dw, 0.26, 0.068), Vector3(dw * 0.5, 0.16, 0.0), _mat_rim)
+	_add_box(pivot, Vector3(dw, h - 0.05, 0.06), Vector3(dw * 0.5, h * 0.5, 0.0), Decor.mat("plate"))
+	_add_box(pivot, Vector3(dw, 0.20, 0.068), Vector3(dw * 0.5, 1.02, 0.0), Decor.mat("steel"))
+	_add_box(pivot, Vector3(dw, 0.26, 0.068), Vector3(dw * 0.5, 0.16, 0.0), Decor.mat("steel"))
 	_add_cyl(pivot, 0.21, 0.09, Vector3(dw * 0.5, 1.56, 0.0), _mat_door_frame, Vector3(90, 0, 0))
 	_add_cyl(pivot, 0.165, 0.10, Vector3(dw * 0.5, 1.56, 0.0), Decor.mat("ice"), Vector3(90, 0, 0))
 	for z in [-0.06, 0.06]:
-		_add_cyl(pivot, 0.012, 0.15, Vector3(dw - 0.14, 1.02, z), _mat_dark_metal, Vector3(0, 0, 90))
-		_add_box(pivot, Vector3(0.05, 0.18, 0.02), Vector3(dw - 0.08, 1.02, z * 0.7), _mat_dark_metal)
+		_add_cyl(pivot, 0.012, 0.15, Vector3(dw - 0.14, 1.02, z), Decor.mat("dark"), Vector3(0, 0, 90))
+		_add_box(pivot, Vector3(0.05, 0.18, 0.02), Vector3(dw - 0.08, 1.02, z * 0.7), Decor.mat("dark"))
 
 	interior_doors.append({
 		"id": door_id, "name": door_name, "deck": deck, "z": bz, "x_center": door_x, "half_w": w * 0.5,
@@ -313,6 +312,7 @@ func _add_solid_box(deck: int, min_x: float, max_x: float, min_z: float, max_z: 
 func _register_stations() -> void:
 	interior_interactables = [
 		# Deck 1 Stations
+		{"id": "door_button",     "deck": 1, "pos": Vector3(1.95, DECK1_Y + 0.8, 1.02),  "radius": 0.85},
 		{"id": "cruiser_door_in", "deck": 1, "pos": Vector3(2.0, DECK1_Y + 0.8, 0.10),   "radius": 2.1},
 		{"id": "gun_locker",      "deck": 1, "pos": Vector3(1.9, DECK1_Y + 0.8, -1.40),  "radius": 1.5},
 		{"id": "workbench",       "deck": 1, "pos": Vector3(0.9, DECK1_Y + 0.8, -3.70),  "radius": 2.4},
@@ -351,14 +351,8 @@ func _sweep_dash(profile: PackedVector2Array, half_width: float, with_uv: bool) 
 	return st.commit()
 
 func _build_cockpit(base_y: float) -> void:
-	var shell := StandardMaterial3D.new()
-	shell.albedo_color = Color(0.075, 0.085, 0.10)
-	shell.roughness = 0.62
-	shell.metallic = 0.1
-	var trim := StandardMaterial3D.new()
-	trim.albedo_color = Color(0.34, 0.37, 0.41)
-	trim.roughness = 0.32
-	trim.metallic = 0.7
+	var shell := Decor.finish([Color(0.070, 0.076, 0.086), 0.55, 0.0, "leather"], 2.0)
+	var trim := Decor.mat("steel")
 	var accent := StandardMaterial3D.new()
 	accent.albedo_color = Color(0.10, 0.45, 0.55)
 	accent.emission_enabled = true
@@ -382,7 +376,7 @@ func _build_cockpit(base_y: float) -> void:
 
 	# One continuous instrument display set into the slope facing the driver
 	_radar_vp = SubViewport.new()
-	_radar_vp.size = Vector2i(1200, 200) if not GameState.is_mobile else Vector2i(900, 150)
+	_radar_vp.size = Vector2i(1800, 300) if not GameState.is_mobile else Vector2i(1200, 200)
 	_radar_vp.disable_3d = true
 	_radar_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_radar_vp)

@@ -59,6 +59,7 @@ var _lbl_speed_or_cam: Label
 var _lbl_controls_hint: Label
 var _avalanche_banner: PanelContainer
 var _interact_banner: PanelContainer
+var _door_btn: Button
 var _lbl_interact_main: Label
 var _lbl_interact_sub: Label
 var _js_ui: JavaScriptObject   # HTML forms in web/shell.html (real inputs, so phone keyboards open)
@@ -684,6 +685,16 @@ func _build_hud() -> void:
 	ivb.add_child(_lbl_interact_sub)
 	_hud_root.add_child(_interact_banner)
 
+	# CENTER BOTTOM: close the vehicle's door, for as long as it stands open
+	_door_btn = _make_button("[C]  ปิดประตูรถ", Color(0.80, 0.40, 0.06), 20)
+	_door_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_door_btn.position = Vector2(-130, -318)
+	_door_btn.custom_minimum_size = Vector2(260, 50)
+	_door_btn.focus_mode = Control.FOCUS_NONE
+	_door_btn.visible = false
+	_door_btn.pressed.connect(func(): GameState.touch_door_pressed.emit())
+	_hud_root.add_child(_door_btn)
+
 	# BOTTOM LEFT (or TOP LEFT on Mobile): Vitals & Cargo Inventory Summary
 	_vit_panel = PanelContainer.new()
 	_vit_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1120,6 +1131,7 @@ func _update_hud() -> void:
 		GameState.medkits, GameState.flares, GameState.get_current_weight_kg()
 	]
 
+	_door_btn.visible = GameState.cruiser_door_open and not GameState.mobile_controls_enabled and (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE or GameState.player_world_pos.distance_to(GameState.vehicle_pos) < 9.0)
 	_carry_banner.visible = (GameState.carrying_type != "")
 	if _carry_banner.visible:
 		_lbl_carry.text = "กำลังถือ: %s — เดินขึ้นรถไปวางที่ 'ห้องเก็บเสบียง' ท้ายรถ (G วางลงพื้น)" % GameState.carrying_label
@@ -1135,7 +1147,7 @@ func _update_hud() -> void:
 	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
 		_lbl_mode_title.text = "เดินสำรวจรถ Snow Cruiser (2 ชั้น)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: เปิด-ปิดประตูรถ | T: สั่งงานทีม\nชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/นั่งเล่น/นอน"
+		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: เปิด-ปิดประตูรถ | T: สั่งงานทีม\nชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/ควบคุม/นอน"
 	else:
 		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"

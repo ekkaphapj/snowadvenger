@@ -889,6 +889,12 @@ func _scan_outside_interactables() -> void:
 					"prompt": "[E] เดินขึ้นรถ Snow Cruiser",
 					"sub": "กด [C] หรือปุ่ม ปิดประตูรถ เพื่อปิดประตู"
 				}
+				# the button panel on the outside wall, just behind the door
+				var bp: Vector3 = cruiser_ref.visual_root.to_global(Vector3(2.95, 0.0, 1.62))
+				var button_d := Vector2(p.x - bp.x, p.z - bp.z).length()
+				if button_d < 0.95:
+					best_d = minf(best_d, button_d)
+					best = {"kind": "cruiser_open", "prompt": "[E] ปิดประตูรถ", "sub": "ปุ่มข้างประตู"}
 
 	_apply_interact_prompt(best)
 
@@ -945,6 +951,9 @@ func _scan_interior_interactables() -> void:
 				"galley":
 					pr = "[E] ปรุงและรับประทานอาหารร้อน (เสบียงเหลือ %d)" % GameState.food
 					sub = "เพิ่มความอิ่ม +44%, ความอบอุ่น +18%, ความสดชื่น +14%"
+				"door_button":
+					pr = "[E] ปิดประตูรถ" if GameState.cruiser_door_open else "[E] เปิดประตูรถ"
+					sub = "ปุ่มข้างประตู" if GameState.mobile_controls_enabled else "ปุ่มข้างประตู  •  กด [C] ได้ทุกที่ในรถ"
 				"cruiser_door_in":
 					if GameState.cruiser_door_open:
 						pr = "[E] เดินลงจากรถ Snow Cruiser"
@@ -1063,7 +1072,7 @@ func _trigger_current_interact() -> void:
 		"ab_loot":
 			world_ref.loot_abandoned_station_item(_current_interact["station"], _current_interact["slot"])
 		"cruiser_open":
-			cruiser_ref.toggle_door()
+			toggle_cruiser_door()
 		"cruiser_enter":
 			AudioManager.play_sfx("click")
 			cruiser_local_pos = cruiser_ref.get_interior_entry_local_pos()
@@ -1095,6 +1104,8 @@ func _trigger_current_interact() -> void:
 								near_d = dd
 								near_name = str(st["name"])
 					GameState.notify("วิทยุนำทาง: เหลือ %.0f ม. ถึง Omega | จุดเสบียงใกล้สุด: %s (%.0f ม.)" % [GameState.distance_remaining, near_name, near_d], "info")
+				"door_button":
+					toggle_cruiser_door()
 				"cruiser_door_in":
 					if not GameState.cruiser_door_open:
 						cruiser_ref.toggle_door()

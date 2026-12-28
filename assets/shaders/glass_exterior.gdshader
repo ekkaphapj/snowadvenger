@@ -16,5 +16,5 @@ void fragment() {
 	ALBEDO = mix(vec3(0.02, 0.035, 0.05), vec3(0.55, 0.65, 0.75), frost * 0.25);
 	ROUGHNESS = 0.08 + frost * 0.3;
 	SPECULAR = 0.7;
-	EMISSION = inside * lamp_glow * (1.0 - fr * 0.7) + sky_tint * (0.05 + 0.45 * fr);
+	EMISSION = inside * lamp_glow * (1.0 - fr * 0.7) + sky_tint * (0.10 + 0.50 * fr) * (0.55 + 0.45 * smoothstep(0.35, 0.60, texture(fx_noise, (obj_pos.zy + obj_pos.xx) * vec2(0.10, 0.22)).g));
 }

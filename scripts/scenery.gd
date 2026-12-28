@@ -78,6 +78,93 @@ static func merge_below(parent: Node3D, skip: Array = [], merged_name: String = 
 	return merge(parent, list, merged_name, visible_to)
 
 # ------------------------------------------------------------------ meshes
+static var _slab_sign: PackedVector3Array
+static var _slab_inset: PackedVector3Array
+static var _slab_index: PackedInt32Array
+static var _slabs: Dictionary = {}
+
+static func slab(size: Vector3, bevel: float = -1.0) -> Mesh:
+	# A box whose edges are rounded by shading: as few corners as an ordinary box, but every edge catches the light.
+	var least := minf(size.x, minf(size.y, size.z))
+	if bevel < 0.0:
+		bevel = clampf(least * 0.22, 0.0015, 0.014)
+	bevel = minf(bevel, least * 0.45)
+	var key := Vector4(size.x, size.y, size.z, bevel)
+	if _slabs.has(key):
+		return _slabs[key]
+	if _slab_index.is_empty():
+		_prepare_slab()
+	var v := PackedVector3Array()
+	v.resize(24)
+	var half := size * 0.5
+	for i in range(24):
+		v[i] = _slab_sign[i] * (half - _slab_inset[i] * bevel)
+	var n := PackedVector3Array()
+	n.resize(24)
+	for i in range(24):
+		n[i] = _slab_sign[i] * (Vector3.ONE - _slab_inset[i])
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = v
+	a[Mesh.ARRAY_NORMAL] = n
+	a[Mesh.ARRAY_INDEX] = _slab_index
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	_slabs[key] = m
+	return m
+
+static func forget_slabs() -> void:
+	_slabs.clear()
+
+static func _prepare_slab() -> void:
+	for axis in range(3):
+		for s: float in [-1.0, 1.0]:
+			for u: float in [-1.0, 1.0]:
+				for w: float in [-1.0, 1.0]:
+					var g := Vector3.ZERO
+					g[axis] = s
+					g[(axis + 1) % 3] = u
+					g[(axis + 2) % 3] = w
+					var inset := Vector3.ONE
+					inset[axis] = 0.0
+					_slab_sign.append(g)
+					_slab_inset.append(inset)
+	var at := func(i: int) -> Vector3: return _slab_sign[i] * (Vector3.ONE - _slab_inset[i] * 0.2)
+	var tri := func(i: int, j: int, k: int) -> void:
+		var p: Vector3 = at.call(i)
+		var q: Vector3 = at.call(j)
+		var r: Vector3 = at.call(k)
+		if (q - p).cross(r - p).dot(p + q + r) > 0.0: # Godot draws clockwise faces
+			_slab_index.append_array([i, k, j])
+		else:
+			_slab_index.append_array([i, j, k])
+	var find := func(axis: int, g: Vector3) -> int:
+		for i in range(axis * 8, axis * 8 + 8):
+			if _slab_sign[i] == g:
+				return i
+		return -1
+	for f in range(6):
+		tri.call(f * 4, f * 4 + 1, f * 4 + 2)
+		tri.call(f * 4 + 1, f * 4 + 3, f * 4 + 2)
+	for axis in range(3): # the edge strips running along each axis
+		var b := (axis + 1) % 3
+		var c := (axis + 2) % 3
+		for s: float in [-1.0, 1.0]:
+			for t: float in [-1.0, 1.0]:
+				var lo := Vector3.ZERO
+				lo[axis] = -1.0
+				lo[b] = s
+				lo[c] = t
+				var hi := lo
+				hi[axis] = 1.0
+				tri.call(find.call(b, lo), find.call(c, lo), find.call(b, hi))
+				tri.call(find.call(c, lo), find.call(c, hi), find.call(b, hi))
+	for x: float in [-1.0, 1.0]:
+		for y: float in [-1.0, 1.0]:
+			for z: float in [-1.0, 1.0]:
+				var g := Vector3(x, y, z)
+				tri.call(find.call(0, g), find.call(1, g), find.call(2, g))
+
 static func snow_blanket(size: Vector2, thickness: float, seed_v: int, overhang: float = 0.18) -> ArrayMesh:
 	# A soft, uneven layer of snow for roofs and ledges, sagging over the edges.
 	var nx := clampi(int(size.x / 0.9), 4, 18)

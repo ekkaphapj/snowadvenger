@@ -293,8 +293,6 @@ func _setup_environment() -> void:
 	sky_mat.set_shader_parameter("aurora_steps", 7 if GameState.is_mobile else (12 if GameState.is_web else 18))
 
 	var is_web := GameState.is_web
-	if GameState.is_mobile:
-		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env_res.ambient_light_sky_contribution = 0.0
 	env_res.tonemap_mode = Environment.TONE_MAPPER_FILMIC
@@ -2127,6 +2125,7 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	if _homely > 0.0:
 		env_res.ambient_light_color = env_res.ambient_light_color.lerp(Color(0.92, 0.86, 0.78), _homely)
 		env_res.ambient_light_energy = lerpf(env_res.ambient_light_energy, 0.42, _homely)
+	Decor.set_level(lerpf(1.0, 0.10, _dark))
 	aurora_fill_light.light_color = Color(0.25, 1.0, 0.62)
 	aurora_fill_light.light_energy = 0.20 * a * night_f * (1.0 - s)
 	# On the web it stays on at zero energy: hiding it by day would need a second set of shaders,

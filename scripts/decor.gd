@@ -8,14 +8,69 @@ const UV := {"map": Rect2(0, 0, 384, 256), "white": Rect2(384, 0, 384, 192), "co
 const FACE := {"x+": Vector3(0, 90, 0), "x-": Vector3(0, -90, 0), "z+": Vector3.ZERO, "z-": Vector3(0, 180, 0), "y+": Vector3(-90, 0, 0)}
 
 static var _m: Dictionary = {}
+static var in_truck: bool = false # materials made while this is set mirror the vehicle's cabin
+
+# colour, roughness, metal, finish
+const LOOK := {
+	"trim": [Color(0.66, 0.68, 0.70), 0.34, 0.25, "paint"], "birch": [Color(0.70, 0.53, 0.35), 0.46, 0.0, "wood"],
+	"taupe": [Color(0.40, 0.35, 0.29), 1.0, 0.0, "cloth"], "tan": [Color(0.60, 0.45, 0.30), 1.0, 0.0, "cloth"],
+	"grey": [Color(0.40, 0.40, 0.41), 1.0, 0.0, "cloth"], "pack": [Color(0.055, 0.062, 0.055), 0.9, 0.0, "cloth"],
+	"yellow": [Color(0.92, 0.60, 0.04), 0.42, 0.0, "paint"], "steel": [Color(0.62, 0.64, 0.66), 0.30, 0.75, "brushed"],
+	"dark": [Color(0.060, 0.064, 0.072), 0.46, 0.0, "leather"], "white": [Color(0.86, 0.865, 0.85), 0.34, 0.0, "paint"],
+	"red": [Color(0.66, 0.07, 0.05), 0.28, 0.0, "paint"], "orange": [Color(0.88, 0.34, 0.06), 0.55, 0.0, "paint"],
+	"navy": [Color(0.07, 0.11, 0.20), 0.85, 0.0, "cloth"], "green": [Color(0.16, 0.36, 0.24), 0.42, 0.0, "paint"],
+	"clay": [Color(0.55, 0.30, 0.18), 0.8, 0.0, "leather"], "cloth": [Color(0.52, 0.70, 0.74), 0.95, 0.0, "cloth"],
+	"rug": [Color(0.42, 0.12, 0.11), 1.0, 0.0, "cloth"], "rug2": [Color(0.16, 0.24, 0.34), 1.0, 0.0, "cloth"],
+	"cream": [Color(0.72, 0.68, 0.58), 0.95, 0.0, "cloth"], "wood": [Color(0.46, 0.28, 0.155), 0.42, 0.0, "wood"],
+	"hide": [Color(0.085, 0.088, 0.095), 0.52, 0.0, "leather"], "satin": [Color(0.165, 0.185, 0.205), 0.40, 0.15, "paint"],
+	"chrome": [Color(0.80, 0.82, 0.84), 0.12, 0.95, "brushed"], "plate": [Color(0.70, 0.71, 0.70), 0.38, 0.0, "paint"],
+}
+const FINISH := { # relief map, repeats per metre, depth, tint in hollows and on ridges
+	"paint": [Vector3(0, 0, 1), Vector2(5, 5), 0.10, Vector2(0.975, 1.02)],
+	"wood": [Vector3(1, 0, 0), Vector2(0.8, 2.1), 0.22, Vector2(0.60, 1.22)],
+	"cloth": [Vector3(0, 1, 0), Vector2(3.2, 3.2), 0.85, Vector2(0.62, 1.16)],
+	"brushed": [Vector3(1, 0, 0), Vector2(0.5, 7.0), 0.10, Vector2(0.86, 1.08)],
+	"leather": [Vector3(0, 0, 1), Vector2(6, 6), 0.50, Vector2(0.80, 1.14)],
+}
+
+static func finish(look: Array, indoor: float) -> ShaderMaterial:
+	var f: Array = FINISH[look[3]]
+	var m := ShaderMaterial.new()
+	m.shader = load("res://scripts/finish.gdshader")
+	m.set_shader_parameter("tint", look[0])
+	m.set_shader_parameter("rough", look[1])
+	m.set_shader_parameter("metal", look[2])
+	m.set_shader_parameter("pick", f[0])
+	m.set_shader_parameter("repeat", f[1])
+	m.set_shader_parameter("relief", f[2])
+	m.set_shader_parameter("shade", f[3])
+	m.set_shader_parameter("indoor", indoor)
+	m.set_shader_parameter("detail", load("res://assets/life/detail.webp"))
+	return m
+
+static var _level: float = 1.0
+
+static func set_level(v: float) -> void:
+	if absf(v - _level) < 0.03 and not (v == 1.0 and _level != 1.0):
+		return
+	_level = v
+	for k in _m:
+		if _m[k] is ShaderMaterial:
+			_m[k].set_shader_parameter("level", v)
 
 static func mat(id: String) -> Material:
-	if _m.has(id):
-		return _m[id]
+	var key := id + "@truck" if in_truck and LOOK.has(id) else id
+	if _m.has(key):
+		return _m[key]
+	if LOOK.has(id):
+		_m[key] = finish(LOOK[id], 2.0 if in_truck else 1.0)
+		return _m[key]
+	var atlas := "res://assets/life/decor.webp" if GameState.is_mobile else "res://assets/life/decor_hd.webp"
 	var m := StandardMaterial3D.new()
 	match id:
 		"pic", "stain", "glow":
-			m.albedo_texture = load("res://assets/life/decor.webp")
+			m.albedo_texture = load(atlas)
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			m.roughness = 0.7
 			if id == "stain":
 				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -27,7 +82,7 @@ static func mat(id: String) -> Material:
 				m.emission_texture = m.albedo_texture
 				m.emission_energy_multiplier = 1.15
 		"leaf":
-			m.albedo_texture = load("res://assets/life/decor.webp")
+			m.albedo_texture = load(atlas)
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 			m.alpha_scissor_threshold = 0.4
 			m.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -46,26 +101,6 @@ static func mat(id: String) -> Material:
 			m.normal_scale = 2.0
 			m.uv1_triplanar = true
 			m.uv1_scale = Vector3(2.2, 2.2, 2.2)
-		"trim": m.albedo_color = Color(0.66, 0.68, 0.70); m.roughness = 0.4
-		"birch": m.albedo_color = Color(0.70, 0.55, 0.37); m.roughness = 0.55
-		"taupe": m.albedo_color = Color(0.40, 0.35, 0.29); m.roughness = 1.0
-		"tan": m.albedo_color = Color(0.60, 0.45, 0.30); m.roughness = 1.0
-		"grey": m.albedo_color = Color(0.40, 0.40, 0.41); m.roughness = 1.0
-		"pack": m.albedo_color = Color(0.055, 0.062, 0.055); m.roughness = 0.95
-		"yellow": m.albedo_color = Color(0.92, 0.60, 0.04); m.roughness = 0.5
-		"steel": m.albedo_color = Color(0.60, 0.63, 0.66); m.metallic = 0.55; m.roughness = 0.35
-		"dark": m.albedo_color = Color(0.07, 0.075, 0.085); m.roughness = 0.5
-		"white": m.albedo_color = Color(0.88, 0.89, 0.88); m.roughness = 0.45
-		"red": m.albedo_color = Color(0.66, 0.07, 0.05); m.roughness = 0.35
-		"orange": m.albedo_color = Color(0.86, 0.36, 0.08); m.roughness = 0.85
-		"navy": m.albedo_color = Color(0.07, 0.11, 0.20); m.roughness = 0.85
-		"green": m.albedo_color = Color(0.16, 0.36, 0.24); m.roughness = 0.5
-		"clay": m.albedo_color = Color(0.55, 0.30, 0.18); m.roughness = 0.9
-		"cloth": m.albedo_color = Color(0.52, 0.70, 0.74); m.roughness = 0.95
-		"rug": m.albedo_color = Color(0.42, 0.12, 0.11); m.roughness = 1.0
-		"rug2": m.albedo_color = Color(0.16, 0.24, 0.34); m.roughness = 1.0
-		"cream": m.albedo_color = Color(0.70, 0.66, 0.56); m.roughness = 1.0
-		"wood": m.albedo_color = Color(0.42, 0.27, 0.16); m.roughness = 0.6
 		"plank":
 			m.albedo_color = Color(0.62, 0.50, 0.40)
 			m.albedo_texture = load("res://assets/pbr/brown_planks_05/diff.jpg")
@@ -91,6 +126,7 @@ static func surface(part: int, origin: Vector3, levels: Vector2, tall: float, ru
 	m.set_shader_parameter("cell", cell)
 	m.set_shader_parameter("gloss", gloss)
 	m.set_shader_parameter("grime", load("res://assets/life/grime.webp"))
+	m.set_shader_parameter("detail", load("res://assets/life/detail.webp"))
 	return m
 
 # ------------------------------------------------------------------ parts
@@ -105,16 +141,20 @@ static func _put(p: Node3D, mesh: Mesh, pos: Vector3, mt: Material, rot: Vector3
 	return mi
 
 static func box(p: Node3D, size: Vector3, pos: Vector3, id: String, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
-	var b := BoxMesh.new()
-	b.size = size
-	return _put(p, b, pos, mat(id), rot)
+	if id in ["plank", "shadow"]:
+		var b := BoxMesh.new()
+		b.size = size
+		return _put(p, b, pos, mat(id), rot)
+	# upholstery is plump, everything else has a fine edge
+	var soft: bool = LOOK.has(id) and LOOK[id][3] in ["cloth"] or id == "hide"
+	return _put(p, Scenery.slab(size, clampf(minf(size.x, minf(size.y, size.z)) * 0.34, 0.002, 0.045) if soft else -1.0), pos, mat(id), rot)
 
 static func cyl(p: Node3D, r: float, h: float, pos: Vector3, id: String, rot: Vector3 = Vector3.ZERO, sides: int = 12, top: float = -1.0) -> MeshInstance3D:
 	var c := CylinderMesh.new()
 	c.bottom_radius = r
 	c.top_radius = r if top < 0.0 else top
 	c.height = h
-	c.radial_segments = sides
+	c.radial_segments = maxi(sides, 20) if r > 0.06 and in_truck else sides
 	c.rings = 0
 	return _put(p, c, pos, mat(id), rot)
 
@@ -155,18 +195,14 @@ static func pic(p: Node3D, id: String, pos: Vector3, w: float, face: String, kin
 	var mi := _put(p, mesh, Vector3.ZERO, mat(kind))
 	mi.transform = Transform3D(basis, pos + basis.z * 0.012)
 	if frame != "":
-		var b := BoxMesh.new()
-		b.size = Vector3(w + 0.07, h + 0.07, 0.022)
-		_put(p, b, Vector3.ZERO, mat(frame)).transform = Transform3D(basis, pos - basis.z * 0.0)
+		_put(p, Scenery.slab(Vector3(w + 0.07, h + 0.07, 0.022)), Vector3.ZERO, mat(frame)).transform = Transform3D(basis, pos - basis.z * 0.0)
 
 static func screen(p: Node3D, id: String, pos: Vector3, w: float, face: String, on: bool = true) -> void:
 	# A flat monitor or television
 	var r: Rect2 = UV[id]
 	var h := w * r.size.y / r.size.x
 	var basis := Basis.from_euler(FACE[face] * PI / 180.0)
-	var b := BoxMesh.new()
-	b.size = Vector3(w + 0.05, h + 0.05, 0.04)
-	_put(p, b, Vector3.ZERO, mat("dark")).transform = Transform3D(basis, pos)
+	_put(p, Scenery.slab(Vector3(w + 0.05, h + 0.05, 0.04)), Vector3.ZERO, mat("dark")).transform = Transform3D(basis, pos)
 	if on:
 		pic(p, id, pos + basis.z * 0.012, w, face, "glow")
 

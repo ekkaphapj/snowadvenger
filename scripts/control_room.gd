@@ -27,7 +27,7 @@ var _warned: Dictionary = {}
 
 func build(at: Vector3) -> void:
 	# `at`: middle of the screen wall, which faces +x
-	var size := Vector2i(256, 144) if GameState.is_mobile else Vector2i(384, 216)
+	var size := Vector2i(384, 216) if GameState.is_mobile else Vector2i(640, 360)
 	var n := 0
 	for d in CAMS:
 		var vp := SubViewport.new()
@@ -46,7 +46,9 @@ func build(at: Vector3) -> void:
 		_screen(vp.get_texture(), at + Vector3(0.05, 0.31 - 0.59 * int(n / 2), 0.98 - 0.98 * (n % 2)), 0.93, 0.53, d["name"])
 		n += 1
 	_gauge_vp = SubViewport.new()
-	_gauge_vp.size = Vector2i(400, 500)
+	_gauge_vp.size = Vector2i(800, 1000)
+	_gauge_vp.size_2d_override = Vector2i(400, 500)
+	_gauge_vp.size_2d_override_stretch = true
 	_gauge_vp.disable_3d = true
 	_gauge_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_gauge_vp)
@@ -73,9 +75,9 @@ func _screen(tex: Texture2D, at: Vector3, w: float, h: float, label: String) -> 
 		var lb := Label3D.new()
 		lb.text = label
 		lb.font = load("res://assets/fonts/ui_bold.ttf")
-		lb.font_size = 26
-		lb.pixel_size = 0.0022
-		lb.outline_size = 6
+		lb.font_size = 48
+		lb.pixel_size = 0.0012
+		lb.outline_size = 10
 		lb.double_sided = false
 		lb.position = at + Vector3(0.006, h * 0.5 - 0.04, 0.0)
 		lb.rotation_degrees.y = 90.0

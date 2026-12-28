@@ -104,7 +104,11 @@ func _layout() -> void:
 	_zone("interact", Rect2(at, sz), "", C_ORANGE if GameState.current_interact_visible else Color(0.16, 0.24, 0.33, 0.5))
 	var row := 78.0
 	if not outside or GameState.player_world_pos.distance_to(GameState.vehicle_pos) < 8.5:
-		_zone("door", Rect2(Vector2(x, row), PILL), door[0], door[1])
+		var big := Vector2(sz.x, 66)
+		if GameState.cruiser_door_open and (not outside or GameState.active_weapon().is_empty()):
+			_zone("door", Rect2(at - Vector2(0, big.y + 12.0), big), "ปิดประตูรถ", C_ORANGE) # within reach of the thumb while it stands open
+		else:
+			_zone("door", Rect2(Vector2(x, row), PILL), door[0], door[1])
 	if outside and GameState.carrying_type != "":
 		_zone("drop", Rect2(Vector2(x - step, row), PILL), "วางของ", C_BLUE)
 	elif outside and not GameState.loadout.is_empty():
