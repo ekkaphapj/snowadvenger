@@ -691,6 +691,10 @@ func _on_player_mode_changed(new_mode: int) -> void:
 
 func _on_driver_claim_result(accepted: bool, _notice: String) -> void:
 	# Someone else took the seat first: stand up again instead of steering a vehicle we do not control.
+	if not accepted and auto_driver:
+		var who := auto_driver
+		stop_autopilot()
+		who.stop_driving()
 	if not accepted and GameState.player_mode == GameState.PlayerMode.DRIVING and not NetworkManager.is_local_driver():
 		velocity_fwd = 0.0
 		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
@@ -843,7 +847,7 @@ func toggle_door() -> void:
 	AudioManager.play_sfx("click")
 	if NetworkManager.is_multiplayer:
 		NetworkManager.mark_local_override("door:exterior")
-		NetworkManager.send_action("toggle_door", {"door_id": "exterior"})
+		NetworkManager.send_action("toggle_door", {"door_id": "exterior", "open": GameState.cruiser_door_open})
 	GameState.notify("ประตูรถ: " + ("เปิด" if GameState.cruiser_door_open else "ปิด"), "info")
 
 func is_point_inside_exterior_box(world_p: Vector3) -> bool:
@@ -1063,6 +1067,11 @@ func start_autopilot(who: CrewMember) -> void:
 	GameState.npc_driving = true
 
 func stop_autopilot() -> void:
+	if auto_driver and NetworkManager.is_multiplayer and NetworkManager.is_local_driver() and GameState.player_mode != GameState.PlayerMode.DRIVING:
+		NetworkManager.driver_id = ""
+		NetworkManager.driver_name = ""
+		NetworkManager.mark_local_override("driver")
+		NetworkManager.send_action("release_driver")
 	auto_driver = null
 	GameState.npc_driving = false
 	steer_angle = 0.0
@@ -1080,7 +1089,7 @@ func _autopilot() -> Vector3:
 	# x: throttle, y: steering, z: brake
 	var speed := absf(velocity_fwd)
 	var p := global_position
-	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE or GameState.fuel <= 0.05:
+	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE or GameState.fuel <= 0.05 or (SharedWorld.I and SharedWorld.I.friends().any(func(f): return not f.aboard)):
 		return Vector3(0, 0, 1) # wait for whoever got off
 	if p.z <= auto_stop_z + maxf(1.0, speed * speed / 26.0):
 		if speed < 0.4:

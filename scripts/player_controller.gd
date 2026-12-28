@@ -196,6 +196,7 @@ func wake_in_bedroom() -> void:
 	at.y = world_ref.get_floor_height_for_player(at)
 	_end_act()
 	GameState.riding = false
+	GameState.at_desk = false
 	global_position = at
 	GameState.player_world_pos = at
 	yaw = PI * 0.5
@@ -391,7 +392,7 @@ func _process(delta: float) -> void:
 
 func _publish_pose() -> void:
 	if NetworkManager.is_multiplayer:
-		var anim_key := "sit" if GameState.riding else str(_act.get("kind", "idle"))
+		var anim_key := "down" if GameState.down_for > 0.0 else "sit" if GameState.riding or GameState.at_desk else str(_act.get("kind", "idle"))
 		if _current_anim == _anim_run and _anim_run != "":
 			anim_key = "run"
 		elif _current_anim == _anim_walk and _anim_walk != "":
@@ -450,6 +451,7 @@ func toggle_armor() -> void:
 				GameState.notify("ใส่ชุดเกราะแล้ว! ไม่หนาว วิ่งไว ทนขึ้น แต่จะเหนื่อยและหิวไวกว่าเดิม", "good")
 
 # ------------------------------------------------------------------ sitting down to eat, lying down to sleep
+const FALLEN := Transform3D(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(0, 0.16, 0.85))
 const LYING := Transform3D(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(0, 0.84, 0.85)) # flat on the back, relative to someone facing +z
 var _act: Dictionary = {} # kind, at, yaw, back (where to stand up), t
 
@@ -870,10 +872,60 @@ func _process_outside_walk(delta: float) -> void:
 		if camera.global_position.distance_squared_to(look_at_pt) > 0.01:
 			camera.look_at(look_at_pt, Vector3.UP)
 
+func _place_taken(bd: Building, at: Vector3) -> bool:
+	# A chair or bed in a building, used by the staff or by a friend.
+	if bd.taken(at):
+		return true
+	var p := bd.global_position + at
+	return crew.members.any(func(m): return m.puppet and m.visible and not m.aboard and m.global_position.distance_to(p) < 0.8) \
+		or SharedWorld.I.friends().any(func(f): return not f.aboard and f.global_position.distance_to(p) < 0.7)
+
+# --- the chair in the control room: one player at a time, and the others see who has it
+func sit_at_desk() -> bool:
+	var who := NetworkManager.friend_near(cruiser_ref.plan["console"])
+	if who != "":
+		GameState.notify("%s นั่งควบคุมอยู่ รอให้ลุกก่อน" % who, "warn")
+		return false
+	if cruiser_ref.control.companion_at_desk() == "": # otherwise look over their shoulder
+		GameState.at_desk = true
+		GameState.weapon_slot = -1
+		cruiser_local_pos = cruiser_ref.plan["console"]
+		yaw = PI * 0.5
+	return true
+
+func leave_desk() -> void:
+	if GameState.at_desk:
+		GameState.at_desk = false
+		cruiser_local_pos = cruiser_ref.plan["console"] + Vector3(0.25, 0, 0.60)
+		_current_anim = ""
+
+## Two people sat down in the same moment: the one who came to the room first keeps the seat.
+func _share_seat(at: Vector3) -> bool:
+	var p := NetworkManager.sitting_at(at)
+	if p.is_empty() or NetworkManager.rank(str(p.get("player_id", ""))) > NetworkManager.rank(NetworkManager.player_id):
+		return true
+	GameState.notify("%s นั่งก่อนแล้ว" % str(p.get("name", "เพื่อน")), "warn")
+	return false
+
+func _process_desk() -> void:
+	var vr := cruiser_ref.visual_root
+	cruiser_local_pos = cruiser_ref.plan["console"]
+	global_position = vr.to_global(cruiser_local_pos)
+	GameState.player_world_pos = global_position
+	GameState.current_room_name = cruiser_ref.get_room_name_at_local_pos(cruiser_local_pos)
+	yaw = PI * 0.5
+	body_root.global_basis = vr.global_basis.rotated(vr.global_basis.y.normalized(), yaw)
+	if _current_anim != "sit":
+		_current_anim = "sit"
+		anim_player.play("sit", 0.15)
+		anim_player.speed_scale = 1.0
+	camera.global_position = vr.to_global(cruiser_local_pos + Vector3(0, 1.25, 0))
+	camera.look_at(vr.to_global(cruiser_local_pos + Vector3(-3.0, 1.25, 0)), vr.global_basis.y)
+	if not _share_seat(cruiser_ref.plan["console"]):
+		GameState.desk_lost.emit()
+
 func _seat_taken() -> bool:
-	var at: Vector3 = cruiser_ref.plan["seat2"]
-	return NetworkManager.remote_players.any(func(p): return str(p.get("anim", "")).begins_with("sit") and int(p.get("mode", 0)) == GameState.PlayerMode.ON_FOOT_IN_CRUISER \
-		and Vector3(float(p.get("lx", 0.0)), float(p.get("ly", 0.0)), float(p.get("lz", 0.0))).distance_to(at) < 0.6)
+	return NetworkManager.friend_near(cruiser_ref.plan["seat2"]) != ""
 
 func _start_riding() -> void:
 	AudioManager.play_sfx("click")
@@ -921,6 +973,11 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 	if not cruiser_ref:
 		return
 	camera.current = true
+	if GameState.at_desk:
+		_process_desk()
+		return
+	if GameState.riding and not _share_seat(cruiser_ref.plan["seat2"]):
+		_stop_riding()
 	if GameState.riding:
 		_process_riding(delta)
 		return
@@ -1065,7 +1122,7 @@ func _scan_outside_interactables() -> void:
 		for s in bd.stations:
 			var d := p.distance_to(o + s["pos"] + Vector3(0, 1.0, 0))
 			if d < float(s["r"]) and d < near_d:
-				if s["id"] == "seat" and bd.taken(s["place"]):
+				if s["id"] == "seat" and _place_taken(bd, s["place"]):
 					continue
 				near_d = d
 				near = s
@@ -1073,7 +1130,7 @@ func _scan_outside_interactables() -> void:
 			best_d = near_d
 			best = _station_prompt(near["id"])
 			best["station"] = near
-			if near["id"] == "hq_bed" and bd.taken(near["place"]):
+			if near["id"] == "hq_bed" and _place_taken(bd, near["place"]):
 				best = {"kind": "none", "prompt": "เตียงนี้มีคนนอนอยู่", "sub": "ไปเตียงอื่นที่ว่างได้"}
 		for l in bd.loot:
 			if l["taken"]:
@@ -1180,6 +1237,10 @@ func _scan_interior_interactables() -> void:
 					var who: String = cruiser_ref.control.operator_name()
 					pr = "[E] นั่งโต๊ะควบคุมและเรดาร์" if cruiser_ref.kind == "rover" else "[E] นั่งห้องควบคุมรถ"
 					sub = ("เรดาร์ สแกนตึก วิทยุ กล้อง สภาพรถ" if cruiser_ref.kind == "rover" else "ดูกล้องรอบรถ เติมน้ำมัน ซ่อมรถ") + ("  •  ผู้ดูแล: " + who if who != "" else "")
+					var sitter := NetworkManager.friend_near(cruiser_ref.plan["console"])
+					if sitter != "":
+						pr = "%s นั่งควบคุมอยู่" % sitter
+						sub = "นั่งได้ทีละคน รอให้ลุกก่อน"
 				"heater":
 					var hnames: Array[String] = ["ปิด", "ต่ำ", "กลาง", "สูง"]
 					pr = "[E] ปรับระดับฮีตเตอร์ (ตอนนี้: %s)" % hnames[GameState.heater_level]

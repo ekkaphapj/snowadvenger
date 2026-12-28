@@ -75,6 +75,7 @@ export class CoopRoom extends DurableObject {
     } catch (_) {
       return;
     }
+    if (msg.t === "w") return this.relay(ws, message, msg);
     if (msg.t !== "sync" && msg.t !== "action") return;
     const id = text(msg.player_id, "", 48);
     if (id && ws.deserializeAttachment()?.id !== id) ws.serializeAttachment({ id });
@@ -83,6 +84,13 @@ export class CoopRoom extends DurableObject {
     if (!reply.ok) return;
     if (msg.t === "sync") this.passOn(ws, id);
     else if (reply.accepted) this.tellOthers(ws);
+  }
+
+  /** Animals and companions: one client runs them, the room only passes the news on. */
+  relay(ws, raw, msg) {
+    const from = ws.deserializeAttachment()?.id;
+    if (!from || raw.length > 24_000 || typeof msg.d !== "object") return;
+    this.sendAll(this.others(ws), () => ({ t: "w", from, d: msg.d }));
   }
 
   others(ws) {
@@ -370,8 +378,14 @@ export class CoopRoom extends DurableObject {
       }
       case "toggle_door": {
         const door = text(payload.door_id, "", 40);
-        if (door === "exterior") room.cruiser_door_open = room.cruiser_door_open ? 0 : 1;
+        const want = payload.open; // newer clients say what they mean, so two people pressing at once agree
+        if (door === "exterior") room.cruiser_door_open = want === undefined ? (room.cruiser_door_open ? 0 : 1) : want ? 1 : 0;
         else if (door && (door in room.doors || Object.keys(room.doors).length < 64)) room.doors[door] = !room.doors[door];
+        return {};
+      }
+      case "use_stock": { // what companions eat, use and mend
+        for (const k of ["food", "medkits", "spare_parts"]) room[k] = Math.max(0, room[k] - clamp(Math.round(num(payload[k])), 0, 5));
+        for (const k of ["hull", "engine", "tires"]) room[k] = Math.min(100, room[k] + clamp(num(payload[k]), 0, 60));
         return {};
       }
       case "cycle_heater":

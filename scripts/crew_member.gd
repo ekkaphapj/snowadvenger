@@ -64,6 +64,110 @@ var _pump_at: float = 0.0
 
 static var _mats: Dictionary = {}
 
+# ------------------------------------------------------------------ run by another player's game, see SharedWorld
+const MOVES := ["idle", "walk", "run", "sit", "work", "talk", "crouch"]
+const ORDERS := ["follow", "wait", "guard", "load", "scavenge", "drive", "operate"]
+const GUNS := ["", "pistol", "shotgun", "rifle", "carbine"]
+var puppet: bool = false
+var owner_id: String = ""      # the player who invited them, when that is somebody else
+var news_at: int = 0
+var busy_with: String = ""     # the friend they are talking to
+var _track := NetTrack.new()
+var _net_move: Array = ["idle", 1.0]
+var _net_aim: bool = false
+
+func row(i: int) -> Array:
+	var p := position if aboard else global_position
+	var bits := (1 if recruited else 0) + (2 if aboard else 0) + (4 if armored else 0) + (8 if not carrying.is_empty() else 0) + (16 if _model.rotation.x < -0.8 and alive else 0) + (32 if alive else 0) + (64 if _target else 0)
+	return [i, bits, snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01), snappedf(yaw, 0.01), maxi(0, MOVES.find(_anim)), snappedf(_ap.speed_scale, 0.01),
+		snappedf(_model.position.y, 0.01), snappedf(_model.position.z, 0.01), maxi(0, GUNS.find(str(weapon.get("id", "")))), int(health), int(warmth), int(hunger), int(stamina), maxi(0, ORDERS.find(order))]
+
+func follow_row(from: String, r: Array, ts: float) -> void:
+	var bits := int(r[1])
+	if not puppet:
+		if not _spot.is_empty():
+			_spot["by"] = ""
+			_spot = {}
+		_path.clear()
+		_target = null
+		_track.clear()
+	puppet = true
+	news_at = Time.get_ticks_msec()
+	recruited = bits & 1 != 0
+	owner_id = from if recruited else ""
+	if aboard != (bits & 2 != 0):
+		aboard = not aboard
+		reparent(cruiser.visual_root if aboard else mgr, false)
+		_track.clear()
+	set_armor(bits & 4 != 0)
+	if (bits & 8 != 0) == carrying.is_empty():
+		if carrying.is_empty():
+			carrying = {"type": "food", "amount": 0, "label": ""}
+			_crate.mesh = load("res://assets/props/ammo_box.res")
+			_crate.scale = Vector3.ONE * 1.6
+			_crate.position.y = 0.88
+		else:
+			drop_load()
+	var gun: String = GUNS[int(r[10])]
+	if gun != str(weapon.get("id", "")):
+		weapon = {} if gun == "" else {"id": gun, "mag": 1}
+		_set_gun(gun)
+	_net_aim = bits & 64 != 0
+	_net_move = [MOVES[int(r[6])], r[7]]
+	health = r[11]
+	warmth = r[12]
+	hunger = r[13]
+	stamina = r[14]
+	order = ORDERS[int(r[15])]
+	if bits & 32 == 0:
+		if alive:
+			alive = false
+			_fall()
+		return
+	_model.rotation = Vector3(-PI * 0.5 if bits & 16 != 0 else 0.0, 0, 0)
+	_model.position = Vector3(0, r[8], r[9])
+	_track.add(ts, Vector3(r[2], r[3], r[4]), r[5])
+
+func take_over() -> void:
+	# From now on this game decides what they do.
+	puppet = false
+	owner_id = ""
+	_net_aim = false
+	lp = position
+	_path.clear()
+	_job = {}
+	_sack.clear()
+	drop_load()
+	_need = ""
+	_timer = 0.0
+	task = "" if recruited else "routine"
+	order = "follow"
+	_stand_up()
+
+func _puppet(delta: float) -> void:
+	if _track.step(delta):
+		if aboard:
+			position = _track.pos
+			lp = position
+		else:
+			global_position = _track.pos
+		yaw = _track.yaw
+		rotation = Vector3(0, yaw, 0)
+	if _bubble_left > 1.0 and _net_move[0] == "idle" and _model.rotation.x == 0.0:
+		play("talk")
+	else:
+		play(_net_move[0], _net_move[1])
+	if _track.speed > 0.6 and aboard == (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE):
+		AudioManager.walk_steps(_ap, _steps, global_position, mgr.player.surface_at(global_position, aboard), -24.0)
+	_update_hands(0.0)
+
+func hear_say(txt: String, radio: bool) -> void:
+	_bubble.text = txt
+	_bubble_left = clampf(2.2 + txt.length() * 0.06, 3.0, 8.0)
+	var near := global_position.distance_to(mgr.player.global_position) < (12.0 if radio else 5.0)
+	if near or radio:
+		GameState.chat_line.emit(str(data["name"]) + ("" if near else " (วิทยุ)"), txt, data["female"])
+
 func setup(d: Dictionary, m: CrewManager) -> void:
 	data = CrewData.with_skills(d)
 	mgr = m
@@ -126,6 +230,11 @@ func reset() -> void:
 	if get_parent() != mgr and is_inside_tree():
 		reparent(mgr, false)
 	set_armor(false)
+	puppet = false
+	owner_id = ""
+	busy_with = ""
+	_net_aim = false
+	_track.clear()
 	alive = true
 	recruited = false
 	passenger = false
@@ -199,7 +308,7 @@ func _update_hands(aim_pitch: float) -> void:
 	elif armed:
 		_pose.want = 1.0
 		var two: bool = Weapons.DEF[weapon["id"]]["two"]
-		var aiming := _target != null
+		var aiming := _target != null or _net_aim
 		var grip := Vector3(-0.12, 1.40, 0.34) if aiming else Vector3(-0.20, 1.06, 0.26)
 		if not two and aiming:
 			grip = Vector3(-0.02, 1.42, 0.50)
@@ -218,15 +327,21 @@ func speak(txt: String, extra: Dictionary = {}) -> void:
 	txt = CrewData.fill(txt, data["female"], extra)
 	_bubble.text = txt
 	_bubble_left = clampf(2.2 + txt.length() * 0.06, 3.0, 8.0)
+	_share_words(txt, recruited)
 	mgr.on_speech(self, txt)
 
 func murmur(txt: String) -> void:
+	_share_words(CrewData.fill(txt, data["female"]), false)
 	# Talk between other people: seen above their heads, and only heard close by.
 	txt = CrewData.fill(txt, data["female"])
 	_bubble.text = txt
 	_bubble_left = clampf(2.4 + txt.length() * 0.06, 3.0, 7.0)
 	if global_position.distance_to(mgr.player.global_position) < 5.0:
 		GameState.chat_line.emit(str(data["name"]), txt, data["female"])
+
+func _share_words(txt: String, radio: bool) -> void:
+	if not puppet and NetworkManager.others_here():
+		NetworkManager.tell({"e": "say", "n": mgr.members.find(self), "x": txt, "r": radio})
 
 func body_pos() -> Vector3:
 	return global_position
@@ -304,6 +419,9 @@ func needs(delta: float) -> void:
 func hurt(amount: float, by: Creature) -> void:
 	if not alive:
 		return
+	if puppet:
+		NetworkManager.tell({"e": "nhurt", "n": mgr.members.find(self), "a": snappedf(amount, 0.1), "c": by.get_index()})
+		return
 	if armored:
 		amount *= Armor.TOUGH
 	if hideout.x != INF and mgr.player.global_position.distance_to(global_position) > 24.0:
@@ -328,11 +446,15 @@ func die() -> void:
 	_pose.want = 0.0
 	if order == "drive":
 		cruiser.stop_autopilot()
+	_fall()
+	mgr.on_death(self)
+
+func _fall() -> void:
+	_pose.want = 0.0
 	play("idle", 0.0)
 	var tw := create_tween()
 	tw.tween_property(_model, "rotation:x", -PI * 0.5, 0.9).set_ease(Tween.EASE_IN)
 	tw.parallel().tween_property(_model, "position:y", 0.14, 0.9)
-	mgr.on_death(self)
 
 # ------------------------------------------------------------------ carrying
 func pick_up(type: String, amount: float, label: String) -> void:
@@ -433,9 +555,7 @@ func board(delta: float) -> void:
 	var at := cruiser.visual_root.to_global(Vector3(3.75, 0, 0.1))
 	at.y = world.get_floor_height_for_player(at)
 	if go(at, true, delta, 0.9):
-		if not GameState.cruiser_door_open:
-			GameState.cruiser_door_open = true
-			AudioManager.play_sfx("click", -8.0)
+		mgr.open_truck()
 		mgr.door_by_crew = true
 		if cruiser.door_angle < -1.0 and absf(cruiser.velocity_fwd) < 3.0:
 			aboard = true
@@ -449,9 +569,7 @@ func leave(delta: float) -> void:
 	if not aboard:
 		return
 	if go(cruiser.plan["exit"], false, delta, 0.5):
-		if not GameState.cruiser_door_open:
-			GameState.cruiser_door_open = true
-			AudioManager.play_sfx("click", -8.0)
+		mgr.open_truck()
 		mgr.door_by_crew = true
 		if cruiser.door_angle < -1.0:
 			aboard = false
@@ -506,6 +624,9 @@ func tick(delta: float) -> void:
 	_dress()
 	if not alive:
 		return
+	if puppet:
+		_puppet(delta)
+		return
 	_timer -= delta
 	_moving = maxf(0.0, _moving - delta * 6.0)
 	if recruited and not passenger:
@@ -513,9 +634,14 @@ func tick(delta: float) -> void:
 		if not alive:
 			return
 	var talking := busy_until > GameState.expedition_elapsed_sec
+	if not talking:
+		busy_with = ""
 	var aim := 0.0
 	if talking:
-		face(cruiser.visual_root.to_local(mgr.player.global_position) if aboard else mgr.player.global_position, delta * 6.0)
+		var whom: Node3D = SharedWorld.I.friend(busy_with) if busy_with != "" else mgr.player
+		if whom == null:
+			whom = mgr.player
+		face(cruiser.visual_root.to_local(whom.global_position) if aboard else whom.global_position, delta * 6.0)
 		play("talk")
 	elif not recruited:
 		if hideout.x != INF:
@@ -784,7 +910,7 @@ func _satisfy(delta: float) -> void:
 					_timer = 7.0
 				elif _timer <= 0.0:
 					if GameState.food > 0:
-						GameState.food -= 1
+						GameState.use_stock({"food": 1})
 						hunger = minf(100.0, hunger + 50.0)
 						stamina = minf(100.0, stamina + 18.0)
 						warmth = minf(100.0, warmth + 18.0)
@@ -796,7 +922,7 @@ func _satisfy(delta: float) -> void:
 					_timer = 5.0
 				elif _timer <= 0.0:
 					if GameState.medkits > 0:
-						GameState.medkits -= 1
+						GameState.use_stock({"medkits": 1})
 						health = minf(100.0, health + maxf(50.0, 60.0 * mgr.best_heal()))
 						say("healed")
 					_need = ""
@@ -931,6 +1057,9 @@ func _operate(delta: float) -> void:
 		_job = {}
 		return
 	var seat: Vector3 = cruiser.plan["console"]
+	if GameState.at_desk or NetworkManager.friend_near(seat) != "": # a player has the chair
+		_cabin_life(delta)
+		return
 	if not go(seat + Vector3(0.10, 0, 0.55), false, delta, 0.75):
 		return
 	lp = seat
@@ -1012,10 +1141,12 @@ func _bring_home(delta: float) -> void:
 		return
 	if go(cruiser.plan["hold"], false, delta, 0.35):
 		var bits: Array[String] = []
+		var stored: Array = []
 		var full := false
 		for l in (_sack if not _sack.is_empty() else [carrying]):
 			if GameState.store_supply(l["type"], l["amount"]):
 				bits.append(l["label"])
+				stored.append(l)
 			else: # too heavy: it stays where it was found
 				full = true
 				if l.has("node"):
@@ -1023,6 +1154,7 @@ func _bring_home(delta: float) -> void:
 					l["claimed"] = false
 					l["node"].visible = true
 		if not bits.is_empty():
+			GameState.share_supplies(stored, ", ".join(bits))
 			GameState.notify("%s ขน %s ขึ้นรถแล้ว" % [data["name"], ", ".join(bits)], "good")
 		_sack.clear()
 		world._sync_radar_static_data()
@@ -1078,8 +1210,14 @@ func _drive(delta: float) -> void:
 		return
 	var seat: Vector3 = cruiser.plan["seat"]
 	if task != "drive":
+		if not NetworkManager.can_local_claim_driver():
+			speak("%s ขับอยู่แล้วนี่{q}" % NetworkManager.driver_name)
+			order = "follow"
+			return
 		if go(cruiser.plan["stand"], false, delta, 0.35):
 			task = "drive"
+			if NetworkManager.is_multiplayer:
+				NetworkManager.claim_driver_seat()
 			lp = seat
 			position = lp
 			_path.clear()

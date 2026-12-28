@@ -24,9 +24,51 @@ func build() -> void:
 			c.setup(k, world)
 			pool.append(c)
 	GameState.shot_fired.connect(func(at: Vector3):
+		if not following():
+			heard(at))
+
+func heard(at: Vector3) -> void:
+	for c in pool:
+		if c.alive:
+			c.alert(at)
+
+# ------------------------------------------------------------------ the same animals for everybody, see SharedWorld
+func following() -> bool:
+	return SharedWorld.I != null and SharedWorld.I.following
+
+func rows() -> Array:
+	var out: Array = []
+	for i in range(pool.size()):
+		if pool[i].visible:
+			out.append(pool[i].row(i))
+	return out
+
+func apply(list: Array, ts: float) -> void:
+	var here: Dictionary = {}
+	for r in list:
+		var i := int(r[0])
+		if i >= 0 and i < pool.size():
+			here[i] = true
+			pool[i].follow_row(r, ts)
+	for i in range(pool.size()):
+		if pool[i].visible and not here.has(i):
+			pool[i].despawn()
+
+## Somebody else takes the animals over, or this game does.
+func change_hands(to_others: bool) -> void:
+	_awake.clear()
+	if to_others:
 		for c in pool:
-			if c.alive:
-				c.alert(at))
+			c.despawn()
+		return
+	for c in pool:
+		if c.visible and c.remote:
+			c.take_over()
+			if c.alive and c.info["mutant"] and (c.home or not c.home_station.is_empty()):
+				var key = c.home if c.home else c.home_station["id"]
+				if not _awake.has(key):
+					_awake[key] = []
+				_awake[key].append([c, [c.kind, c.global_position - (c.home.global_position if c.home else c.home_station["center"])]])
 
 func alive() -> Array[Creature]:
 	var out: Array[Creature] = []
@@ -65,6 +107,8 @@ func _free(kind: String) -> Creature:
 	return null
 
 func add(kind: String, at: Vector3, facing: float) -> Creature:
+	if following():
+		return null
 	var c := _free(kind)
 	if c:
 		c.spawn(at, facing)
@@ -74,15 +118,28 @@ func _process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
 		return
 	var focus := player.global_position
+	if following():
+		_hunted(focus)
+		return
+	var all: Array[Vector3] = SharedWorld.I.everyone() if SharedWorld.I else ([focus] as Array[Vector3])
 	for c in pool:
-		if c.visible and not c.keep and (not c.info["mutant"] or (c.home == null and c.home_station.is_empty())) and Vector2(c.global_position.x - focus.x, c.global_position.z - focus.z).length() > 175.0:
+		if c.visible and not c.keep and (not c.info["mutant"] or (c.home == null and c.home_station.is_empty())) and _away(c.global_position, all) > 175.0:
 			c.despawn()
-	_wake_lairs(focus)
+	_wake_lairs(all)
 	_check_in -= delta
 	if _check_in <= 0.0:
 		_check_in = randf_range(9.0, 17.0)
-		_maybe_spawn(focus)
+		_maybe_spawn(all.pick_random())
 	_watch_cruiser(delta)
+	_hunted(focus)
+
+func _away(p: Vector3, all: Array[Vector3]) -> float:
+	var best := INF
+	for f in all:
+		best = minf(best, Vector2(p.x - f.x, p.z - f.z).length())
+	return best
+
+func _hunted(focus: Vector3) -> void:
 	# How close the nearest hunter is decides the music.
 	var near := 0.0
 	var here := GameState.vehicle_pos if GameState.player_mode == GameState.PlayerMode.DRIVING else focus
@@ -91,18 +148,18 @@ func _process(delta: float) -> void:
 			near = maxf(near, 1.0 - c.global_position.distance_to(here) / 48.0)
 	GameState.danger = near
 
-func _wake_lairs(focus: Vector3) -> void:
+func _wake_lairs(all: Array[Vector3]) -> void:
 	for b in world.ruins:
-		_wake(b, b, {}, b.global_position, focus)
+		_wake(b, b, {}, b.global_position, all)
 	for st in world.abandoned_stations:
 		if _lairs.has(st["id"]):
-			_wake(st["id"], null, st, st["center"], focus)
+			_wake(st["id"], null, st, st["center"], all)
 
-func _wake(key, b: Building, st: Dictionary, centre: Vector3, focus: Vector3) -> void:
-	var d := Vector2(centre.x - focus.x, centre.z - focus.z).length()
+func _wake(key, b: Building, st: Dictionary, centre: Vector3, all: Array[Vector3]) -> void:
+	var d := _away(centre, all)
 	if d < 62.0 and not _awake.has(key):
 		var made: Array = []
-		for l in _lairs[key]:
+		for l in _lairs.get(key, []):
 			var c := add(l[0], centre + l[1], randf() * TAU)
 			if c:
 				c.home = b
@@ -129,7 +186,7 @@ func _maybe_spawn(focus: Vector3) -> void:
 	for c in pool:
 		if c.visible and not c.info["mutant"]:
 			wild += 1
-	var on_foot := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE
+	var on_foot := focus.distance_to(cruiser.global_position) > 14.0
 	if wild >= 1 + int(deep * 3.0) + (1 if on_foot else 0) or randf() > 0.55 + deep * 0.35:
 		return
 	var a := randf() * TAU
@@ -157,6 +214,8 @@ func _watch_cruiser(delta: float) -> void:
 		return
 	if player.global_position.distance_to(cruiser.global_position) < 28.0:
 		return
+	if SharedWorld.I and SharedWorld.I.friends().any(func(f): return f.global_position.distance_to(cruiser.global_position) < 28.0):
+		return
 	_raid_in -= delta
 	if _raid_in > 0.0:
 		return
@@ -171,15 +230,15 @@ func _watch_cruiser(delta: float) -> void:
 		return
 	c.raid_target = cruiser.visual_root.to_global(Vector3(3.6 * side, 0.4, 2.0))
 	c._set_state("raid")
-	if Combat.I.crew.guards().is_empty():
+	if Combat.I.crew.unguarded():
 		GameState.notify("มีสัตว์กำลังมุ่งไปที่รถ และไม่มีใครเฝ้า! รีบกลับไปที่รถ", "danger")
 
 func on_raid_hit(c: Creature) -> void:
 	GameState.wear_vehicle(0.0, 5.0)
 	AudioManager.play_sfx("impact", -10.0)
 	AudioManager.play_at("claw_metal", c.global_position, -2.0, 60.0)
-	if randf() < 0.4 and GameState.food > 0 and Combat.I.crew.guards().is_empty():
-		GameState.food -= 1
+	if randf() < 0.4 and GameState.food > 0 and Combat.I.crew.unguarded() and not following():
+		GameState.use_stock({"food": 1})
 		GameState.notify("%sตะปบรถเสียหายและคาบเสบียงไป 1 ชุด!" % c.info["name"], "danger")
 	else:
 		GameState.notify("%sกำลังตะปบตัวถังรถ! (ตัวถัง %.0f%%)" % [c.info["name"], GameState.hull_integrity], "danger")

@@ -117,13 +117,33 @@ func fire(id: String, eye: Vector3, dir: Vector3, muzzle: Vector3, shooter: Node
 	var dist := player.global_position.distance_to(muzzle)
 	AudioManager.play_shot(w["sfx"], dist)
 	GameState.shot_fired.emit(muzzle)
+	if SharedWorld.I:
+		SharedWorld.I.shot(id, muzzle, dir)
 	return hit_any
+
+## Somebody else fired: what it looks and sounds like from here.
+func show_shot(id: String, muzzle: Vector3, dir: Vector3) -> void:
+	if not Weapons.DEF.has(id):
+		return
+	var w: Dictionary = Weapons.DEF[id]
+	var far: float = w["range"]
+	var len := maxf(1.0, world.trace(muzzle, muzzle + dir * far) * far)
+	var t := _spawn("tracer", muzzle + dir * len * 0.5, Vector3(0.018, 0.018, len * 0.8), 0.05)
+	if absf(dir.y) < 0.98:
+		t.look_at(muzzle + dir * len, Vector3.UP)
+	t.scale = Vector3(0.018, 0.018, len * 0.8)
+	_spawn("flash", muzzle, Vector3.ONE * 0.22, 0.05)
+	AudioManager.play_shot(w["sfx"], player.global_position.distance_to(muzzle))
 
 ## Everyone an animal could go for: [{pos, who}]. `who` is the player controller or a crew member.
 func prey() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and GameState.crew_health > 0.0 and GameState.down_for <= 0.0:
 		out.append({"pos": player.global_position, "who": player})
+	if SharedWorld.I:
+		for f in SharedWorld.I.friends():
+			if not f.aboard and not f.down:
+				out.append({"pos": f.global_position, "who": f})
 	for n in crew.members:
 		if not n.recruited and n.hideout.x != INF:
 			continue # well hidden

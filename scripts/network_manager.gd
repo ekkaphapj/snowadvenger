@@ -145,6 +145,53 @@ func radio_out(txt: String) -> void:
 	_radio_text = "~%d|%s" % [_radio_n, txt]
 	GameState.chat_line.emit(player_name + " (วิทยุ)", txt, false)
 
+# ------------------------------------------------------------------ the shared world, see SharedWorld
+signal world_news(from: String, d: Dictionary)
+var _heard: Dictionary = {}        # player id -> [clock of their last pose, when it came]
+
+func others_here() -> bool:
+	return is_multiplayer and _ws_is_open() and not remote_players.is_empty()
+
+func tell(d: Dictionary) -> void:
+	if others_here():
+		_ws.send_text(JSON.stringify({"t": "w", "player_id": player_id, "d": d}))
+
+func _note_heard(p: Dictionary) -> void:
+	var id := str(p.get("player_id", ""))
+	var ts := float(p.get("ts", 0.0))
+	if ts > 0.0 and (not _heard.has(id) or _heard[id][0] != ts):
+		_heard[id] = [ts, Time.get_ticks_msec()]
+
+## Somebody sitting on this seat of the truck: their player record, or nothing.
+func sitting_at(at: Vector3) -> Dictionary:
+	for p in remote_players:
+		if int(p.get("mode", 0)) == GameState.PlayerMode.ON_FOOT_IN_CRUISER and str(p.get("anim", "")).begins_with("sit") \
+			and Vector3(float(p.get("lx", 0.0)), float(p.get("ly", 0.0)), float(p.get("lz", 0.0))).distance_to(at) < 0.6:
+			return p
+	return {}
+
+func friend_near(at: Vector3) -> String:
+	var p := sitting_at(at)
+	return "" if p.is_empty() else str(p.get("name", "เพื่อน"))
+
+## Whoever has been in the room longest comes first; the server lists them in that order.
+func rank(id: String) -> int:
+	for i in range(all_players.size()):
+		if str(all_players[i].get("player_id", "")) == id:
+			return i
+	return 999
+
+## The first player who is really there (a game in a hidden browser tab stands still), out of those `fits` allows.
+func lead(fits: Callable = Callable()) -> String:
+	for p in all_players:
+		var id := str(p.get("player_id", ""))
+		if id == player_id:
+			if fits.is_null() or fits.call(local_pose):
+				return id
+		elif _heard.has(id) and Time.get_ticks_msec() - int(_heard[id][1]) < 4000 and (fits.is_null() or fits.call(p)):
+			return id
+	return ""
+
 # ------------------------------------------------------------------ starting over needs everybody's yes
 # Asked and answered through the status text that travels with every player:
 # "^ask:<number>:<vehicle>", and back "^ok:<id of who asked>:<number>" or "^no:...".
@@ -587,6 +634,7 @@ func leave_room() -> void:
 	_action_queue.clear()
 	_radio_text = ""
 	_radio_heard.clear()
+	_heard.clear()
 	room_left.emit()
 
 func mark_local_override(key: String, duration_ms: int = 850) -> void:
@@ -712,6 +760,10 @@ func _on_ws_message(raw: String) -> void:
 	var msg = JSON.parse_string(raw)
 	if typeof(msg) != TYPE_DICTIONARY:
 		return
+	if msg.get("t") == "w":
+		if typeof(msg.get("d")) == TYPE_DICTIONARY:
+			world_news.emit(str(msg.get("from", "")), msg["d"])
+		return
 	if msg.get("t") == "p":
 		_friend_moved(msg)
 		return
@@ -751,6 +803,7 @@ func _friend_moved(msg: Dictionary) -> void:
 		remote_players.append(p)
 		all_players.append(p)
 	_hear_radio(p)
+	_note_heard(p)
 	player_moved.emit(p)
 	if msg.has("v") and not is_vehicle_owner():
 		for k in ["vx", "vy", "vz", "heading", "speed", "pitch", "roll", "vts"]:
@@ -942,6 +995,7 @@ func _apply_snapshot(snap: Dictionary) -> void:
 			if typeof(p) == TYPE_DICTIONARY and str(p.get("player_id", "")) != player_id:
 				remote_players.append(p)
 				_hear_radio(p)
+				_note_heard(p)
 
 	var evs = snap.get("events", [])
 	if typeof(evs) == TYPE_ARRAY:

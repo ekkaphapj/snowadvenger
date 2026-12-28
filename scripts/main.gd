@@ -9,6 +9,7 @@ var wildlife: Wildlife
 var missions: Missions
 
 # Live 3D Remote Crewmate Avatars for Co-op Multiplayer (Cloudflare D1!)
+var shared: SharedWorld
 var _remote_avatars: Dictionary = {} # player_id -> { root, anim_player, label, mode, target_pos, target_yaw, in_cruiser }
 var _ui_bold_font: Font
 var all_ready: bool = false # the second half of the game has been downloaded and built
@@ -90,6 +91,12 @@ func _load_rest() -> void:
 	wildlife.cruiser = cruiser
 	wildlife.player = player
 	add_child(wildlife)
+	shared = SharedWorld.new()
+	shared.name = "SharedWorld"
+	shared.main = self
+	shared.wildlife = wildlife
+	shared.player = player
+	add_child(shared)
 	wildlife.build()
 	await get_tree().process_frame
 	crew = CrewManager.new()
@@ -98,6 +105,7 @@ func _load_rest() -> void:
 	crew.cruiser = cruiser
 	crew.player = player
 	crew.wildlife = wildlife
+	shared.crew = crew
 	add_child(crew)
 	crew.build()
 	player.crew = crew
@@ -352,7 +360,8 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			_remote_avatars.erase(pid)
 
 		if not _remote_avatars.has(pid):
-			var root := Node3D.new()
+			var root := FriendBody.new()
+			root.pid = pid
 			root.name = "CrewAvatar_" + pid.left(8)
 			var look := Looks.unpack(worn)
 			var mdl := Looks.build(look)
@@ -380,7 +389,9 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			}
 
 		var av: Dictionary = _remote_avatars[pid]
-		var root_node: Node3D = av["root"]
+		var root_node: FriendBody = av["root"]
+		root_node.aboard = in_cruiser
+		root_node.down = str(p.get("anim", "")).begins_with("down")
 		if bool(av["in_cruiser"]) != in_cruiser:
 			av["in_cruiser"] = in_cruiser
 			var new_parent: Node = cruiser.visual_root if in_cruiser else world
@@ -410,9 +421,9 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			if suit != bool(av.get("suit", false)):
 				av["suit"] = suit
 				Armor.dress(av["model"], av["g"], suit)
-			av["model"].transform = Transform3D(Basis(Vector3.UP, PI)) * (PlayerController.LYING if bits[0] == "lie" else Transform3D.IDENTITY)
+			av["model"].transform = Transform3D(Basis(Vector3.UP, PI)) * (PlayerController.LYING if bits[0] == "lie" else (PlayerController.FALLEN if bits[0] == "down" else Transform3D.IDENTITY))
 			var want := "sit" if pmode == GameState.PlayerMode.DRIVING else str(p.get("anim", "idle")).get_slice("|", 0).to_lower()
-			if want == "lie":
+			if want in ["lie", "down"]:
 				want = "idle"
 			var best_an := ""
 			for an in ap_node.get_animation_list():

@@ -59,6 +59,7 @@ func close() -> void:
 		return
 	visible = false
 	room.panel_open = false
+	host.crew_ui.player.leave_desk()
 	GameState.ui_modal = false
 	if not GameState.mobile_controls_enabled and GameState.phase == GameState.Phase.PLAYING and GameState.player_mode != GameState.PlayerMode.DRIVING:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

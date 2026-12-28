@@ -778,8 +778,9 @@ func _build_hud() -> void:
 	control_panel = ControlPanel.new()
 	control_panel.host = self
 	add_child(control_panel)
+	GameState.desk_lost.connect(func(): control_panel.close())
 	GameState.control_requested.connect(func():
-		if GameState.phase == GameState.Phase.PLAYING and crew_ui.crew:
+		if GameState.phase == GameState.Phase.PLAYING and crew_ui.crew and crew_ui.player.sit_at_desk():
 			control_panel.open(crew_ui.crew.cruiser.control))
 	_apply_mobile_layout()
 
@@ -803,6 +804,12 @@ func _refresh_coop_hud() -> void:
 		return
 	_coop_hud_panel.visible = NetworkManager.is_multiplayer and GameState.phase == GameState.Phase.PLAYING
 	if not _coop_hud_panel.visible:
+		return
+	var phone := GameState.mobile_controls_enabled
+	_coop_hud_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF if phone else TextServer.AUTOWRAP_WORD_SMART
+	_coop_hud_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if phone else TextServer.OVERRUN_NO_TRIMMING
+	if phone: # one line: a list would cover the messages on a small screen
+		_coop_hud_lbl.text = "ออนไลน์ %d คน • ขับ: %s" % [maxi(1, NetworkManager.all_players.size()), NetworkManager.driver_name if NetworkManager.driver_name != "" else "ว่าง"]
 		return
 	var drv := NetworkManager.driver_name if NetworkManager.driver_name != "" else "ว่าง (ขึ้นขับได้!)"
 	var lines: Array[String] = [

@@ -20,6 +20,7 @@ signal mobile_controls_toggled(enabled: bool)
 signal request_restart
 signal exit_requested                 # back to the title screen
 signal request_sleep_skip(hours: float)
+signal desk_lost()                      # somebody else had the chair first
 signal control_requested()
 signal panel_requested(title: String, text: String, options: Array) # options: [label, Callable, enabled]
 signal chat_line(speaker: String, text: String, female: bool)
@@ -87,6 +88,7 @@ var in_hq: bool = false                  # warm and safe
 var in_ruin: bool = false                # out of the wind, but cold and dark
 var steps_on: bool = true              # footsteps can be turned off in the menu
 var riding: bool = false               # sitting beside the driver
+var at_desk: bool = false              # sitting in the control room
 var ui_modal: bool = false               # a dialogue or menu is open
 var hurt_by: String = ""
 var _hurt_recent: float = 0.0
@@ -286,6 +288,7 @@ func start_new_expedition() -> void:
 	armory = {"pistol": 3, "shotgun": 2, "rifle": 2, "carbine": 2}
 	armor = 0
 	riding = false
+	at_desk = false
 	armor_others = 0
 	armor_changed.emit()
 	fire_held = false
@@ -426,6 +429,31 @@ func store_supply(type: String, amount: float) -> bool:
 	AudioManager.play_sfx("scavenge")
 	return true
 
+## Companions eat, bandage and mend from the shared stores too.
+func use_stock(d: Dictionary) -> void:
+	food = maxi(0, food - int(d.get("food", 0)))
+	medkits = maxi(0, medkits - int(d.get("medkits", 0)))
+	spare_parts = maxi(0, spare_parts - int(d.get("spare_parts", 0)))
+	hull_integrity = minf(100.0, hull_integrity + float(d.get("hull", 0.0)))
+	engine_integrity = minf(100.0, engine_integrity + float(d.get("engine", 0.0)))
+	tire_integrity = minf(100.0, tire_integrity + float(d.get("tires", 0.0)))
+	if NetworkManager.is_multiplayer:
+		NetworkManager.mark_local_override("supplies")
+		NetworkManager.send_action("use_stock", d)
+
+## Tells the others what has just been stored: [{type, amount}].
+func share_supplies(stored: Array, label: String) -> void:
+	if not NetworkManager.is_multiplayer or stored.is_empty():
+		return
+	NetworkManager.mark_local_override("supplies")
+	var pl: Dictionary = {"label": label}
+	var key := {"fuel": "fuel", "food": "food", "parts": "parts", "tire": "tires", "medkit": "medkits", "flare": "flares"}
+	for c in stored:
+		if key.has(c["type"]):
+			var k: String = key[c["type"]]
+			pl[k] = pl.get(k, 0) + (float(c["amount"]) if k == "fuel" else int(c["amount"]))
+	NetworkManager.send_action("add_supplies", pl)
+
 func deposit_carried_supply() -> bool:
 	# Everything in hand goes into the hold; what does not fit stays in the hands.
 	var stored: Array[Dictionary] = []
@@ -440,15 +468,7 @@ func deposit_carried_supply() -> bool:
 	carried = stored
 	var deposited := carrying_label
 	carried = kept
-	if NetworkManager.is_multiplayer:
-		NetworkManager.mark_local_override("supplies")
-		var pl: Dictionary = {"label": deposited}
-		var key := {"fuel": "fuel", "food": "food", "parts": "parts", "tire": "tires", "medkit": "medkits", "flare": "flares"}
-		for c in stored:
-			if key.has(c["type"]):
-				var k: String = key[c["type"]]
-				pl[k] = pl.get(k, 0) + (float(c["amount"]) if k == "fuel" else int(c["amount"]))
-		NetworkManager.send_action("add_supplies", pl)
+	share_supplies(stored, deposited)
 	interior_action_performed.emit("deposit")
 	notify("จัดเก็บ %s เข้าห้องเก็บเสบียงของรถเรียบร้อย!" % deposited, "good")
 	return true

@@ -108,7 +108,81 @@ func provoke(who: Node) -> void:
 	target = who
 	_set_state("hunt")
 
+# ------------------------------------------------------------------ run by another player's game, see SharedWorld
+const STATES := ["wander", "warn", "hunt", "raid", "flee", "dead"]
+const MOVES := ["idle", "walk", "run", "attack", "roar", "die"]
+var remote: bool = false
+var _track := NetTrack.new()
+var _strikes: int = 0
+var _net_move: String = "idle"
+var _net_speed: float = 1.0
+
+func row(i: int) -> Array:
+	var p := global_position
+	return [i, snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01), snappedf(yaw, 0.01), STATES.find(state), MOVES.find(_anim), snappedf(ap.speed_scale, 0.01), int(ceilf(hp)), _strikes, (1 if boss else 0) + (2 if keep else 0)]
+
+func follow_row(r: Array, ts: float) -> void:
+	var at := Vector3(r[1], r[2], r[3])
+	if not visible or not remote:
+		spawn(at, r[4])
+		remote = true
+		_strikes = int(r[9])
+	if int(r[10]) & 1 != 0 and not boss:
+		make_boss("เขี้ยวน้ำแข็ง", at)
+	keep = int(r[10]) & 2 != 0
+	hp = float(r[8])
+	var s: String = STATES[int(r[5])]
+	if s != state:
+		_set_state(s)
+		if s == "dead":
+			alive = false
+			_play("die", 1.0)
+			AudioManager.play_at(info["sfx"], global_position, -2.0, 75.0, 0.72)
+	_net_move = MOVES[maxi(0, int(r[6]))]
+	_net_speed = r[7]
+	if int(r[9]) != _strikes:
+		_strikes = int(r[9])
+		_anim = ""
+		_play("attack", 1.0)
+	_track.add(ts, at, r[4])
+
+func take_over() -> void:
+	# This game runs the animal from here on.
+	remote = false
+	_goal = global_position
+	if not info["mutant"] or boss:
+		if boss:
+			home_station = {"id": "den", "center": global_position, "reach": 46.0}
+		return
+	for b in world.ruins:
+		if b.near(global_position, 6.0):
+			home = b
+	if home == null:
+		var st := world.get_abandoned_station_containing(global_position)
+		if not st.is_empty():
+			home_station = st
+
+func _follow(delta: float) -> void:
+	_state_time += delta
+	_roar_cd = maxf(0.0, _roar_cd - delta)
+	var was := global_position
+	if _track.step(delta):
+		global_position = _track.pos
+		yaw = _track.yaw
+		rotation = Vector3(0, yaw, 0)
+	if state == "dead":
+		return
+	var b := world.building_at(global_position, 1.0)
+	if b:
+		b.visitors.append(global_position)
+	if _net_move != "attack":
+		_play(_net_move, _net_speed)
+	_sounds(delta, was.distance_to(global_position))
+
 func spawn(at: Vector3, facing: float) -> void:
+	remote = false
+	_strikes = 0
+	_track.clear()
 	info = KIND[kind]
 	keep = false
 	boss = false
@@ -164,8 +238,13 @@ func centre() -> Vector3:
 func take_hit(amount: float, from: Node) -> void:
 	if not alive:
 		return
+	if remote:
+		AudioManager.play_sfx("hit_flesh", -8.0)
+		NetworkManager.tell({"e": "hit", "c": get_index(), "a": snappedf(amount, 0.1), "n": Combat.I.crew.members.find(from) if from is CrewMember else -1})
+		return
 	hp -= amount
-	AudioManager.play_sfx("hit_flesh", -8.0)
+	if from is PlayerController or (from is CrewMember and not from.puppet):
+		AudioManager.play_sfx("hit_flesh", -8.0)
 	_anger = 25.0
 	if hp <= 0.0:
 		_die(from)
@@ -182,6 +261,10 @@ func _die(from: Node) -> void:
 	alive = false
 	_set_state("dead")
 	_play("die", 1.0)
+	if from is FriendBody or (from is CrewMember and from.puppet):
+		AudioManager.play_at(info["sfx"], global_position, -2.0, 75.0, 0.72)
+		NetworkManager.tell({"e": "kill", "c": get_index(), "by": from.pid if from is FriendBody else from.owner_id, "n": Combat.I.crew.members.find(from) if from is CrewMember else -1})
+		return
 	GameState.creatures_killed += 1
 	AudioManager.play_sfx(info["sfx"], -8.0, 0.72)
 	Combat.I.crew.on_creature_killed(self, from)
@@ -238,6 +321,9 @@ func _play(a: String, speed: float) -> void:
 	ap.speed_scale = speed
 
 func _process(delta: float) -> void:
+	if remote:
+		_follow(delta)
+		return
 	_state_time += delta
 	_roar_cd = maxf(0.0, _roar_cd - delta)
 	_anger = maxf(0.0, _anger - delta)
@@ -438,6 +524,7 @@ func _strike(delta: float) -> void:
 		if _next_hit <= 0.0:
 			_anim = ""
 			_play("attack", 1.0)
+			_strikes = (_strikes + 1) % 16
 			_hit_at = 0.42 if kind != "mammoth" else 0.65
 			_next_hit = info["every"]
 		elif not (ap.is_playing() and ap.current_animation == "attack"):
@@ -450,6 +537,7 @@ func _strike(delta: float) -> void:
 	if state == "raid":
 		raid_hits += 1
 		Combat.I.wildlife.on_raid_hit(self)
+		NetworkManager.tell({"e": "raid", "c": get_index()})
 		return
 	if not is_instance_valid(target):
 		return

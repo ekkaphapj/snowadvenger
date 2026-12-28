@@ -212,9 +212,14 @@ func operator_name() -> String:
 	var op := operator()
 	if op:
 		return str(op.data["name"])
-	for p in NetworkManager.remote_players:
-		if "ห้องควบคุม" in str(p.get("room_name", "")):
-			return str(p.get("name", "เพื่อน"))
+	return NetworkManager.friend_near(cruiser.plan["console"])
+
+## A companion, ours or a friend's, on the chair.
+func companion_at_desk() -> String:
+	if cruiser.crew:
+		for m in cruiser.crew.members:
+			if m.alive and m.recruited and m.aboard and m.position.distance_to(cruiser.plan["console"]) < 0.4:
+				return str(m.data["name"])
 	return ""
 
 # ------------------------------------------------------------------ the rover's radar
@@ -264,7 +269,7 @@ func nearest_place() -> Dictionary:
 func people() -> Array:
 	# Everyone on our side: {name, pos, aboard}
 	var out: Array = []
-	for m in (cruiser.crew.team() + cruiser.crew.passengers() if cruiser.crew else []):
+	for m in (cruiser.crew.members.filter(func(o): return o.recruited and o.alive) if cruiser.crew else []):
 		out.append({"name": m.data["name"], "pos": m.global_position, "aboard": m.aboard})
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		out.append({"name": "คุณ", "pos": GameState.player_world_pos, "aboard": false})
@@ -338,7 +343,7 @@ func reset() -> void:
 ## The companion at the desk, if there is one.
 func operator() -> CrewMember:
 	if cruiser.crew:
-		for m in cruiser.crew.team():
+		for m in cruiser.crew.members.filter(func(o): return o.recruited and o.alive):
 			if m.order == "operate" and m.aboard:
 				return m
 	return null

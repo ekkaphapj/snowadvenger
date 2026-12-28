@@ -167,6 +167,10 @@ func _process(delta: float) -> void:
 		_place_panel()
 	queue_redraw()
 
+func _top() -> float:
+	# Below the list of friends online, when there is one.
+	return MISSION_Y + (host._coop_hud_panel.size.y + 8.0 if host._coop_hud_panel.visible else 0.0)
+
 static func chips_rect(i: int) -> Rect2:
 	return Rect2(12.0 + i * 130.0, 106.0, 126.0, 44.0)
 
@@ -221,7 +225,7 @@ func _draw_mission(mob: bool) -> void:
 		return
 	if not mob and GameState.objective != "":
 		var w := minf(460.0, _font.get_string_size(GameState.objective, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x + 78.0)
-		var r := Rect2(16.0, MISSION_Y + (0.0 if NetworkManager.is_multiplayer else crew.team().size() * 88.0), w, 36.0)
+		var r := Rect2(16.0, _top() + crew.team().size() * 88.0, w, 36.0)
 		draw_style_box(host._panel_style(Color(0.10, 0.07, 0.02, 0.82), Color(1.0, 0.76, 0.32, 0.7), 10, 8), r)
 		draw_string(_font, r.position + Vector2(12, 24), GameState.objective, HORIZONTAL_ALIGNMENT_LEFT, w - 58.0, 17, Color(1.0, 0.88, 0.58))
 		draw_string(_font, r.position + Vector2(w - 34.0, 24), "[J]", HORIZONTAL_ALIGNMENT_LEFT, 30, 15, Color(0.75, 0.85, 0.95))
@@ -255,9 +259,7 @@ func _draw_member(m: CrewMember, i: int, mob: bool) -> void:
 		if size.x < size.y:
 			r.position = Vector2(164.0 + i * 130.0, 252.0)
 	else:
-		r = Rect2(16, 62.0 + i * 88.0, 262, 80)
-		if NetworkManager.is_multiplayer:
-			return
+		r = Rect2(16, _top() + i * 88.0, 262, 80)
 	var bad := m.health < 40.0 or m.warmth < 32.0
 	draw_style_box(host._panel_style(Color(0.30, 0.05, 0.05, 0.85) if bad else Color(0.05, 0.10, 0.17, 0.80), Color(1.0, 0.4, 0.3) if bad else Color(0.42, 0.74, 0.94, 0.45), 10, 8), r)
 	var bars := [[m.health, Color(0.28, 0.86, 0.48)], [m.warmth, Color(0.32, 0.78, 0.98)], [m.hunger, Color(0.94, 0.58, 0.24)], [m.stamina, Color(0.95, 0.85, 0.22)]]

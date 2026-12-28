@@ -324,6 +324,8 @@ func _make_room(kind: String) -> void:
 func _prepare(m: Dictionary) -> void:
 	match m["id"]:
 		"herd":
+			if wildlife.following():
+				return
 			_make_room("mammoth")
 			for i in range(3):
 				var p: Vector3 = m["pos"] + Vector3(i * 6.0 - 6.0, 0, (i % 2) * 7.0)
@@ -333,6 +335,8 @@ func _prepare(m: Dictionary) -> void:
 					c.keep = true
 					_herd.append(c)
 		"den":
+			if wildlife.following():
+				return
 			_make_room("zombie_bear")
 			_boss = wildlife.add("zombie_bear", m["pos"], -PI * 0.5)
 			if _boss:
@@ -427,6 +431,10 @@ func _run_side(delta: float) -> void:
 					if m["part"] >= 1.0:
 						_complete(m)
 			"herd":
+				if wildlife.following():
+					_herd.assign(wildlife.alive().filter(func(c): return c.kind == "mammoth" and c.keep))
+					if _herd.is_empty():
+						continue # not told about them yet
 				_herd = _herd.filter(func(c): return is_instance_valid(c) and c.alive)
 				if _herd.is_empty():
 					m["state"] = "missed"
@@ -452,6 +460,12 @@ func _run_side(delta: float) -> void:
 					if _once("rad"):
 						gs.notify("เครื่องวัดรังสีดัง! เลือดกำลังลด รีบหยิบแล้วออกมา", "danger")
 			"den":
+				if wildlife.following():
+					var big := wildlife.pool.filter(func(c): return c.visible and c.boss)
+					if not big.is_empty():
+						_boss = big[0]
+						m["pos"] = _boss.global_position
+					continue # the game that runs it says when it is dead
 				if _boss == null or not is_instance_valid(_boss):
 					m["state"] = "missed"
 				elif not _boss.alive:
@@ -469,15 +483,51 @@ func _run_side(delta: float) -> void:
 		_alarm -= delta
 
 func _attack(kinds: Array, around: Vector3, far: float) -> void:
+	if wildlife.following():
+		NetworkManager.tell({"e": "attack", "k": kinds, "p": [around.x, around.y, around.z], "f": far})
+		return
+	attack(kinds, around, far, player)
+
+func attack(kinds: Array, around: Vector3, far: float, whom: Node) -> void:
 	for k in kinds:
 		var a := randf() * TAU
 		var p := around + Vector3(cos(a), 0, sin(a)) * far
 		p.y = world.get_floor_height_for_player(p)
 		var c := wildlife.add(k, p, 0.0)
 		if c:
-			c.provoke(player)
+			c.provoke(whom if whom else player)
+
+## A friend finished this one: the reward is already in the truck.
+func done_by_friend(id: String) -> void:
+	if id == "log":
+		has_log = true
+		_log_node.visible = false
+		return
+	if id == "serum":
+		has_serum = true
+		return
+	var m := _find(id)
+	if m.is_empty() or m["state"] == "done":
+		return
+	m["state"] = "done"
+	m["part"] = 1.0
+	if _props.has(id):
+		_props[id].visible = false
+	_win(m["title"], 150 + int(m["danger"]) * 90, m["reward"])
+	world._sync_radar_static_data()
 
 func _complete(m: Dictionary) -> void:
+	NetworkManager.tell({"e": "mission", "id": m["id"]})
+	var before := [GameState.fuel + GameState.reserve_fuel, GameState.food, GameState.spare_parts, GameState.medkits, GameState.flares]
+	_reward(m)
+	var now := [GameState.fuel + GameState.reserve_fuel, GameState.food, GameState.spare_parts, GameState.medkits, GameState.flares]
+	var got: Array = []
+	for i in range(5):
+		if now[i] > before[i]:
+			got.append({"type": ["fuel", "food", "parts", "medkit", "flare"][i], "amount": now[i] - before[i]})
+	GameState.share_supplies(got, str(m["title"]))
+
+func _reward(m: Dictionary) -> void:
 	m["state"] = "done"
 	m["part"] = 1.0
 	var gs := GameState
@@ -543,6 +593,7 @@ func use(what: String) -> void:
 	match what:
 		"log":
 			has_log = true
+			NetworkManager.tell({"e": "mission", "id": "log"})
 			_log_node.visible = false
 			AudioManager.play_sfx("click")
 			GameState.panel_requested.emit("บันทึกลับของ ดร.วรวุฒิ", "วันที่ 41: สัตว์ทดลองทนความหนาวได้ถึงลบเก้าสิบ แต่มันจำพวกเราไม่ได้อีกแล้ว\nวันที่ 58: ตัวใหญ่สุดพังกรงออกไป เสียงมันอยู่ในท่อเหนือหัวผมตอนนี้\nวันที่ 60: ผมทำเซรุ่มแก้สำเร็จหนึ่งหลอด เก็บไว้ในตู้นิรภัยที่ ZERO รหัส %s ถ้าใครอ่านอยู่ ได้โปรดจบเรื่องนี้แทนผมที" % code, [["เก็บบันทึกไว้", func(): pass]])
@@ -578,21 +629,31 @@ func _open_safe() -> void:
 func _try_code(c: String) -> void:
 	if c == code:
 		has_serum = true
+		NetworkManager.tell({"e": "mission", "id": "serum"})
 		AudioManager.play_sfx("door_slam", -6.0)
 		GameState.medkits += 2
+		GameState.share_supplies([{"type": "medkit", "amount": 2}], "เซรุ่ม")
 		GameState.notify("ได้เซรุ่มแก้การกลายพันธุ์แล้ว! และยาอีก 2 กล่อง", "good")
 	else:
 		_alarm = 25.0
 		AudioManager.play_sfx("mutant_roar", 0.0)
 		GameState.notify("รหัสผิด! สัญญาณดังลั่น พวกมันกำลังมา!", "danger")
-		var b: Building = world.ruins[1]
-		var c1 := wildlife.add("zombie_bear", b.global_position + Vector3(4.6, 0.15, 3.6), 0.0)
-		if c1:
-			c1.home = b
-			c1.provoke(player)
-		for o in wildlife.alive():
-			if o.home == b:
-				o.provoke(player)
+		if wildlife.following():
+			NetworkManager.tell({"e": "alarm"})
+		else:
+			sound_alarm(player)
+
+func sound_alarm(whom: Node) -> void:
+	if whom == null:
+		whom = player
+	var b: Building = world.ruins[1]
+	var c1 := wildlife.add("zombie_bear", b.global_position + Vector3(4.6, 0.15, 3.6), 0.0)
+	if c1:
+		c1.home = b
+		c1.provoke(whom)
+	for o in wildlife.alive():
+		if o.home == b:
+			o.provoke(whom)
 
 # ------------------------------------------------------------------ the list on screen
 func _unhandled_input(event: InputEvent) -> void:

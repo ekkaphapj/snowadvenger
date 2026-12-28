@@ -2,7 +2,6 @@ extends Node3D
 class_name CrewManager
 ## Everyone at the research centre, the two who may come along, and what they notice on the way.
 
-const MAX_TEAM := 2
 var world: AntarcticWorld
 var cruiser: SnowCruiser
 var player: PlayerController
@@ -86,10 +85,26 @@ func _hide(m: CrewMember, at: Vector3, where: String) -> void:
 	Missions.I.add_rescue(m, at, where)
 
 func passengers() -> Array:
-	return members.filter(func(m): return m.passenger and m.alive)
+	return members.filter(func(m): return m.passenger and m.alive and not m.puppet)
 
 func team() -> Array:
-	return members.filter(func(m): return m.recruited and m.alive and not m.passenger)
+	# Those this player invited; friends look after their own.
+	return members.filter(func(m): return m.recruited and m.alive and not m.passenger and not m.puppet)
+
+func unguarded() -> bool:
+	return guards().is_empty() and not members.any(func(m): return m.puppet and m.recruited and m.alive and m.aboard)
+
+func full() -> bool:
+	return SharedWorld.I.headcount() >= SharedWorld.CAPACITY
+
+func open_truck() -> void:
+	if GameState.cruiser_door_open:
+		return
+	if NetworkManager.is_multiplayer:
+		cruiser.toggle_door()
+	else:
+		GameState.cruiser_door_open = true
+		AudioManager.play_sfx("click", -8.0)
 
 func guards() -> Array:
 	return team().filter(func(m): return m.aboard or m.order == "guard" or m.global_position.distance_to(cruiser.global_position) < 14.0)
@@ -165,7 +180,7 @@ func _base_life(delta: float, in_hq: bool) -> void:
 		_gossip_in -= delta
 		if _gossip_in <= 0.0:
 			_gossip_in = 2.0
-			var staff := members.filter(func(m): return not m.recruited and m.alive and m.visible and m.hideout.x == INF and m.busy_until < gs.expedition_elapsed_sec and not m._spot.get("lie", false))
+			var staff := members.filter(func(m): return not m.puppet and not m.recruited and m.alive and m.visible and m.hideout.x == INF and m.busy_until < gs.expedition_elapsed_sec and not m._spot.get("lie", false))
 			for m in staff:
 				if m.global_position.distance_to(player.global_position) < 3.4 and may_say(m, "pass", 100.0):
 					var h := gs.time_of_day
@@ -221,7 +236,7 @@ func next_crumb(from: Vector3, cur: int) -> int:
 
 func _mind_the_door(delta: float) -> void:
 	# Whoever opened the cruiser door closes it again, and nobody lets the heat out for long.
-	if not GameState.cruiser_door_open or NetworkManager.is_multiplayer:
+	if not GameState.cruiser_door_open or (NetworkManager.is_multiplayer and not door_by_crew):
 		_door_time = 0.0
 		return
 	_door_time += delta
@@ -242,6 +257,8 @@ func _mind_the_door(delta: float) -> void:
 			_close_door()
 
 func _close_door() -> void:
+	if NetworkManager.is_multiplayer:
+		cruiser.toggle_door()
 	GameState.cruiser_door_open = false
 	door_by_crew = false
 	AudioManager.play_sfx("door_slam", -10.0)
@@ -522,18 +539,17 @@ func finish_repair(m: CrewMember) -> bool:
 	if gs.spare_parts <= 0:
 		m.say("no_parts")
 		return false
-	gs.spare_parts -= 1
 	gs.repairs_made += 1
 	var add := 30.0 * float(m.data["fix"])
 	var what := "ยางล้อ"
 	if gs.engine_integrity <= gs.hull_integrity and gs.engine_integrity <= gs.tire_integrity:
-		gs.engine_integrity = minf(100.0, gs.engine_integrity + add)
+		gs.use_stock({"spare_parts": 1, "engine": add})
 		what = "เครื่องยนต์"
 	elif gs.hull_integrity <= gs.tire_integrity:
-		gs.hull_integrity = minf(100.0, gs.hull_integrity + add)
+		gs.use_stock({"spare_parts": 1, "hull": add})
 		what = "ตัวถัง"
 	else:
-		gs.tire_integrity = minf(100.0, gs.tire_integrity + add)
+		gs.use_stock({"spare_parts": 1, "tires": add})
 	gs.notify("%s ซ่อม%sแล้ว (+%.0f%%)" % [m.data["name"], what, add], "good")
 	return true
 
@@ -544,13 +560,13 @@ func finish_cooking(m: CrewMember) -> void:
 			break
 		if who == null:
 			if gs.player_mode != gs.PlayerMode.ON_FOOT_OUTSIDE and gs.crew_hunger < 85.0:
-				gs.food -= 1
+				gs.use_stock({"food": 1})
 				gs.crew_hunger = minf(100.0, gs.crew_hunger + 48.0)
 				gs.crew_stamina = minf(100.0, gs.crew_stamina + 20.0)
 				gs.crew_warmth = minf(100.0, gs.crew_warmth + 20.0)
 				gs.notify("%s ทำอาหารร้อนให้คุณแล้ว (+48%% ความอิ่ม)" % m.data["name"], "good")
 		elif who.aboard and who.hunger < 75.0:
-			gs.food -= 1
+			gs.use_stock({"food": 1})
 			who.hunger = minf(100.0, who.hunger + 50.0)
 			who.warmth = minf(100.0, who.warmth + 15.0)
 	AudioManager.play_sfx("eat")
@@ -588,7 +604,7 @@ func on_creature_killed(_c: Creature, by: Node) -> void:
 		if may_say(by, "kill", 6.0): by.say("kill")
 	elif by is PlayerController:
 		for m in members:
-			if m.recruited and m.alive and not m.aboard and (_c.target == m or _c.global_position.distance_to(m.global_position) < 6.0):
+			if m.recruited and m.alive and not m.puppet and not m.aboard and (_c.target == m or _c.global_position.distance_to(m.global_position) < 6.0):
 				CrewBrain.feel(m, "saved", _c.info["name"])
 				if may_say(m, "thanks_save", 20.0):
 					m.say("thanks_save")
@@ -680,7 +696,7 @@ func _notice() -> void:
 		for m in team():
 			if m.data["medic"] and _with_player(m) and m._target == null:
 				_medic_in = 40.0
-				gs.medkits -= 1
+				gs.use_stock({"medkits": 1})
 				var up := 50.0 * float(m.data["heal"])
 				gs.crew_health = minf(100.0, gs.crew_health + up)
 				m.say("medic_you")
@@ -691,7 +707,7 @@ func _notice() -> void:
 			for o in team() + passengers():
 				if m.data["medic"] and m != o and m.aboard and o.aboard and o.health < 60.0:
 					_medic_in = 40.0
-					gs.medkits -= 1
+					gs.use_stock({"medkits": 1})
 					o.health = minf(100.0, o.health + 50.0 * float(m.data["heal"]))
 					m.say("patch_mate", {"name": o.data["name"]})
 					return
@@ -754,10 +770,14 @@ func nearest_to_talk() -> CrewMember:
 	return best
 
 func _hold(m: CrewMember, secs: float) -> void:
+	if m.puppet:
+		NetworkManager.tell({"e": "hold", "n": members.find(m), "s": secs})
+		return
+	m.busy_with = ""
 	m.busy_until = GameState.expedition_elapsed_sec + secs
 
 func talk_to(m: CrewMember) -> void:
-	if not m.recruited and m.hideout.x == INF:
+	if not m.recruited and m.hideout.x == INF and not m.puppet:
 		m.leave_spot()
 		m._stand_up()
 	_hold(m, 600.0)
@@ -772,7 +792,9 @@ func _talk_menu(m: CrewMember, txt: String) -> void:
 	var opt: Array = [["คุยเล่น", func(): _chat(m)]]
 	if GameState.is_web:
 		opt.append(["พิมพ์คุยเอง", func(): _type_to(m)])
-	if m.recruited:
+	if m.recruited and m.puppet:
+		pass # takes orders from the friend who invited them
+	elif m.recruited:
 		if not m.passenger:
 			opt.append(["สั่งงาน", func(): order_menu(m)])
 		opt.append(["ตอนนี้ควรทำอะไรดี?", func(): _answer(m, CrewBrain.advice(m))])
@@ -803,11 +825,11 @@ func _rescue_menu(m: CrewMember, txt: String) -> void:
 	var opt: Array = []
 	if gs.medkits > 0:
 		opt.append(["ทำแผลให้ (ใช้ยา 1 จาก %d)" % gs.medkits, func():
-			gs.medkits -= 1
+			gs.use_stock({"medkits": 1})
 			_rescue(m, 90.0, 30.0)])
 	if gs.food > 0:
 		opt.append(["ให้อาหารร้อน (ใช้อาหาร 1 จาก %d)" % gs.food, func():
-			gs.food -= 1
+			gs.use_stock({"food": 1})
 			_rescue(m, 70.0, 22.0)])
 	opt.append(["ลุกไหวไหม ไปขึ้นรถกัน", func(): _rescue(m, 45.0, 10.0)])
 	opt.append(["เกิดอะไรขึ้นที่นี่?", func(): _chat(m)])
@@ -821,7 +843,7 @@ func _rescue(m: CrewMember, health: float, trust: float) -> void:
 	CrewBrain.feel(m, "rescued")
 	m.speak(m.data["yes"])
 	AudioManager.play_sfx("victory", -12.0)
-	m.passenger = team().size() >= MAX_TEAM
+	m.passenger = full()
 	m.recruited = true
 	m.order = "follow"
 	m.task = ""
@@ -855,17 +877,14 @@ func _how_are_you(m: CrewMember) -> void:
 	_answer(m, t + " (เลือด %.0f อุ่น %.0f อิ่ม %.0f แรง %.0f)" % [m.health, m.warmth, m.hunger, m.stamina])
 
 func _give(m: CrewMember, _what: String) -> void:
-	GameState.medkits -= 1
+	GameState.use_stock({"medkits": 1})
 	m.health = minf(100.0, m.health + 50.0)
 	CrewBrain.feel(m, "healed")
 	_answer(m, CrewData.LINES["thanks"][0])
 
 func _invite(m: CrewMember) -> void:
-	if NetworkManager.is_multiplayer:
-		_answer(m, "ทีมคุณมีเพื่อนตัวจริงมาด้วยแล้วนี่{q} {i}ขออยู่เฝ้าสถานีดีกว่า")
-		return
-	if team().size() >= MAX_TEAM:
-		_answer(m, CrewData.LINES["refuse_full"][0])
+	if full():
+		_answer(m, "รถไปได้คันละ %d คน ตอนนี้ครบแล้วนี่{q}" % SharedWorld.CAPACITY if NetworkManager.is_multiplayer else CrewData.LINES["refuse_full"][0])
 		return
 	var need: Array = m.data["need"]
 	if not need.is_empty() and m.trust < 55.0: # friends come without conditions
@@ -881,13 +900,16 @@ func _invite(m: CrewMember) -> void:
 	_hold(m, 2.5)
 
 func recruit(m: CrewMember) -> void:
+	if m.puppet:
+		m.take_over()
 	m.leave_spot()
 	m.recruited = true
+	NetworkManager.tell({"e": "take", "n": members.find(m)})
 	m.order = "follow"
 	m.task = ""
 	_own_choice.erase(m)
 	AudioManager.play_sfx("victory", -12.0)
-	GameState.notify("%s เข้าร่วมทีมแล้ว! (%d/%d คน)" % [m.data["name"], team().size(), MAX_TEAM], "good")
+	GameState.notify("%s เข้าร่วมทีมแล้ว! (%d/%d คน)" % [m.data["name"], SharedWorld.I.headcount(), SharedWorld.CAPACITY], "good")
 	if int(m.data["levels"][CrewData.FIX]) >= 4:
 		GameState.notify("%s ซ่อมรถเก่ง เหมาะกับห้องควบคุมรถ" % m.data["name"], "info")
 
@@ -895,6 +917,7 @@ func dismiss(m: CrewMember) -> void:
 	m.say("dismiss")
 	m._stow_gun()
 	m.recruited = false
+	NetworkManager.tell({"e": "drop", "n": members.find(m)})
 	m.order = "follow"
 	m._need = ""
 	m._job = {}
@@ -1053,7 +1076,7 @@ func _status(m: CrewMember) -> String:
 func team_menu() -> void:
 	var t := team()
 	if t.is_empty():
-		GameState.notify("ยังไม่มีเพื่อนร่วมทีม เดินไปคุยและชวนคนในตึกศูนย์วิจัยได้ (สูงสุด 2 คน)", "info")
+		GameState.notify("ยังไม่มีเพื่อนร่วมทีม เดินไปคุยและชวนคนในตึกศูนย์วิจัยได้ (รถไปได้ %d คน ตอนนี้มี %d คน)" % [SharedWorld.CAPACITY, SharedWorld.I.headcount()], "info")
 		return
 	var opt: Array = []
 	var txt: Array[String] = []
@@ -1068,4 +1091,4 @@ func team_menu() -> void:
 			voice_on = not voice_on
 			team_menu()])
 	opt.append(["ปิด", func(): pass])
-	GameState.panel_requested.emit("ทีมของคุณ (%d/%d คน)" % [t.size(), MAX_TEAM], "\n".join(txt), opt)
+	GameState.panel_requested.emit("ทีมของคุณ (%d/%d คน)" % [SharedWorld.I.headcount(), SharedWorld.CAPACITY], "\n".join(txt), opt)

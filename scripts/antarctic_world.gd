@@ -1240,8 +1240,18 @@ func _update_buildings(delta: float) -> void:
 	var p := GameState.player_world_pos
 	var on_foot := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and GameState.phase == GameState.Phase.PLAYING
 	var dark := 0.0
+	var others: Array[Vector3] = []
+	if SharedWorld.I:
+		for f in SharedWorld.I.friends():
+			if not f.aboard:
+				others.append(f.global_position)
 	for b in buildings:
 		var close := b.near(p, 60.0)
+		for o in others:
+			if b.near(o, 60.0):
+				close = true # its doors work for friends and animals over there too
+				if b.near(o, 1.0):
+					b.visitors.append(o)
 		if not close and not b.interior.visible and b != warm_up_building:
 			continue
 		var active := (on_foot and b.near(p, 9.0)) or b == warm_up_building
