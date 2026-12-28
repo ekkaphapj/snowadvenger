@@ -82,6 +82,7 @@ func _ready() -> void:
 	_load_config()
 	_recall_vehicle()
 	GameState.music_on = recall("music") != "0"
+	GameState.steps_on = recall("steps") != "0"
 	_sync_http = HTTPRequest.new()
 	_sync_http.timeout = 8.0
 	add_child(_sync_http)
@@ -143,6 +144,85 @@ func radio_out(txt: String) -> void:
 	_radio_n += 1
 	_radio_text = "~%d|%s" % [_radio_n, txt]
 	GameState.chat_line.emit(player_name + " (วิทยุ)", txt, false)
+
+# ------------------------------------------------------------------ starting over needs everybody's yes
+# Asked and answered through the status text that travels with every player:
+# "^ask:<number>:<vehicle>", and back "^ok:<id of who asked>:<number>" or "^no:...".
+signal restart_asked(by: String, vehicle: String)
+signal restart_settled(text: String)
+var vote: String = ""
+var _vote_left: float = 0.0
+var _vote_n: int = 0
+var _vote_for: Dictionary = {}     # the question on this player's screen: {id, n}
+
+func asking() -> bool:
+	return vote.begins_with("^ask")
+
+func ask_restart(vehicle: String) -> void:
+	if asking():
+		return
+	_vote_n = randi() % 9000 + 1000
+	vote = "^ask:%d:%s" % [_vote_n, vehicle]
+	_vote_left = 40.0
+	_vote_for.clear()
+	if not remote_players.is_empty():
+		GameState.notify("ขอเริ่มเกมใหม่แล้ว รอเพื่อนกดตกลงให้ครบทุกคน", "info")
+	_count_votes()
+
+func answer_restart(yes: bool) -> void:
+	if _vote_for.is_empty():
+		return
+	vote = "^%s:%s:%d" % ["ok" if yes else "no", str(_vote_for["id"]).left(8), int(_vote_for["n"])]
+	_vote_left = 45.0
+
+func _status(p: Dictionary) -> PackedStringArray:
+	return str(p.get("status_text", "")).split(":")
+
+func votes() -> Vector2i: # yes so far, out of
+	var me := player_id.left(8)
+	var yes := 0
+	for p in remote_players:
+		var s := _status(p)
+		if s[0] == "^ask" or (s.size() == 3 and s[0] == "^ok" and s[1] == me and int(s[2]) == _vote_n):
+			yes += 1
+	return Vector2i(yes + 1, remote_players.size() + 1)
+
+func _settle(text: String) -> void:
+	vote = ""
+	_vote_for.clear()
+	restart_settled.emit(text)
+	if text != "":
+		GameState.notify(text, "warn")
+
+func _count_votes() -> void:
+	if asking():
+		var me := player_id.left(8)
+		var first := true
+		for p in remote_players:
+			var s := _status(p)
+			if s.size() == 3 and s[0] == "^no" and s[1] == me and int(s[2]) == _vote_n:
+				_settle("%s ยังไม่อยากเริ่มใหม่ เล่นต่อกันก่อนนะ" % str(p.get("name", "เพื่อน")))
+				return
+			if s[0] == "^ask" and str(p.get("player_id", "")) < player_id:
+				first = false # both asked: one of the two does it
+		var v := votes()
+		if v.x >= v.y and first:
+			var truck := vote.get_slice(":", 2)
+			_settle("")
+			send_action("finish") # the server only starts over when the old journey is finished
+			send_action("new_expedition", {"vehicle": truck})
+		return
+	for p in remote_players:
+		var s := _status(p)
+		if s.size() == 3 and s[0] == "^ask":
+			var id := str(p.get("player_id", ""))
+			if _vote_for.get("id", "") != id or int(_vote_for.get("n", 0)) != int(s[1]):
+				_vote_for = {"id": id, "n": int(s[1])}
+				vote = ""
+				restart_asked.emit(str(p.get("name", "เพื่อน")), s[2])
+			return
+	if not _vote_for.is_empty(): # withdrawn, refused by somebody, or too late
+		_settle("")
 
 func _hear_radio(p: Dictionary) -> void:
 	var t := str(p.get("status_text", ""))
@@ -490,6 +570,8 @@ func leave_room() -> void:
 	_reset_live_session()
 	_enter_again_in = -1.0
 	epoch = 0.0
+	vote = ""
+	_vote_for.clear()
 	is_multiplayer = false
 	is_host = false
 	room_code = ""
@@ -676,6 +758,15 @@ func _friend_moved(msg: Dictionary) -> void:
 		vehicle_moved.emit(msg["v"])
 
 func _process(delta: float) -> void:
+	if is_multiplayer:
+		if vote != "":
+			_vote_left -= delta
+			if _vote_left <= 0.0:
+				if asking():
+					_settle("เพื่อนยังตอบไม่ครบ ลองขอเริ่มใหม่อีกครั้ง")
+				else:
+					vote = ""
+		_count_votes()
 	if _enter_again_in > 0.0:
 		_enter_again_in -= delta
 		if _enter_again_in <= 0.0:
@@ -713,7 +804,9 @@ func _do_sync() -> void:
 	local_pose["is_sleeping"] = is_local_sleeping
 	# The look travels with the animation name, so friends see it without any change on the server.
 	local_pose["anim"] = str(local_pose.get("anim", "idle")).get_slice("|", 0) + "|" + Looks.pack(look) + ("|%d" % GameState.armor if GameState.armor != 0 else "")
-	if _radio_text != "":
+	if vote != "":
+		local_pose["status_text"] = vote
+	elif _radio_text != "":
 		local_pose["status_text"] = _radio_text
 	var body_dict: Dictionary = {
 		"player_id": player_id,
@@ -757,6 +850,9 @@ func _on_sync_completed(_result: int, code: int, _headers: PackedStringArray, bo
 		_apply_snapshot(parsed)
 
 func _restart_shared() -> void:
+	vote = ""
+	_vote_for.clear()
+	restart_settled.emit("")
 	for k in _drained:
 		_drained[k] = 0.0
 	room_joined.emit(room_code, true)

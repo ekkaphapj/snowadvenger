@@ -195,6 +195,7 @@ func wake_in_bedroom() -> void:
 	var at := world_ref.hq.global_position + Vector3(x, 3.7, 4.2 + 2.9 * (randi() % 3))
 	at.y = world_ref.get_floor_height_for_player(at)
 	_end_act()
+	GameState.riding = false
 	global_position = at
 	GameState.player_world_pos = at
 	yaw = PI * 0.5
@@ -209,13 +210,11 @@ func surface_at(p: Vector3, aboard: bool) -> String:
 	var b := world_ref.building_at(p)
 	return "floor" if b and b.covers(p) else "snow"
 
-var _walked: float = 0.0
+var _step_state: Dictionary = {}
 
 func _steps(moved: float, sprinting: bool, aboard: bool) -> void:
-	_walked += moved
-	if _walked > (1.25 if sprinting else 0.80):
-		_walked = 0.0
-		AudioManager.footstep(global_position, surface_at(global_position, aboard), 1.0 if sprinting else 0.8)
+	if moved > 0.002:
+		AudioManager.walk_steps(anim_player, _step_state, global_position, surface_at(global_position, aboard), -13.0 if sprinting else -16.0)
 
 func reset_to_station_alpha() -> void:
 	wake_in_bedroom()
@@ -325,6 +324,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		GameState.toggle_camera_view()
 		return
 
+	if event is InputEventKey and event.pressed and not event.echo and (event.physical_keycode == KEY_TAB or (event.keycode == KEY_ESCAPE and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED)):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		GameState.touch_menu_pressed.emit()
+		get_viewport().set_input_as_handled()
+		return
+
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_lmb_held = false
@@ -386,7 +391,7 @@ func _process(delta: float) -> void:
 
 func _publish_pose() -> void:
 	if NetworkManager.is_multiplayer:
-		var anim_key := str(_act.get("kind", "idle"))
+		var anim_key := "sit" if GameState.riding else str(_act.get("kind", "idle"))
 		if _current_anim == _anim_run and _anim_run != "":
 			anim_key = "run"
 		elif _current_anim == _anim_walk and _anim_walk != "":
@@ -865,10 +870,60 @@ func _process_outside_walk(delta: float) -> void:
 		if camera.global_position.distance_squared_to(look_at_pt) > 0.01:
 			camera.look_at(look_at_pt, Vector3.UP)
 
+func _seat_taken() -> bool:
+	var at: Vector3 = cruiser_ref.plan["seat2"]
+	return NetworkManager.remote_players.any(func(p): return str(p.get("anim", "")).begins_with("sit") and int(p.get("mode", 0)) == GameState.PlayerMode.ON_FOOT_IN_CRUISER \
+		and Vector3(float(p.get("lx", 0.0)), float(p.get("ly", 0.0)), float(p.get("lz", 0.0))).distance_to(at) < 0.6)
+
+func _start_riding() -> void:
+	AudioManager.play_sfx("click")
+	GameState.riding = true
+	GameState.weapon_slot = -1
+	yaw = 0.0
+	pitch = deg_to_rad(-6.0)
+	_update_visibility()
+
+func _stop_riding() -> void:
+	if not GameState.riding:
+		return
+	GameState.riding = false
+	cruiser_local_pos = cruiser_ref.plan["stand2"]
+	_current_anim = ""
+	_update_visibility()
+
+## Beside the driver: the view from the seat turns with the truck, the other view follows it from outside.
+func _process_riding(delta: float) -> void:
+	var vr := cruiser_ref.visual_root
+	cruiser_local_pos = cruiser_ref.plan["seat2"]
+	global_position = vr.to_global(cruiser_local_pos)
+	GameState.player_world_pos = global_position
+	GameState.current_room_name = cruiser_ref.get_room_name_at_local_pos(cruiser_local_pos)
+	body_root.global_basis = vr.global_basis
+	if _current_anim != "sit":
+		_current_anim = "sit"
+		anim_player.play("sit", 0.15)
+		anim_player.speed_scale = 1.0
+	if GameState.camera_view == GameState.CameraView.FIRST_PERSON:
+		yaw = clampf(wrapf(yaw, -PI, PI), -2.2, 2.2)
+		var eye: Vector3 = cruiser_ref.plan["eye"] + Vector3(cruiser_local_pos.x - float(cruiser_ref.plan["seat"].x), 0, 0)
+		camera.global_position = vr.to_global(eye)
+		camera.look_at(vr.to_global(eye + Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch)) * 5.0), vr.global_basis.y)
+		return
+	var a := cruiser_ref.heading_rad + yaw
+	var p := clampf(-pitch + 0.16, 0.08, 0.8)
+	var at := cruiser_ref.global_position + Vector3(0, 3.4, 0)
+	var eye := at + Vector3(sin(a) * cos(p), sin(p), cos(a) * cos(p)) * 17.0
+	eye.y = maxf(eye.y, world_ref.get_terrain_height(eye.x, eye.z) + 1.8)
+	camera.global_position = camera.global_position.lerp(eye, minf(1.0, delta * 8.0)) if camera.global_position.distance_to(eye) < 12.0 else eye
+	camera.look_at(at, Vector3.UP)
+
 func _process_cruiser_interior_walk(delta: float) -> void:
 	if not cruiser_ref:
 		return
 	camera.current = true
+	if GameState.riding:
+		_process_riding(delta)
+		return
 	var inp := _get_walk_input()
 	var speed := 3.1
 
@@ -1057,28 +1112,29 @@ func _scan_outside_interactables() -> void:
 		var cdist := p.distance_to(cd_pos)
 		if cdist < 2.8 and cdist < best_d:
 			best_d = cdist
-			if not GameState.cruiser_door_open:
-				best = {
-					"kind": "cruiser_open",
-					"prompt": "[E] เปิดประตูรถ",
-					"sub": "เปิดประตูข้างรถเพื่อเดินเข้าไปในห้องโดยสาร"
-				}
-			else:
-				best = {
-					"kind": "cruiser_enter",
-					"prompt": "[E] เดินขึ้นรถ",
-					"sub": "กด [C] หรือปุ่ม ปิดประตูรถ เพื่อปิดประตู"
-				}
-				# the button panel on the outside wall, just behind the door
-				var bp: Vector3 = cruiser_ref.visual_root.to_global(cruiser_ref.plan["button"])
-				var button_d := Vector2(p.x - bp.x, p.z - bp.z).length()
-				if button_d < 0.95:
-					best_d = minf(best_d, button_d)
-					best = {"kind": "cruiser_open", "prompt": "[E] ปิดประตูรถ", "sub": "ปุ่มข้างประตู"}
+			best = {"kind": "cruiser_enter", "prompt": "[E] ขึ้นรถ", "sub": _door_hint()}
 
 	_apply_interact_prompt(best)
 
+func _door_hint() -> String:
+	var act := "ปิด" if GameState.cruiser_door_open else "เปิด"
+	return "ปุ่ม %sประตู อยู่ด้านขวา" % act if GameState.mobile_controls_enabled else "กด [C] เพื่อ%sประตูรถ" % act
+
+## Through the boarding door. When it is shut it opens for you and falls shut behind you.
+func _through_door() -> bool:
+	if GameState.cruiser_door_open:
+		AudioManager.play_sfx("click")
+		return true
+	if absf(GameState.current_speed_kmh) > 6.0:
+		GameState.notify("รถกำลังวิ่งอยู่ รอให้จอดก่อน", "warn")
+		return false
+	AudioManager.play_sfx("door_slam", -8.0)
+	return true
+
 func _scan_interior_interactables() -> void:
+	if GameState.riding:
+		_apply_interact_prompt({"kind": "interior", "id": "ride", "prompt": "[E] ลุกจากที่นั่ง", "sub": "" if GameState.mobile_controls_enabled else "ขยับเมาส์เพื่อมองวิว  •  [V] มองจากนอกรถ"})
+		return
 	var best: Dictionary = {}
 	var best_d := 999.0
 	var lp := cruiser_local_pos + Vector3(0, 0.8, 0)
@@ -1131,16 +1187,15 @@ func _scan_interior_interactables() -> void:
 				"galley":
 					pr = "[E] ปรุงและรับประทานอาหารร้อน (เสบียงเหลือ %d)" % GameState.food
 					sub = "เพิ่มความอิ่ม +44%, ความอบอุ่น +18%, ความสดชื่น +14%"
-				"door_button":
-					pr = "[E] ปิดประตูรถ" if GameState.cruiser_door_open else "[E] เปิดประตูรถ"
-					sub = "ปุ่มข้างประตู" if GameState.mobile_controls_enabled else "ปุ่มข้างประตู  •  กด [C] ได้ทุกที่ในรถ"
 				"cruiser_door_in":
-					if GameState.cruiser_door_open:
-						pr = "[E] เดินลงจากรถ"
-						sub = "หรือกด [C] / ปุ่ม ปิดประตูรถ เพื่อปิดประตูกันหนาว"
+					pr = "[E] ลงจากรถ"
+					sub = _door_hint()
+				"co_seat":
+					if _seat_taken():
+						pr = "มีคนนั่งอยู่แล้ว"
 					else:
-						pr = "[E] เปิดประตูรถ"
-						sub = "เปิดประตูข้างรถก่อนเดินลงไปด้านนอก"
+						pr = "[E] นั่งข้างคนขับ"
+						sub = "นั่งชมวิวและช่วยดูทาง"
 				"bunk":
 					pr = "[E] นอนพักผ่อนในห้องนอน (3 ชั่วโมง)"
 					sub = "ฟื้นความสดชื่น +55%, สุขภาพ +18% และรอให้พายุหิมะสงบ"
@@ -1252,10 +1307,9 @@ func _trigger_current_interact() -> void:
 			world_ref.toggle_abandoned_station_door(_current_interact["station"])
 		"ab_loot":
 			world_ref.loot_abandoned_station_item(_current_interact["station"], _current_interact["slot"])
-		"cruiser_open":
-			toggle_cruiser_door()
 		"cruiser_enter":
-			AudioManager.play_sfx("click")
+			if not _through_door():
+				return
 			cruiser_local_pos = cruiser_ref.get_interior_entry_local_pos()
 			yaw = PI * 0.5
 			if GameState.armor == 2:
@@ -1287,13 +1341,13 @@ func _trigger_current_interact() -> void:
 								near_d = dd
 								near_name = str(st["name"])
 					GameState.notify("วิทยุนำทาง: เหลือ %.0f ม. ถึง Omega | จุดเสบียงใกล้สุด: %s (%.0f ม.)" % [GameState.distance_remaining, near_name, near_d], "info")
-				"door_button":
-					toggle_cruiser_door()
+				"ride":
+					_stop_riding()
+				"co_seat":
+					if not _seat_taken():
+						_start_riding()
 				"cruiser_door_in":
-					if not GameState.cruiser_door_open:
-						cruiser_ref.toggle_door()
-					else:
-						AudioManager.play_sfx("click")
+					if _through_door():
 						var exit_wp := cruiser_ref.get_exterior_door_world_pos() + cruiser_ref.visual_root.global_transform.basis.x * 1.1
 						exit_wp.y = world_ref.get_floor_height_for_player(exit_wp)
 						global_position = exit_wp

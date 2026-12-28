@@ -127,6 +127,7 @@ func _load_rest() -> void:
 	_reset_entities_to_alpha()
 
 	GameState.request_restart.connect(_on_restart)
+	GameState.exit_requested.connect(_on_exit)
 	GameState.vehicle_chosen.connect(_on_vehicle_chosen)
 	GameState.respawn_now.connect(_on_respawn)
 	NetworkManager.player_moved.connect(_on_player_moved)
@@ -267,13 +268,22 @@ func _use_vehicle(k: String) -> void:
 
 func _on_restart() -> void:
 	if NetworkManager.is_multiplayer: # the whole team starts over together
-		NetworkManager.send_action("new_expedition", {"vehicle": GameState.vehicle})
+		NetworkManager.ask_restart(GameState.vehicle)
 		return
 	await _use_vehicle(GameState.vehicle)
 	world.reset_world()
 	_reset_entities_to_alpha()
 	GameState.start_new_expedition()
 	GameState.woke_up.emit("ตื่นนอนที่ศูนย์วิจัย Alpha")
+
+func _on_exit() -> void:
+	NetworkManager.save_user_progress(GameState.distance_traveled, false)
+	NetworkManager.leave_room()
+	GameState.start_new_expedition() # everything back to how it was before the journey
+	world.reset_world()
+	_reset_entities_to_alpha()
+	GameState.set_phase(GameState.Phase.TITLE)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _on_coop_room_joined(_code: String, _created: bool) -> void:
 	_clear_remote_avatars()
@@ -333,10 +343,18 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 		var pmode := int(p.get("mode", 1))
 		var in_cruiser := (pmode == GameState.PlayerMode.ON_FOOT_IN_CRUISER or pmode == GameState.PlayerMode.DRIVING)
 
+		# Somebody who has just come in is announced before their first pose, which carries the look.
+		var worn := str(p.get("anim", "")).get_slice("|", 1) if "|" in str(p.get("anim", "")) else ""
+		if worn == "" and not _remote_avatars.has(pid):
+			continue
+		if worn != "" and _remote_avatars.has(pid) and _remote_avatars[pid]["look"] != worn:
+			_remote_avatars[pid]["root"].queue_free()
+			_remote_avatars.erase(pid)
+
 		if not _remote_avatars.has(pid):
 			var root := Node3D.new()
 			root.name = "CrewAvatar_" + pid.left(8)
-			var look := Looks.unpack(str(p.get("anim", "")).get_slice("|", 1))
+			var look := Looks.unpack(worn)
 			var mdl := Looks.build(look)
 			mdl.rotation.y = PI
 			root.add_child(mdl)
@@ -357,8 +375,8 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			_remote_avatars[pid] = {
 				"root": root, "ap": ap, "label": lb,
 				"in_cruiser": in_cruiser, "cur_anim": "",
-				"model": mdl, "g": look["g"],
-				"track": NetTrack.new(), "walked": 0.0, "mode": pmode
+				"model": mdl, "g": look["g"], "look": worn,
+				"track": NetTrack.new(), "steps": {}, "mode": pmode
 			}
 
 		var av: Dictionary = _remote_avatars[pid]
@@ -442,7 +460,4 @@ func _process(delta: float) -> void:
 		r.position = tr.pos
 		r.rotation.y = tr.yaw
 		if tr.speed > 0.6 and av["mode"] != GameState.PlayerMode.DRIVING:
-			av["walked"] += tr.speed * delta
-			if av["walked"] > 0.85:
-				av["walked"] = 0.0
-				AudioManager.footstep(r.global_position, player.surface_at(r.global_position, bool(av["in_cruiser"])), 0.55)
+			AudioManager.walk_steps(av["ap"], av["steps"], r.global_position, player.surface_at(r.global_position, bool(av["in_cruiser"])), -20.0)

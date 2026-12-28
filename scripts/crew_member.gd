@@ -55,7 +55,7 @@ var _blind: float = 0.0
 var _target: Creature
 var _think: float = 0.0
 var _job: Dictionary = {}
-var _stride: float = 0.0
+var _steps: Dictionary = {}
 var _sack: Array = []          # loot collected on this trip
 var armored: bool = false      # one of the three suits from the truck
 var _need: String = ""         # eat, sleep, heal, warm
@@ -394,11 +394,8 @@ func _walk(run: bool, delta: float) -> void:
 		_turn(atan2(flat.x, flat.z), delta * 9.0)
 	var real := Vector2(q.x - p.x, q.z - p.z).length() / maxf(delta, 0.0001)
 	_moving = lerpf(_moving, real, minf(1.0, delta * 10.0))
-	_stride += real * delta
-	if _stride > (1.15 if real > 3.0 else 0.78):
-		_stride = 0.0
-		if aboard == (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE):
-			AudioManager.footstep(global_position, mgr.player.surface_at(global_position, aboard), 0.5)
+	if real > 0.6 and aboard == (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE):
+		AudioManager.walk_steps(_ap, _steps, global_position, mgr.player.surface_at(global_position, aboard), -24.0)
 	if real < speed * 0.25:
 		_stuck += delta
 		if _stuck > 1.6:

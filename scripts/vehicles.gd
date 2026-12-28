@@ -13,7 +13,7 @@ const LIST := {
 	"polar": {
 		"name": "POLAR EXPLORER", "short": "รถบ้าน 2 ชั้น", "text": "กว้างขวาง มีห้องเครื่อง ห้องพยาบาล และห้องนอนแยกชั้น",
 		"wear": 1.0, "parts": 8, "decks": 1 + 1,
-		"entry": Vector3(0.65, A, 0.1), "exit": Vector3(1.35, A, 0.1), "stand": Vector3(0.0, B, -4.65), "seat": Vector3(0.0, B, -5.55),
+		"entry": Vector3(0.65, A, 0.1), "exit": Vector3(1.35, A, 0.1), "stand": Vector3(0.0, B, -4.65), "seat": Vector3(0.0, B, -5.55), "seat2": Vector3(1.38, B, -5.55), "stand2": Vector3(1.10, B, -4.60),
 		"eye": Vector3(0.0, B + 1.42, -5.70), "hold": Vector3(-0.1, A, 7.35), "console": Vector3(-1.10, B, 3.05), "watch": [1.1, 4.95, 3.0],
 		"stove": [Vector3(0.75, B, 2.65), E], "cook": [Vector3(-0.25, A, 2.65), -E], "heal": [Vector3(0.45, A, 5.48), E], "fix": [Vector3(0.32, A, -3.70), E],
 		"beside_bed": Vector3(0.1, B, 6.55), "beds": [[Vector3(-1.62, B, 8.30), 0.62], [Vector3(-1.62, B, 8.30), 1.62]],
@@ -36,7 +36,7 @@ const LIST := {
 	"rover": {
 		"name": "ROVER 8X8", "short": "รถลุย 3 ที่นั่ง", "text": "อึด พังยาก มีเรดาร์จับสัตว์ร้ายและเครื่องสแกนตึก",
 		"wear": 0.35, "parts": 3, "decks": 1,
-		"entry": Vector3(0.65, F, 0.1), "exit": Vector3(0.95, F, 0.1), "stand": Vector3(0.0, F, -3.40), "seat": Vector3(-0.95, F, -4.12),
+		"entry": Vector3(0.65, F, 0.1), "exit": Vector3(0.95, F, 0.1), "stand": Vector3(0.0, F, -3.40), "seat": Vector3(-0.95, F, -4.12), "seat2": Vector3(0.95, F, -4.12), "stand2": Vector3(0.45, F, -3.35),
 		"eye": Vector3(-0.95, F + 1.42, -4.28), "hold": Vector3(0.0, F, 6.1), "console": Vector3(-1.12, F, -1.73), "watch": [-5.0, 1.3, 1.5],
 		"stove": [Vector3(-1.0, F, 0.70), -E], "cook": [Vector3(-1.0, F, 2.70), -E], "heal": [Vector3(-0.85, F, 5.20), -E], "fix": [Vector3(0.85, F, 5.15), E],
 		"beside_bed": Vector3(-0.1, F, 8.2), "beds": [[Vector3(-1.65, F, 10.1), 0.56], [Vector3(-1.65, F, 10.1), 1.40]],

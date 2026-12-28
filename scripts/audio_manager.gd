@@ -44,7 +44,7 @@ func load_rest() -> void:
 		"door_slam": "res://assets/audio/door_slam.wav",
 	}
 	for n in ["bear_growl", "bear_huff", "mutant_growl", "mutant_scream", "mutant_click", "seal_moan", "mammoth_rumble", "howl_far", "claw_metal",
-			"step_giant", "step_snow0", "step_snow1", "step_snow2", "step_snow3", "step_floor0", "step_floor1", "step_floor2", "step_metal0", "step_metal1", "step_metal2", "radar_ping", "radio_in", "armor_on", "armor_off"]:
+			"step_giant", "step_snow0", "step_snow1", "step_snow2", "step_snow3", "step_snow4", "step_floor0", "step_floor1", "step_floor2", "step_floor3", "step_floor4", "step_metal0", "step_metal1", "step_metal2", "step_metal3", "step_metal4", "radar_ping", "radio_in", "armor_on", "armor_off"]:
 		sfx_map[n] = "res://assets/audio/%s.wav" % n
 	for k in sfx_map:
 		var res = load(sfx_map[k])
@@ -95,10 +95,29 @@ func play_at(sound: String, at: Vector3, vol_db: float = -4.0, reach: float = 40
 		db -= 9.0
 	play_sfx(sound, db, pitch * randf_range(0.93, 1.07))
 
-func footstep(at: Vector3, surface: String, loud: float) -> void:
-	var n: int = {"snow": 4, "floor": 3, "metal": 3}[surface]
-	var aboard := surface == "metal" or GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE
-	play_at("step_%s%d" % [surface, randi() % n], at, linear_to_db(loud) - (13.0 if surface == "metal" else 11.0) + (9.0 if aboard else 0.0), 18.0)
+# When the feet touch the ground, as a part of each animation.
+const TOUCH := {"walk": [0.34, 0.83], "run": [0.43, 0.91]}
+var _last_step: int = -1
+
+## Call every frame for somebody who walks: a soft step when a foot comes down. `state` remembers where they were.
+func walk_steps(ap: AnimationPlayer, state: Dictionary, at: Vector3, surface: String, db: float) -> void:
+	if not GameState.steps_on or ap == null or not TOUCH.has(ap.current_animation):
+		return
+	var part := fposmod(ap.current_animation_position / maxf(ap.current_animation_length, 0.01), 1.0)
+	var was: float = state.get("step_at", part)
+	state["step_at"] = part
+	var now := Time.get_ticks_msec()
+	for t: float in TOUCH[ap.current_animation]:
+		if (was < t and part >= t) or (part < was - 0.5 and (part >= t or was < t)):
+			if now - int(state.get("step_ms", 0)) < 300: # quick feet: one sound for every other step
+				return
+			state["step_ms"] = now
+			var n := randi() % 5
+			if n == _last_step:
+				n = (n + 1) % 5
+			_last_step = n
+			play_at("step_%s%d" % [surface, n], at, db, 12.0)
+			return
 
 func _night_sounds(delta: float) -> void:
 	_howl_in -= delta

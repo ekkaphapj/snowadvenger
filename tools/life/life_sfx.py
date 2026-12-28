@@ -19,22 +19,7 @@ def save(n,x,rate,p=.9,loop=False,drive=1.0):
 env=lambda t,at,a,d: np.where(t>=at,(1-np.exp(-np.clip(t-at,0,None)/a))*np.exp(-np.clip(t-at,0,None)/d),0)
 
 # ------------------------------------------------------------------ footsteps
-for i in range(4):   # snow: crystals crushed in a quick crackle, heel then sole
-    t=T(.34); x=np.zeros(len(t))
-    for k in range(150):
-        at=abs(g.normal(.055 if k%3 else .15,.035)); fr=g.uniform(1400,5200)
-        q=np.clip(t-at,0,None); x+=(t>=at)*np.sin(2*np.pi*fr*q+g.uniform(0,6))*np.exp(-q*g.uniform(260,700))*g.uniform(.1,.5)
-    x+=.9*f(N(len(t)),500,3400)*(env(t,.01,.012,.045)+.7*env(t,.12,.016,.05))
-    x+=1.1*f(N(len(t)),60,240)*env(t,.008,.006,.04)
-    save('step_snow%d'%i,f(x,b=6500),22050,.8)
-for i in range(3):   # boots on a hard floor
-    t=T(.24); x=1.6*np.sin(2*np.pi*(95-i*7)*t)*np.exp(-t*48)
-    x+=.8*f(N(len(t)),300,1900)*env(t,.001,.0015,.016)+.5*f(N(len(t)),1500,5200)*env(t,.075,.004,.02)
-    save('step_floor%d'%i,x,22050,.8)
-for i in range(3):   # tread plate and steel steps
-    t=T(.42); x=.9*f(N(len(t)),250,2600)*env(t,.001,.0015,.013)
-    for k,(fr,a) in enumerate(((212,.8),(467,.55),(811,.4),(1330,.28),(2140,.16))): x+=a*np.sin(2*np.pi*fr*(1+i*.035)*t+k)*np.exp(-t*(16+k*9))
-    save('step_metal%d'%i,x,22050,.75)
+# people: see steps.py
 t=T(.6); x=1.7*np.sin(2*np.pi*(44*t-6*t*t))*np.exp(-t*9)+.5*f(N(len(t)),50,500)*env(t,.002,.01,.07); save('step_giant',x,16000,.9)
 
 # ------------------------------------------------------------------ voices

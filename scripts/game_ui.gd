@@ -735,10 +735,17 @@ func _build_hud() -> void:
 	)
 	_hud_root.add_child(_btn_touch_toggle)
 	var mb := _music_button(13)
-	mb.position = Vector2(186, 14)
+	mb.position = Vector2(284, 14)
+	_menu_btn = _make_button("เมนู  [Tab]", Color(0.16, 0.36, 0.54, 0.95), 13)
+	_menu_btn.position = Vector2(186, 14)
+	_menu_btn.focus_mode = Control.FOCUS_NONE
+	_menu_btn.pressed.connect(open_menu)
+	_hud_root.add_child(_menu_btn)
+	NetworkManager.restart_asked.connect(_on_restart_asked)
+	NetworkManager.restart_settled.connect(_on_restart_settled)
 	_hud_root.add_child(mb)
 	_armor_btn = _make_button("", Color(0.10, 0.36, 0.30, 0.9), 13)
-	_armor_btn.position = Vector2(300, 14)
+	_armor_btn.position = Vector2(300, 50)
 	_armor_btn.focus_mode = Control.FOCUS_NONE
 	_armor_btn.pressed.connect(func(): GameState.touch_armor_pressed.emit())
 	_hud_root.add_child(_armor_btn)
@@ -827,14 +834,79 @@ func open_menu() -> void:
 			act.call()
 			open_menu()
 	var view := "ในตัวละคร" if GameState.camera_view == GameState.CameraView.FIRST_PERSON else "จากด้านหลัง"
-	GameState.panel_requested.emit("เมนู", "เลือกแล้วเมนูจะยังเปิดอยู่ กด กลับไปเล่น เมื่อเสร็จ", [
+	GameState.panel_requested.emit("เมนู", "", [
+		["เริ่มเกมใหม่", _ask_new_game],
+		["ออกจากเกม", _ask_exit],
 		["มุมมอง: " + view, again.call(GameState.toggle_camera_view)],
 		["ความเร็วกล้อง: " + str(speeds[at][0]), again.call(func(): GameState.set_look_speed(speeds[(at + 1) % 3][1]))],
 		["ไฟ: " + ("เปิด" if GameState.headlights_on else "ปิด"), again.call(func(): GameState.touch_lights_pressed.emit())],
 		["เพลง: " + ("เปิด" if GameState.music_on else "ปิด"), again.call(func(): GameState.set_music(not GameState.music_on))],
+		["เสียงเดิน: " + ("เปิด" if GameState.steps_on else "ปิด"), again.call(func(): GameState.set_steps(not GameState.steps_on))],
 		["ฮีตเตอร์รถ: ระดับ %d" % GameState.heater_level, again.call(GameState.cycle_heater)],
 		["ยิงพลุ (เหลือ %d)" % GameState.flares, func(): GameState.touch_flare_pressed.emit()],
 		["กลับไปเล่น", func(): pass],
+	])
+
+func _ask_new_game() -> void:
+	var other := "polar" if GameState.vehicle == "rover" else "rover"
+	var alone := NetworkManager.remote_players.is_empty()
+	var go := func(k: String) -> void:
+		if NetworkManager.is_multiplayer:
+			NetworkManager.ask_restart(k)
+			return
+		GameState.choose_vehicle(k)
+		GameState.request_restart.emit()
+	GameState.panel_requested.emit("เริ่มเกมใหม่?", "เริ่มตั้งแต่ต้นที่ศูนย์วิจัย Alpha ของและระยะทางในรอบนี้จะหายไป" if alone else "เพื่อนออนไลน์ทุกคนต้องกดตกลงก่อน จึงจะเริ่มใหม่พร้อมกัน", [
+		["เริ่มใหม่ รถคันเดิม", go.bind(GameState.vehicle)],
+		["เริ่มใหม่ เปลี่ยนเป็น " + str(Vehicles.of(other)["name"]), go.bind(other)],
+		["เล่นต่อ", func(): pass],
+	])
+
+func _ask_exit() -> void:
+	GameState.panel_requested.emit("ออกจากเกม?", "เพื่อนยังเล่นต่อได้ และคุณกลับเข้ามาใหม่ได้ทุกเมื่อ" if NetworkManager.is_multiplayer else "กลับไปหน้าแรก การเดินทางรอบนี้จะไม่ถูกเก็บไว้", [
+		["ออกไปหน้าแรก", func(): GameState.exit_requested.emit()],
+		["เล่นต่อ", func(): pass],
+	])
+
+var _asked: Array = [] # who wants to start over, and with which truck; shown as soon as no other panel is open
+
+func _on_restart_asked(by: String, vehicle: String) -> void:
+	_asked = [by, vehicle]
+	AudioManager.play_sfx("radio_in", -6.0)
+
+func _on_restart_settled(text: String) -> void:
+	_asked = []
+	if _vote_open:
+		_vote_open = false
+		crew_ui.close()
+	if text != "" and GameState.phase != GameState.Phase.PLAYING:
+		_end_reason.text = text
+
+var _vote_open: bool = false
+
+func _show_vote() -> void:
+	if GameState.phase in [GameState.Phase.VICTORY, GameState.Phase.GAME_OVER]:
+		if NetworkManager.asking():
+			var v := NetworkManager.votes()
+			_end_reason.text = "รอเพื่อนกดเล่นใหม่ให้ครบ (%d/%d คน)" % [v.x, v.y]
+		elif not _asked.is_empty():
+			_end_reason.text = "%s ขอเริ่มใหม่ กดปุ่ม เล่นใหม่อีกครั้ง เพื่อตกลง" % _asked[0]
+		return
+	if _asked.is_empty() or GameState.ui_modal or GameState.phase != GameState.Phase.PLAYING:
+		return
+	var by: String = _asked[0]
+	var truck := str(Vehicles.of(Vehicles.clean(_asked[1]))["name"])
+	_asked = []
+	_vote_open = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var pick := func(yes: bool) -> void:
+		_vote_open = false
+		NetworkManager.answer_restart(yes)
+		if yes:
+			GameState.notify("ตกลงแล้ว รอเพื่อนคนอื่นให้ครบ", "good")
+	GameState.panel_requested.emit("%s ขอเริ่มเกมใหม่" % by, "ถ้าทุกคนตกลง จะกลับไปเริ่มที่ศูนย์วิจัย Alpha พร้อมกันด้วยรถ " + truck, [
+		["ตกลง เริ่มใหม่", pick.bind(true)],
+		["ไม่ตกลง เล่นต่อ", pick.bind(false)],
 	])
 
 func _apply_mobile_layout() -> void:
@@ -846,6 +918,7 @@ func _apply_mobile_layout() -> void:
 	var tall := vs.x < vs.y
 	_btn_touch_toggle.text = "ปุ่มสัมผัสมือถือ: เปิด" if mob else "ปุ่มสัมผัสมือถือ: ปิด"
 	_btn_touch_toggle.visible = not GameState.is_mobile
+	_menu_btn.visible = not mob
 	_music_btns[-1].visible = not mob # on a phone it is in the menu
 	_mode_panel.visible = not mob
 	# MobileControls draws its own compact status, so the desktop panels step aside.
@@ -1011,6 +1084,7 @@ func _mark_music() -> void:
 
 var _music_btns: Array[Button] = []
 var _armor_btn: Button
+var _menu_btn: Button
 
 func _music_button(size: int) -> Button:
 	var b := _make_button("", Color(0.20, 0.26, 0.42, 0.9), size)
@@ -1080,6 +1154,7 @@ func _on_notification(text: String, kind: String) -> void:
 	tw.tween_callback(toast.queue_free)
 
 func _process(delta: float) -> void:
+	_show_vote()
 	var cold_factor := clampf((45.0 - GameState.crew_warmth) / 45.0, 0.0, 1.0)
 	var storm_frost := GameState.storm_intensity * (0.35 if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE else 0.10)
 	var target_frost := clampf(maxf(cold_factor * 0.75, storm_frost), 0.0, 0.85)
@@ -1163,7 +1238,7 @@ func _update_hud() -> void:
 	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
 		_lbl_mode_title.text = "เดินในรถ " + str(Vehicles.of(GameState.vehicle)["name"])
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: ประตูรถ | T: ทีม | X: ชุดเกราะ\n" + ("หน้าไปหลัง: ขับรถ/เรดาร์/ตู้ปืน/ครัว/เก็บของ/นอน" if GameState.vehicle == "rover" else "ชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/ควบคุม/นอน")
+		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: เปิด/ปิดประตู | T: ทีม | X: เกราะ\n" + ("หน้าไปหลัง: ขับรถ/เรดาร์/ตู้ปืน/ครัว/เก็บของ/นอน" if GameState.vehicle == "rover" else "ชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/ควบคุม/นอน")
 	else:
 		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"

@@ -151,6 +151,8 @@ func _build_pages() -> void:
 
 func _show_page(id: String) -> void:
 	_page = id
+	if room:
+		room.feeds_open = id == "cams"
 	for f in _feeds:
 		f.visible = id == "cams"
 	if room.radar:

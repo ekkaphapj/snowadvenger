@@ -463,13 +463,13 @@ static func rooms(c: SnowCruiser) -> void:
 		dark.append([Rect2(b["min_x"], b["min_z"], b["max_x"] - b["min_x"], b["max_z"] - b["min_z"]), F + 0.012, 0.45])
 	Decor.contact_shadows(p, dark, Rect2(-2.24, -5.0, 4.48, 14.5))
 	c.interior_interactables.append_array([
+		{"id": "co_seat", "deck": 1, "pos": Vector3(0.90, F + 0.8, -3.70), "radius": 1.05},
 		{"id": "drive_seat", "deck": 1, "pos": Vector3(-0.55, F + 0.8, -4.00), "radius": 1.25},
 		{"id": "control", "deck": 1, "pos": Vector3(-1.0, F + 0.8, -1.73), "radius": 1.5},
 		{"id": "armor", "deck": 1, "pos": Vector3(1.30, F + 0.8, 0.95), "radius": 0.95},
 		{"id": "gun_locker", "deck": 1, "pos": Vector3(1.5, F + 0.8, -1.95), "radius": 1.3},
 		{"id": "heater", "deck": 1, "pos": Vector3(-1.7, F + 0.8, 0.70), "radius": 1.25},
 		{"id": "cruiser_door_in", "deck": 1, "pos": Vector3(1.6, F + 0.8, 0.10), "radius": 1.5},
-		{"id": "door_button", "deck": 1, "pos": Vector3(1.75, F + 0.8, 1.02), "radius": 0.75},
 		{"id": "galley", "deck": 1, "pos": Vector3(-1.1, F + 0.8, 2.75), "radius": 1.6},
 		{"id": "medkit", "deck": 1, "pos": Vector3(-1.45, F + 0.8, 5.15), "radius": 1.35},
 		{"id": "storage", "deck": 1, "pos": Vector3(-1.2, F + 0.8, 6.30), "radius": 1.45},

@@ -391,7 +391,6 @@ func _add_solid_box(deck: int, min_x: float, max_x: float, min_z: float, max_z: 
 func _register_stations() -> void:
 	interior_interactables = [
 		# Deck 1 Stations
-		{"id": "door_button",     "deck": 1, "pos": Vector3(1.95, DECK1_Y + 0.8, 1.02),  "radius": 0.85},
 		{"id": "cruiser_door_in", "deck": 1, "pos": Vector3(2.0, DECK1_Y + 0.8, 0.10),   "radius": 2.1},
 		{"id": "armor",           "deck": 1, "pos": Vector3(1.40, DECK1_Y + 0.8, 0.85),  "radius": 1.0},
 		{"id": "gun_locker",      "deck": 1, "pos": Vector3(1.9, DECK1_Y + 0.8, -1.40),  "radius": 1.5},
@@ -402,6 +401,7 @@ func _register_stations() -> void:
 		{"id": "spare_tire",      "deck": 1, "pos": Vector3(0.0, DECK1_Y + 0.8, 7.75),   "radius": 1.9},
 		# Deck 2 Stations
 		{"id": "drive_seat",      "deck": 2, "pos": Vector3(0.0, DECK2_Y + 0.8, -5.55),  "radius": 2.4},
+		{"id": "co_seat",         "deck": 2, "pos": Vector3(1.38, DECK2_Y + 0.8, -5.00),  "radius": 1.05},
 		{"id": "radio_chart",     "deck": 2, "pos": Vector3(1.0, DECK2_Y + 0.8, -1.65),  "radius": 2.2},
 		{"id": "control",         "deck": 2, "pos": Vector3(-1.0, DECK2_Y + 0.8, 3.05),  "radius": 1.7},
 		{"id": "heater",          "deck": 2, "pos": Vector3(1.3, DECK2_Y + 0.8, 2.50),   "radius": 1.5},
@@ -509,7 +509,7 @@ func _update_interior_visibility() -> void:
 	var show := false
 	match GameState.player_mode:
 		GameState.PlayerMode.ON_FOOT_IN_CRUISER:
-			show = true
+			show = not (GameState.riding and GameState.camera_view == GameState.CameraView.THIRD_PERSON)
 		GameState.PlayerMode.DRIVING:
 			show = GameState.camera_view == GameState.CameraView.FIRST_PERSON
 		GameState.PlayerMode.ON_FOOT_OUTSIDE:

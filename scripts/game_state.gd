@@ -18,6 +18,7 @@ signal touch_flare_pressed
 signal touch_lights_pressed
 signal mobile_controls_toggled(enabled: bool)
 signal request_restart
+signal exit_requested                 # back to the title screen
 signal request_sleep_skip(hours: float)
 signal control_requested()
 signal panel_requested(title: String, text: String, options: Array) # options: [label, Callable, enabled]
@@ -84,6 +85,8 @@ var crew_lost: int = 0
 var npc_driving: bool = false
 var in_hq: bool = false                  # warm and safe
 var in_ruin: bool = false                # out of the wind, but cold and dark
+var steps_on: bool = true              # footsteps can be turned off in the menu
+var riding: bool = false               # sitting beside the driver
 var ui_modal: bool = false               # a dialogue or menu is open
 var hurt_by: String = ""
 var _hurt_recent: float = 0.0
@@ -230,6 +233,10 @@ func set_phase(new_phase: int) -> void:
 func can_switch_mode() -> bool:
 	return Time.get_ticks_msec() >= mode_switch_lock_until_ms
 
+func set_steps(on: bool) -> void:
+	steps_on = on
+	NetworkManager.remember("steps", "1" if on else "0")
+
 func set_player_mode(new_mode: int) -> void:
 	if player_mode == new_mode:
 		return
@@ -278,6 +285,7 @@ func start_new_expedition() -> void:
 	locker_weapons.append({"id": "pistol", "mag": 12})
 	armory = {"pistol": 3, "shotgun": 2, "rifle": 2, "carbine": 2}
 	armor = 0
+	riding = false
 	armor_others = 0
 	armor_changed.emit()
 	fire_held = false

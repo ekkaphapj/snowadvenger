@@ -17,6 +17,9 @@ var sees: float = 65.0
 var radar: bool = false
 var scan: Dictionary = {}          # the building alongside: {place, part 0..1, marks: [{at, level, bad, name}]}
 
+var feeds_open: bool = true        # the desk shows the cameras, not the radar or the radio
+var _mount: Basis = Basis.IDENTITY
+var _walls: Array[MeshInstance3D] = []
 var _cams: Array[Camera3D] = []
 var _radar_vp: SubViewport
 var _scan_view: ScanDisplay
@@ -29,7 +32,7 @@ var _warned: Dictionary = {}
 
 func build(at: Vector3) -> void:
 	# `at`: middle of the screen wall, which faces +x
-	var size := Vector2i(384, 216) if GameState.is_mobile else Vector2i(640, 360)
+	var size := Vector2i(384, 216) if GameState.is_mobile else Vector2i(576, 324)
 	cams = cruiser.plan["cams"]
 	sees = cruiser.plan["sees"]
 	radar = cruiser.plan["radar"]
@@ -49,9 +52,9 @@ func build(at: Vector3) -> void:
 		views.append(vp)
 		_cams.append(cam)
 		if not radar:
-			_screen(vp.get_texture(), at + Vector3(0.05, 0.31 - 0.59 * int(n / 2), 0.98 - 0.98 * (n % 2)), 0.93, 0.53, d["name"])
+			_walls.append(_screen(vp.get_texture(), at + Vector3(0.05, 0.31 - 0.59 * int(n / 2), 0.98 - 0.98 * (n % 2)), 0.93, 0.53, d["name"]))
 		elif n < 2: # the other two are shown at the desk only
-			_screen(vp.get_texture(), at + Vector3(0.05, 0.31 - 0.59 * n, 0.98), 0.93, 0.53, d["name"])
+			_walls.append(_screen(vp.get_texture(), at + Vector3(0.05, 0.31 - 0.59 * n, 0.98), 0.93, 0.53, d["name"]))
 		n += 1
 	_gauge_vp = SubViewport.new()
 	_gauge_vp.size = Vector2i(800, 1000)
@@ -137,13 +140,34 @@ func _process(delta: float) -> void:
 		_radar_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if not watched():
 		return
-	# One camera at a time, like a real multiplexer: it costs a fraction of a second view of the world.
-	if _frame % (5 if GameState.is_mobile else 3) == 0:
-		_next = (_next + 1) % cams.size()
-		var d: Dictionary = cams[_next]
-		var basis := cruiser.visual_root.global_basis.orthonormalized() * Basis.from_euler(Vector3(deg_to_rad(d["pitch"]), deg_to_rad(d["yaw"]), 0))
-		_cams[_next].global_transform = Transform3D(basis, cruiser.visual_root.to_global(d["pos"]))
-		views[_next].render_target_update_mode = SubViewport.UPDATE_ONCE
+	# One camera in every frame, in turn: the pictures keep moving and every frame costs the same.
+	# They hang in stabilised mounts, so the bumps under the wheels do not shake them.
+	var level := Basis(Vector3.UP, cruiser.heading_rad)
+	_mount = level if _mount == Basis.IDENTITY else _mount
+	var now := cruiser.visual_root.global_basis.orthonormalized()
+	_mount = _mount.slerp(now, 1.0 - exp(-delta * 2.5)).orthonormalized()
+	if GameState.is_mobile and _frame % 2 == 1:
+		return
+	var shown := _shown()
+	if shown.is_empty():
+		return
+	_next = (_next + 1) % shown.size()
+	var i: int = shown[_next]
+	var d: Dictionary = cams[i]
+	var turn := Basis(Vector3.UP, cruiser.heading_rad) * (Basis(Vector3.UP, _mount.get_euler().y).inverse() * _mount) # no lag when turning
+	_cams[i].global_transform = Transform3D(turn * Basis.from_euler(Vector3(deg_to_rad(d["pitch"]), deg_to_rad(d["yaw"]), 0)), cruiser.visual_root.to_global(d["pos"]))
+	views[i].render_target_update_mode = SubViewport.UPDATE_ONCE
+
+## The cameras whose picture can be seen right now.
+func _shown() -> Array:
+	if panel_open:
+		return range(cams.size()) if feeds_open else []
+	var eye := get_viewport().get_camera_3d()
+	var out: Array = []
+	for i in range(_walls.size()):
+		if eye and eye.is_position_in_frustum(_walls[i].global_position) or eye and eye.is_position_in_frustum(_walls[i].to_global(Vector3(0.45, 0, 0))) or eye and eye.is_position_in_frustum(_walls[i].to_global(Vector3(-0.45, 0, 0))):
+			out.append(i)
+	return out
 
 func camera(i: int) -> Camera3D:
 	return _cams[i]
