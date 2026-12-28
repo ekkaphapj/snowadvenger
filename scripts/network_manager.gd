@@ -6,6 +6,8 @@ signal auth_logged_out
 signal room_joined(code: String, is_host: bool)
 signal room_left
 signal room_error(msg: String)
+signal player_moved(p: Dictionary)           # one friend, straight from the server
+signal vehicle_moved(v: Dictionary)
 signal state_synced(room: Dictionary, players: Array)
 signal driver_claim_result(accepted: bool, notice: String)
 signal health_checked(ok: bool, msg: String)
@@ -14,11 +16,12 @@ signal remote_flare_launched(origin: Vector3, fwd: Vector3)
 const CONFIG_PATH := "user://mp_config.cfg"
 const DEFAULT_SERVER_URL := "https://snow-cruiser-coop-d1.ekapap-j.workers.dev"
 const SESSION_KEY := "snow_cruiser_session"
-const SYNC_INTERVAL := 0.25        # crewmates in the room: smooth shared movement
+const SYNC_INTERVAL := 0.12        # crewmates in the room: smooth shared movement
+const FULL_EVERY := 5              # one sync in this many asks for everything, the others only send
 const SYNC_INTERVAL_SOLO := 2.0    # alone in the room: nobody to show movement to
 const SYNC_INTERVAL_HTTP := 0.5    # fallback when WebSocket is blocked (each sync is a billed request)
 const WS_CONNECT_TIMEOUT := 6.0
-const WS_REPLY_TIMEOUT := 8.0
+const WS_REPLY_TIMEOUT := 6.0
 const WS_MAX_FAILURES := 3
 
 var server_url: String = DEFAULT_SERVER_URL
@@ -78,6 +81,7 @@ var local_vehicle: Dictionary = {}
 func _ready() -> void:
 	_load_config()
 	_recall_vehicle()
+	GameState.music_on = recall("music") != "0"
 	_sync_http = HTTPRequest.new()
 	_sync_http.timeout = 8.0
 	add_child(_sync_http)
@@ -146,7 +150,23 @@ func _hear_radio(p: Dictionary) -> void:
 	if t.begins_with("~") and _radio_heard.get(id, "") != t:
 		_radio_heard[id] = t
 		GameState.chat_line.emit(str(p.get("name", "เพื่อน")) + " (วิทยุ)", t.get_slice("|", 1), false)
-		AudioManager.play_sfx("click", -4.0)
+		AudioManager.play_sfx("radio_in", -8.0)
+
+func remember(key: String, value: String) -> void:
+	if OS.has_feature("web"):
+		_web_write("snowcruiser_" + key, value)
+	var cfg := ConfigFile.new()
+	cfg.load(CONFIG_PATH)
+	cfg.set_value("kept", key, value)
+	cfg.save(CONFIG_PATH)
+
+func recall(key: String) -> String:
+	if OS.has_feature("web"):
+		var v := _web_read("snowcruiser_" + key)
+		if v != "none":
+			return v
+	var cfg := ConfigFile.new()
+	return str(cfg.get_value("kept", key, "")) if cfg.load(CONFIG_PATH) == OK else ""
 
 func remember_vehicle(k: String) -> void:
 	if OS.has_feature("web"):
@@ -416,78 +436,60 @@ func test_server(url_raw: String) -> void:
 		req.queue_free()
 		health_checked.emit(false, "ไม่สามารถส่งคำขอเชื่อมต่อไปยังเซิร์ฟเวอร์ได้")
 
-func create_room(url_raw: String, p_name: String) -> void:
-	var u := _clean_url(url_raw)
-	server_url = u
-	player_name = p_name.strip_edges()
+## Everybody shares one room: walk in, whether or not somebody is there already.
+var entering: bool = false
+var epoch: float = 0.0          # changes when the team starts a new expedition
+
+func enter_room() -> void:
+	if entering:
+		return
+	entering = true
+	player_name = player_name.strip_edges()
 	if player_name == "":
 		player_name = "Explorer"
-	save_config()
-
-	var payload := JSON.stringify({"player_id": player_id, "name": player_name})
 	var req := HTTPRequest.new()
-	req.timeout = 10.0
+	req.timeout = 12.0
 	add_child(req)
 	req.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
 		req.queue_free()
-		var parsed = JSON.parse_string(body.get_string_from_utf8())
+		entering = false
+		var parsed = JSON.parse_string(body.get_string_from_utf8()) if code > 0 else null
 		if code == 200 and typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
+			var back := is_multiplayer # only reconnecting: stay where we are
 			is_multiplayer = true
-			is_host = true
-			room_code = str(parsed.get("code", ""))
-			last_event_id = 0
+			room_code = str(parsed.get("code", "ALPHA"))
+			is_host = str(parsed.get("room", {}).get("host_id", "")) == player_id
 			_reset_live_session()
+			var same := back and epoch == float(parsed.get("room", {}).get("epoch", 0.0))
+			epoch = float(parsed.get("room", {}).get("epoch", 0.0))
+			if not same:
+				last_event_id = 0
 			_apply_snapshot(parsed)
-			room_joined.emit(room_code, true)
+			if not same:
+				room_joined.emit(room_code, bool(parsed.get("created", false)))
+		elif is_multiplayer:
+			_enter_again_in = 5.0
+		elif code == 404:
+			room_error.emit("เซิร์ฟเวอร์ยังเป็นรุ่นเก่า ให้เจ้าของเกมเปิดไฟล์ update_server.bat หนึ่งครั้ง")
 		else:
-			var msg := str(parsed.get("error", "สร้างห้องไม่สำเร็จ (HTTP %d)" % code)) if typeof(parsed) == TYPE_DICTIONARY else ("สร้างห้องไม่สำเร็จ (HTTP %d)" % code)
-			room_error.emit(msg)
-	)
-	var err := req.request(u + "/api/rooms/create", ["Content-Type: application/json"], HTTPClient.METHOD_POST, payload)
+			room_error.emit("เข้าห้องไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่ (%d)" % code))
+	var err := req.request(_clean_url(server_url) + "/api/rooms/enter", ["Content-Type: application/json"], HTTPClient.METHOD_POST,
+		JSON.stringify({"player_id": player_id, "name": player_name, "vehicle": GameState.vehicle}))
 	if err != OK:
 		req.queue_free()
-		room_error.emit("ไม่สามารถเชื่อมต่อ Cloudflare Server ได้")
+		entering = false
+		room_error.emit("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้")
 
-func join_room(url_raw: String, p_name: String, code_raw: String) -> void:
-	var u := _clean_url(url_raw)
-	var rc := code_raw.strip_edges().to_upper()
-	if rc == "":
-		room_error.emit("กรุณากรอกรหัสห้อง 4 ตัวก่อนกดเข้าร่วม")
-		return
-	server_url = u
-	player_name = p_name.strip_edges()
-	if player_name == "":
-		player_name = "Crewmate"
-	save_config()
-
-	var payload := JSON.stringify({"player_id": player_id, "name": player_name, "code": rc})
-	var req := HTTPRequest.new()
-	req.timeout = 10.0
-	add_child(req)
-	req.request_completed.connect(func(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
-		req.queue_free()
-		var parsed = JSON.parse_string(body.get_string_from_utf8())
-		if code == 200 and typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
-			is_multiplayer = true
-			is_host = false
-			room_code = str(parsed.get("code", rc))
-			last_event_id = 0
-			_reset_live_session()
-			_apply_snapshot(parsed)
-			room_joined.emit(room_code, false)
-		else:
-			var msg := str(parsed.get("error", "เข้าห้องไม่สำเร็จ (HTTP %d)" % code)) if typeof(parsed) == TYPE_DICTIONARY else ("เข้าห้องไม่สำเร็จ (HTTP %d)" % code)
-			room_error.emit(msg)
-	)
-	var err := req.request(u + "/api/rooms/join", ["Content-Type: application/json"], HTTPClient.METHOD_POST, payload)
-	if err != OK:
-		req.queue_free()
-		room_error.emit("ไม่สามารถเชื่อมต่อ Cloudflare Server ได้")
+var _enter_again_in: float = -1.0
+var _ws_again_in: float = 0.0
+var _syncs: int = 0
 
 func leave_room() -> void:
-	if is_multiplayer and is_local_driver():
-		send_action("release_driver")
+	if is_multiplayer:
+		send_action("leave")
 	_reset_live_session()
+	_enter_again_in = -1.0
+	epoch = 0.0
 	is_multiplayer = false
 	is_host = false
 	room_code = ""
@@ -617,6 +619,10 @@ func _poll_ws(delta: float) -> void:
 				_ws_timer += delta
 				if _ws_timer > WS_REPLY_TIMEOUT:
 					_ws_failed()
+		WebSocketPeer.STATE_CLOSING:
+			_ws_timer += delta
+			if _ws_timer > 2.0:
+				_ws_failed()
 		WebSocketPeer.STATE_CLOSED:
 			_ws_failed()
 
@@ -624,18 +630,61 @@ func _on_ws_message(raw: String) -> void:
 	var msg = JSON.parse_string(raw)
 	if typeof(msg) != TYPE_DICTIONARY:
 		return
+	if msg.get("t") == "p":
+		_friend_moved(msg)
+		return
+	if msg.get("t") == "state":
+		if _pending_actions == 0:
+			_apply_snapshot(msg)
+		return
 	if msg.get("t") == "sync":
 		_sync_busy = false
 	else:
 		_pending_actions = maxi(0, _pending_actions - 1)
 	if not bool(msg.get("ok", false)):
+		if "not found" in str(msg.get("error", "")).to_lower(): # the room was cleared while we were away
+			enter_room()
+		return
+	if msg.get("lite"):
 		return
 	if msg.get("t") == "sync":
 		_apply_snapshot(msg)
 	else:
 		_apply_action_reply(msg, _pending_actions == 0 and _action_queue.is_empty())
 
+func _friend_moved(msg: Dictionary) -> void:
+	var p: Dictionary = msg.get("p", {})
+	var id := str(p.get("player_id", ""))
+	if id == "" or id == player_id:
+		return
+	var known := false
+	for i in range(remote_players.size()):
+		if str(remote_players[i].get("player_id", "")) == id:
+			remote_players[i] = p
+			known = true
+	for i in range(all_players.size()):
+		if typeof(all_players[i]) == TYPE_DICTIONARY and str(all_players[i].get("player_id", "")) == id:
+			all_players[i] = p
+	if not known:
+		remote_players.append(p)
+		all_players.append(p)
+	_hear_radio(p)
+	player_moved.emit(p)
+	if msg.has("v") and not is_vehicle_owner():
+		for k in ["vx", "vy", "vz", "heading", "speed", "pitch", "roll", "vts"]:
+			latest_room[k] = msg["v"].get(k, latest_room.get(k, 0.0))
+		vehicle_moved.emit(msg["v"])
+
 func _process(delta: float) -> void:
+	if _enter_again_in > 0.0:
+		_enter_again_in -= delta
+		if _enter_again_in <= 0.0:
+			enter_room()
+	if _ws == null and _ws_failures >= WS_MAX_FAILURES: # on plain requests: try the live line again now and then
+		_ws_again_in -= delta
+		if _ws_again_in <= 0.0:
+			_ws_again_in = 25.0
+			_ws_failures = WS_MAX_FAILURES - 1
 	if _ws_closing != null:
 		_ws_closing.poll()
 		if _ws_closing.get_ready_state() == WebSocketPeer.STATE_CLOSED:
@@ -673,8 +722,13 @@ func _do_sync() -> void:
 		"player": local_pose,
 		"drain": _drained
 	}
+	local_pose["ts"] = Time.get_ticks_msec()
 	if is_vehicle_owner():
+		local_vehicle["ts"] = Time.get_ticks_msec()
 		body_dict["vehicle"] = local_vehicle
+	_syncs += 1
+	if all_players.size() > 1 and _syncs % FULL_EVERY != 0 and _ws_is_open():
+		body_dict["lite"] = 1
 
 	if _ws_is_open():
 		body_dict["t"] = "sync"
@@ -694,11 +748,23 @@ func _do_sync() -> void:
 
 func _on_sync_completed(_result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	_sync_busy = false
+	if is_multiplayer and code == 404:
+		enter_room()
 	if not is_multiplayer or code != 200:
 		return
 	var parsed = JSON.parse_string(body.get_string_from_utf8())
 	if typeof(parsed) == TYPE_DICTIONARY and bool(parsed.get("ok", false)):
 		_apply_snapshot(parsed)
+
+func _restart_shared() -> void:
+	for k in _drained:
+		_drained[k] = 0.0
+	room_joined.emit(room_code, true)
+
+func apply_latest() -> void:
+	# start_new_expedition() has just filled in a fresh expedition: put the shared one back.
+	_local_override_until_ms.clear()
+	_apply_snapshot({"room": latest_room.duplicate(), "players": all_players.duplicate(), "drain_ack": {}})
 
 func _apply_vehicle_condition(r: Dictionary, ack: Variant) -> void:
 	var fields := {
@@ -720,6 +786,10 @@ func _apply_snapshot(snap: Dictionary) -> void:
 	var r = snap.get("room", {})
 	if typeof(r) == TYPE_DICTIONARY and not r.is_empty():
 		latest_room = r
+		is_host = str(r.get("host_id", "")) == player_id
+		if epoch != 0.0 and float(r.get("epoch", epoch)) != epoch: # somebody started over: everyone goes back to the beginning
+			epoch = float(r["epoch"])
+			_restart_shared.call_deferred()
 		if not has_local_override("driver"):
 			driver_id = str(r.get("driver_id", ""))
 			driver_name = str(r.get("driver_name", ""))

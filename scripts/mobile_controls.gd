@@ -10,7 +10,7 @@ const PILL := Vector2(98, 58)
 const STEER_SIZE := Vector2(330, 140)
 const GAS_SIZE := Vector2(150, 176)
 const BRAKE_SIZE := Vector2(136, 140)
-const VITALS_SIZE := Vector2(256, 134)
+const VITALS_SIZE := Vector2(256, 88)
 
 const C_BLUE := Color(0.10, 0.30, 0.47, 0.72)
 const C_GREEN := Color(0.10, 0.52, 0.31, 0.80)
@@ -42,10 +42,12 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameState.phase_changed.connect(func(_p): _update_visibility())
 	GameState.mobile_controls_toggled.connect(func(_e): _update_visibility())
+	GameState.player_down.connect(func(_r): _update_visibility())
+	GameState.woke_up.connect(func(_r): _update_visibility())
 	_update_visibility()
 
 func _update_visibility() -> void:
-	visible = GameState.phase == GameState.Phase.PLAYING and GameState.mobile_controls_enabled
+	visible = GameState.phase == GameState.Phase.PLAYING and GameState.mobile_controls_enabled and GameState.down_for <= 0.0
 	_release_all()
 
 func _notification(what: int) -> void:
@@ -379,23 +381,23 @@ func _draw_driving() -> void:
 
 func _draw_status() -> void:
 	var o := Vector2(12, 12)
-	draw_style_box(_style(C_DARK), Rect2(o, VITALS_SIZE))
+	# The explorer on the left; the driver also gets the two gauges that matter at the wheel.
 	var left := [
-		["น้ำมัน", GameState.fuel / GameState.MAX_FUEL_TANK, Color(0.95, 0.68, 0.18)],
-		["แรง", GameState.crew_stamina / 100.0, Color(0.95, 0.85, 0.22)],
 		["อุ่น", GameState.crew_warmth / 100.0, Color(0.32, 0.78, 0.98)],
 		["อิ่ม", GameState.crew_hunger / 100.0, Color(0.94, 0.58, 0.24)],
+		["แรง", GameState.crew_stamina / 100.0, Color(0.95, 0.85, 0.22)],
 	]
-	var right := [
-		["เลือด", GameState.crew_health / 100.0, Color(0.28, 0.86, 0.48)],
-		["ตัวรถ", GameState.hull_integrity / 100.0, Color(0.78, 0.55, 0.92)],
-		["เครื่อง", GameState.engine_integrity / 100.0, Color(0.42, 0.78, 0.62)],
-		["ล้อ", GameState.tire_integrity / 100.0, Color(0.58, 0.70, 0.84)],
-	]
-	for i in 4:
+	var right: Array = []
+	if GameState.crew_health < 98.5:
+		right.append(["เจ็บ", GameState.crew_health / 100.0, Color(0.92, 0.30, 0.26)])
+	if _driving():
+		right.append(["น้ำมัน", GameState.fuel / GameState.MAX_FUEL_TANK, Color(0.95, 0.68, 0.18)])
+		right.append(["รถ", GameUI.vehicle_condition() / 100.0, Color(0.42, 0.78, 0.62)])
+	draw_style_box(_style(C_DARK), Rect2(o, VITALS_SIZE if not right.is_empty() else Vector2(130, VITALS_SIZE.y)))
+	for i in left.size():
 		_bar(o + Vector2(10, 9 + i * 25), left[i])
+	for i in right.size():
 		_bar(o + Vector2(134, 9 + i * 25), right[i])
-	_text(o + Vector2(VITALS_SIZE.x * 0.5, 120), "อาหาร %d  อะไหล่ %d  ยาง %d  ยา %d" % [GameState.food, GameState.spare_parts, GameState.spare_tires, GameState.medkits], 16, VITALS_SIZE.x - 16.0, Color(0.80, 0.91, 0.98))
 
 	# Where am I, how far to go.
 	var info := info_rect(size)
@@ -415,7 +417,7 @@ func _draw_status() -> void:
 
 static func info_rect(vs: Vector2) -> Rect2:
 	if vs.x < vs.y:
-		return Rect2(12, 154, vs.x - 24.0, 88)
+		return Rect2(12, 146, vs.x - 24.0, 88)
 	var x0 := 12.0 + VITALS_SIZE.x + 10.0
 	var x1 := vs.x - M - PILL.x * 3.0 - 16.0 - 10.0
 	var w := minf(x1 - x0, 400.0)

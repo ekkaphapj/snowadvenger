@@ -128,6 +128,8 @@ func _load_rest() -> void:
 
 	GameState.request_restart.connect(_on_restart)
 	GameState.vehicle_chosen.connect(_on_vehicle_chosen)
+	GameState.respawn_now.connect(_on_respawn)
+	NetworkManager.player_moved.connect(_on_player_moved)
 	if cruiser.kind != GameState.vehicle: # changed while the rest was still loading
 		await cruiser.set_vehicle(GameState.vehicle)
 	GameState.phase_changed.connect(_on_phase_changed)
@@ -247,6 +249,7 @@ func _on_phase_changed(new_phase: int) -> void:
 	if new_phase == GameState.Phase.PLAYING and GameState.distance_traveled < 1.0 and not NetworkManager.is_multiplayer:
 		world.reset_world()
 		_reset_entities_to_alpha()
+		GameState.woke_up.emit("ตื่นนอนที่ศูนย์วิจัย Alpha")
 
 func _on_vehicle_chosen(k: String) -> void:
 	if GameState.phase == GameState.Phase.TITLE:
@@ -263,38 +266,54 @@ func _use_vehicle(k: String) -> void:
 	ui.set_vehicle_busy(false)
 
 func _on_restart() -> void:
+	if NetworkManager.is_multiplayer: # the whole team starts over together
+		NetworkManager.send_action("new_expedition", {"vehicle": GameState.vehicle})
+		return
 	await _use_vehicle(GameState.vehicle)
-	if NetworkManager.is_multiplayer:
-		NetworkManager.leave_room()
 	world.reset_world()
 	_reset_entities_to_alpha()
 	GameState.start_new_expedition()
+	GameState.woke_up.emit("ตื่นนอนที่ศูนย์วิจัย Alpha")
 
-func _on_coop_room_joined(code: String, is_host_flag: bool) -> void:
-	# The room remembers the host's truck as a door that is open, so the server needs no change.
-	if is_host_flag:
-		if GameState.vehicle != "polar":
-			NetworkManager.send_action("toggle_door", {"door_id": "vehicle_" + GameState.vehicle})
-	else:
-		GameState.vehicle = "rover" if bool(NetworkManager.latest_doors.get("vehicle_rover", false)) else "polar"
+func _on_coop_room_joined(_code: String, _created: bool) -> void:
+	_clear_remote_avatars()
+	GameState.vehicle = Vehicles.clean(str(NetworkManager.latest_room.get("vehicle", "polar")))
 	await _use_vehicle(GameState.vehicle)
 	world.reset_world()
 	_reset_entities_to_alpha()
 	GameState.start_new_expedition()
-	if not is_host_flag:
-		# Spawn joining crewmate right inside the team's Snow Cruiser Deck 1 Entry Hall!
-		var r: Dictionary = NetworkManager.latest_room
-		if not r.is_empty():
-			cruiser.global_position = Vector3(float(r.get("vx", 0.0)), float(r.get("vy", 0.0)), float(r.get("vz", 0.0)))
-			cruiser.heading_rad = float(r.get("heading", 0.0))
-			cruiser.visual_root.rotation = Vector3(float(r.get("pitch", 0.0)), cruiser.heading_rad, float(r.get("roll", 0.0)))
-		player.cruiser_local_pos = cruiser.get_interior_entry_local_pos()
-		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
-		GameState.notify("เข้าร่วมทีมสำรวจห้อง [%s] สำเร็จ! คุณอยู่บนรถ Snow Cruiser ร่วมกับทีมแล้ว" % code, "good")
-	else:
-		GameState.notify("สร้างห้อง Co-op [%s] สำเร็จ! แชร์รหัส '%s' ให้เพื่อนมาร่วมทีมขับรถ/ซ่อม/ทำอาหารได้เลย" % [code, code], "good")
+	NetworkManager.apply_latest() # the team's supplies, not a new expedition's
+	var r: Dictionary = NetworkManager.latest_room
+	cruiser.global_position = Vector3(float(r.get("vx", 0.0)), float(r.get("vy", 0.0)), float(r.get("vz", 0.0)))
+	if absf(cruiser.global_position.x) < 0.01 and absf(cruiser.global_position.z) < 0.01:
+		cruiser.global_position.y = world.get_terrain_height(0.0, 0.0)
+	cruiser.heading_rad = float(r.get("heading", 0.0))
+	cruiser.visual_root.rotation = Vector3(float(r.get("pitch", 0.0)), cruiser.heading_rad, float(r.get("roll", 0.0)))
+	_wake_player()
+	var n := NetworkManager.all_players.size()
+	GameState.notify("เข้าห้องรวมแล้ว " + ("มีเพื่อนอยู่ %d คน" % (n - 1) if n > 1 else "คุณเป็นคนแรก เพื่อนที่กดเล่นหลายคนจะมาเจอกันที่นี่"), "good")
 	if not GameState.mobile_controls_enabled:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _wake_player() -> void:
+	# In the bedroom at the centre or, once the team is on the road, on board.
+	GameState.carried.clear()
+	if NetworkManager.is_multiplayer and cruiser.global_position.z < -150.0:
+		player.cruiser_local_pos = cruiser.plan["beside_bed"]
+		player.yaw = 0.0
+		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
+		GameState.woke_up.emit("ตื่นนอนบนรถสำรวจ")
+	else:
+		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_OUTSIDE)
+		player.wake_in_bedroom()
+		GameState.woke_up.emit("ตื่นนอนที่ศูนย์วิจัย Alpha")
+
+func _on_respawn() -> void:
+	GameState.crew_health = 85.0
+	GameState.crew_warmth = maxf(GameState.crew_warmth, 90.0)
+	GameState.crew_hunger = maxf(GameState.crew_hunger, 60.0)
+	GameState.crew_stamina = maxf(GameState.crew_stamina, 80.0)
+	_wake_player()
 
 func _clear_remote_avatars() -> void:
 	for pid in _remote_avatars:
@@ -337,7 +356,7 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			_remote_avatars[pid] = {
 				"root": root, "ap": ap, "label": lb,
 				"in_cruiser": in_cruiser, "cur_anim": "",
-				"target_pos": Vector3.ZERO, "target_yaw": 0.0
+				"track": NetTrack.new(), "walked": 0.0, "mode": pmode
 			}
 
 		var av: Dictionary = _remote_avatars[pid]
@@ -346,16 +365,9 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			av["in_cruiser"] = in_cruiser
 			var new_parent: Node = cruiser.visual_root if in_cruiser else world
 			root_node.reparent(new_parent, false)
+			av["track"].clear()
 
-		if pmode == GameState.PlayerMode.DRIVING:
-			av["target_pos"] = cruiser.plan["seat"] + Vector3(0, 0.05, 0)
-			av["target_yaw"] = 0.0
-		elif in_cruiser:
-			av["target_pos"] = Vector3(float(p.get("lx", 0.55)), float(p.get("ly", 1.28)), float(p.get("lz", 0.10)))
-			av["target_yaw"] = float(p.get("yaw", 0.0))
-		else:
-			av["target_pos"] = Vector3(float(p.get("wx", 7.4)), float(p.get("wy", 0.0)), float(p.get("wz", 1.0)))
-			av["target_yaw"] = float(p.get("yaw", 0.0))
+		_feed(av, p)
 
 		var role_tag := ""
 		if pmode == GameState.PlayerMode.DRIVING or pid == NetworkManager.driver_id:
@@ -373,7 +385,7 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 
 		var ap_node: AnimationPlayer = av["ap"]
 		if ap_node:
-			var want := str(p.get("anim", "idle")).get_slice("|", 0).to_lower()
+			var want := "sit" if pmode == GameState.PlayerMode.DRIVING else str(p.get("anim", "idle")).get_slice("|", 0).to_lower()
 			var best_an := ""
 			for an in ap_node.get_animation_list():
 				if want in str(an).to_lower():
@@ -391,10 +403,36 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 				av["root"].queue_free()
 			_remote_avatars.erase(pid)
 
+func _feed(av: Dictionary, p: Dictionary) -> void:
+	var pmode := int(p.get("mode", 1))
+	av["mode"] = pmode
+	var at := Vector3(float(p.get("lx", 0.55)), float(p.get("ly", 1.28)), float(p.get("lz", 0.10)))
+	var y := float(p.get("yaw", 0.0))
+	if pmode == GameState.PlayerMode.DRIVING:
+		at = cruiser.plan["seat"] + Vector3(0, 0.05, 0)
+		y = 0.0
+	elif pmode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		at = Vector3(float(p.get("wx", 7.4)), float(p.get("wy", 0.0)), float(p.get("wz", 1.0)))
+	av["track"].add(float(p.get("ts", Time.get_ticks_msec())), at, y)
+
+func _on_player_moved(p: Dictionary) -> void:
+	var av = _remote_avatars.get(str(p.get("player_id", "")))
+	if av == null or bool(av["in_cruiser"]) != (int(p.get("mode", 1)) != GameState.PlayerMode.ON_FOOT_OUTSIDE):
+		_on_coop_state_synced({}, []) # somebody new, or stepping in or out
+		return
+	_feed(av, p)
+
 func _process(delta: float) -> void:
 	for pid in _remote_avatars:
 		var av: Dictionary = _remote_avatars[pid]
 		var r: Node3D = av["root"]
-		if is_instance_valid(r):
-			r.position = r.position.lerp(av["target_pos"], clampf(delta * 8.5, 0.0, 1.0))
-			r.rotation.y = lerp_angle(r.rotation.y, float(av["target_yaw"]), clampf(delta * 9.0, 0.0, 1.0))
+		var tr: NetTrack = av["track"]
+		if not is_instance_valid(r) or not tr.step(delta):
+			continue
+		r.position = tr.pos
+		r.rotation.y = tr.yaw
+		if tr.speed > 0.6 and av["mode"] != GameState.PlayerMode.DRIVING:
+			av["walked"] += tr.speed * delta
+			if av["walked"] > 0.85:
+				av["walked"] = 0.0
+				AudioManager.footstep(r.global_position, player.surface_at(r.global_position, bool(av["in_cruiser"])), 0.55)

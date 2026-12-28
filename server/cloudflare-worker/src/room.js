@@ -10,12 +10,18 @@
  * subtracts only the part it has not counted yet and echoes the total back as
  * "drain_ack". Repairs and refuelling are added here. Because each side sends
  * amounts rather than final values, neither can overwrite the other.
+ *
+ * Movement: every sync is passed on at once to the other sockets as a small "p"
+ * message. Clients ask for the full state ("sync" without "lite") a few times a
+ * second at most, and everybody receives it right after a crew action.
  */
 import { DurableObject } from "cloudflare:workers";
 
 const STALE_MS = 25_000;
+const RECONNECT_MS = 12_000; // how long a dropped player keeps the seat
 const SAVE_INTERVAL_MS = 30_000;
 const EMPTY_ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+const FRESH_AFTER_MS = 20 * 60 * 1000; // an empty shared room starts a new expedition after this long
 const MAX_EVENTS = 40;
 const FUEL_TANK = 200;
 const DRAIN_KEYS = ["fuel", "hull", "engine", "tires"];
@@ -36,6 +42,7 @@ function newRoom(code, hostId) {
     heater_level: 1, headlights_on: 1, cruiser_door_open: 0,
     weather: 0, storm_intensity: 0, aurora_intensity: 0.65, time_of_day: 8.5,
     doors: {}, looted: {}, last_flare: null,
+    epoch: Date.now(), vehicle: "polar", finished: 0,
   };
 }
 
@@ -69,18 +76,65 @@ export class CoopRoom extends DurableObject {
       return;
     }
     if (msg.t !== "sync" && msg.t !== "action") return;
+    const id = text(msg.player_id, "", 48);
+    if (id && ws.deserializeAttachment()?.id !== id) ws.serializeAttachment({ id });
     const reply = await this.handle(msg.t, msg);
     ws.send(JSON.stringify({ t: msg.t, ...reply }));
+    if (!reply.ok) return;
+    if (msg.t === "sync") this.passOn(ws, id);
+    else if (reply.accepted) this.tellOthers(ws);
   }
 
-  async webSocketClose() {
-    // Seats and player records survive a dropped connection for STALE_MS so the
+  others(ws) {
+    return this.ctx.getWebSockets().filter((o) => o !== ws && o.readyState === 1);
+  }
+
+  /** One player's movement, and the vehicle's if this player is moving it. */
+  passOn(ws, id) {
+    const sockets = this.others(ws);
+    const { room, players } = this.state;
+    if (!sockets.length || !players[id]) return;
+    const { drained, last_seen, ...p } = players[id];
+    const out = { t: "p", p };
+    if (this.vehicleOwner() === id) {
+      const { vx, vy, vz, heading, speed, pitch, roll, vts } = room;
+      out.v = { vx, vy, vz, heading, speed, pitch, roll, vts, owner: id };
+    }
+    this.sendAll(sockets, () => out);
+  }
+
+  tellOthers(ws) {
+    this.sendAll(this.others(ws), (o) => ({ t: "state", ok: true, ...this.snapshot(o.deserializeAttachment()?.id || "", 0) }));
+  }
+
+  sendAll(sockets, make) {
+    for (const o of sockets) {
+      try {
+        o.send(JSON.stringify(make(o)));
+      } catch (_) {
+        // closing: webSocketClose follows
+      }
+    }
+  }
+
+  async webSocketClose(ws) {
+    try {
+      ws.close(); // completes the handshake, or the client waits for ever
+    } catch (_) {
+      // already gone
+    }
+    // Seats and player records survive a dropped connection for a while so the
     // game can reconnect without losing the wheel.
-    if (this.state) await this.save();
+    if (!this.state) return;
+    const id = ws?.deserializeAttachment?.()?.id;
+    const p = id && this.state.players[id];
+    const back = this.ctx.getWebSockets().some((o) => o !== ws && o.readyState === 1 && o.deserializeAttachment()?.id === id);
+    if (p && !back) p.last_seen = Math.min(p.last_seen, Date.now() - STALE_MS + RECONNECT_MS);
+    await this.save();
   }
 
-  async webSocketError() {
-    await this.webSocketClose();
+  async webSocketError(ws) {
+    await this.webSocketClose(ws);
   }
 
   async alarm() {
@@ -108,6 +162,7 @@ export class CoopRoom extends DurableObject {
   // ------------------------------------------------------------------ routing
   async handle(op, body) {
     if (op === "create") return this.create(body);
+    if (op === "enter") return this.enter(body);
     if (!this.state) {
       const code = text(body.code, "", 8);
       return op === "join"
@@ -129,6 +184,33 @@ export class CoopRoom extends DurableObject {
     this.addEvent(name, "create", `${name} สร้างห้องทีมสำรวจ [${body.code}] แล้ว!`);
     await this.save();
     return { ok: true, code: body.code, player_id: id, ...this.snapshot(id, 0) };
+  }
+
+  /** The shared room: joins the expedition under way, or starts a new one if everybody left long ago. */
+  async enter(body) {
+    const now = Date.now();
+    const id = text(body.player_id, crypto.randomUUID(), 48);
+    const name = text(body.name, "Explorer", 24);
+    if (this.state) this.dropStalePlayers(now);
+    const { room, players, touchedAt } = this.state || {};
+    const empty = !players || Object.keys(players).every((k) => k === id);
+    const created = empty && (!room || room.finished || room.hull <= 0 || now - touchedAt > FRESH_AFTER_MS);
+    if (created) this.renew(body.code, id, body.vehicle);
+    const again = !!this.state.players[id];
+    this.addPlayer(id, name, 0);
+    if (!this.state.players[this.state.room.host_id]) this.state.room.host_id = id;
+    this.state.touchedAt = now;
+    if (!again) this.addEvent(name, "join", `${name} เข้าร่วมทีมสำรวจแล้ว`);
+    await this.save();
+    this.tellOthers(null);
+    return { ok: true, code: this.state.room.code, player_id: id, created, ...this.snapshot(id, 0) };
+  }
+
+  renew(code, hostId, vehicle) {
+    const nextEventId = this.state?.nextEventId || 1; // numbers keep rising, so clients do not skip any
+    this.state = { room: newRoom(code, hostId), players: this.state?.players || {}, events: [], nextEventId, touchedAt: Date.now() };
+    this.state.room.vehicle = vehicle === "rover" ? "rover" : "polar";
+    for (const p of Object.values(this.state.players)) p.drained = { fuel: 0, hull: 0, engine: 0, tires: 0 };
   }
 
   async join(body) {
@@ -161,7 +243,7 @@ export class CoopRoom extends DurableObject {
       wx: num(p.wx), wy: num(p.wy), wz: num(p.wz), yaw: num(p.yaw),
       anim: text(p.anim, "idle", 16), room_name: text(p.room_name, "", 64),
       status_text: text(p.status_text, "", 48), is_sleeping: p.is_sleeping ? 1 : 0,
-      last_seen: now,
+      ts: num(p.ts), last_seen: now,
     });
     this.dropStalePlayers(now);
 
@@ -182,6 +264,7 @@ export class CoopRoom extends DurableObject {
         room[k] = num(v[k], room[k]);
       }
       room.speed = num(v.speed);
+      room.vts = num(v.ts);
       room.pitch = num(v.pitch);
       room.roll = num(v.roll);
       if (!drain) {
@@ -192,6 +275,7 @@ export class CoopRoom extends DurableObject {
 
     this.state.touchedAt = now;
     if (now - this.lastSaveAt >= SAVE_INTERVAL_MS) await this.save();
+    if (body.lite) return { ok: true, lite: 1, drain_ack: me.drained, epoch: room.epoch };
     return { ok: true, ...this.snapshot(id, num(body.last_event_id)) };
   }
 
@@ -204,6 +288,7 @@ export class CoopRoom extends DurableObject {
     if (accepted && notice && log) this.addEvent(name, action, notice);
     this.state.touchedAt = Date.now();
     if (accepted) await this.save();
+    if (action === "leave") return { ok: true, accepted, notice: "" };
     return { ok: true, accepted, notice, ...this.snapshot(id, num(body.last_event_id)) };
   }
 
@@ -268,6 +353,21 @@ export class CoopRoom extends DurableObject {
           fx: num(payload.fx), fy: num(payload.fy), fz: num(payload.fz, -1),
         };
         return { notice: `🎆 ${name} ยิงพลุส่องสว่างขึ้นท้องฟ้าแล้ว! (เหลือ ${room.flares} ลูก)` };
+      case "leave":
+        delete this.state.players[id];
+        if (room.driver_id === id) this.releaseDriver();
+        return { notice: `${name} ออกจากห้องแล้ว` };
+      case "finish":
+        room.finished = 1;
+        return {};
+      case "new_expedition": {
+        // At the end of the road for everyone; earlier only for somebody who is alone.
+        if (!room.finished && room.hull > 0 && Object.keys(this.state.players).length > 1) {
+          return refuse("ยังมีเพื่อนเล่นอยู่ เริ่มใหม่ได้เมื่อจบภารกิจ");
+        }
+        this.renew(room.code, room.host_id, payload.vehicle);
+        return { notice: `${name} เริ่มการเดินทางครั้งใหม่` };
+      }
       case "toggle_door": {
         const door = text(payload.door_id, "", 40);
         if (door === "exterior") room.cruiser_door_open = room.cruiser_door_open ? 0 : 1;

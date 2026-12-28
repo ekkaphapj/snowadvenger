@@ -24,6 +24,10 @@ signal panel_requested(title: String, text: String, options: Array) # options: [
 signal chat_line(speaker: String, text: String, female: bool)
 signal player_hurt(amount: float)
 signal shot_fired(at: Vector3)
+signal player_down(reason: String)       # shared game: out for a few seconds, then respawn_now
+signal respawn_now
+signal woke_up(words: String)
+signal music_changed(on: bool)
 signal vehicle_chosen(kind: String)
 signal touch_door_pressed
 signal touch_team_pressed
@@ -38,6 +42,9 @@ const MAX_CARGO_KG: float = 2500.0
 const MAX_FUEL_TANK: float = 200.0
 
 var phase: int = Phase.TITLE
+var down_for: float = 0.0               # seconds until a fallen player in a shared game wakes up again
+var danger: float = 0.0                 # 0..1: something is hunting nearby (drives the music)
+var music_on: bool = true
 var vehicle: String = "polar"            # see Vehicles.LIST
 var player_mode: int = PlayerMode.ON_FOOT_OUTSIDE
 var camera_view: int = CameraView.THIRD_PERSON
@@ -149,6 +156,11 @@ func choose_vehicle(k: String, keep: bool = true) -> void:
 		NetworkManager.remember_vehicle(vehicle)
 	vehicle_chosen.emit(vehicle)
 
+func set_music(on: bool) -> void:
+	music_on = on
+	NetworkManager.remember("music", "1" if on else "0")
+	music_changed.emit(on)
+
 func set_look_speed(v: float) -> void:
 	look_speed = v
 	if is_web:
@@ -237,6 +249,8 @@ func start_new_expedition() -> void:
 	medkits = 1
 	flares = 2
 	carried.clear()
+	down_for = 0.0
+	danger = 0.0
 	npc_driving = false
 	ui_modal = false
 
@@ -297,7 +311,7 @@ func start_new_expedition() -> void:
 	mode_switch_lock_until_ms = 0
 	set_player_mode(PlayerMode.ON_FOOT_OUTSIDE)
 	set_phase(Phase.PLAYING)
-	notify("ยินดีต้อนรับสู่ศูนย์วิจัย Alpha! เข้าไปในตึกศูนย์วิจัยเพื่อชวนเพื่อนร่วมทีมและหยิบอาวุธ แล้วขนเสบียงขึ้นรถไป Station Omega", "info")
+	notify("อรุณสวัสดิ์! เดินลงไปชั้น 1 ชวนเพื่อนร่วมทีม หยิบอาวุธ แล้วขนเสบียงขึ้นรถไป Station Omega", "info")
 
 func notify(text: String, kind: String = "info") -> void:
 	notification_added.emit(text, kind)
@@ -305,14 +319,35 @@ func notify(text: String, kind: String = "info") -> void:
 func trigger_game_over(reason: String) -> void:
 	if phase == Phase.GAME_OVER or phase == Phase.VICTORY:
 		return
+	if NetworkManager.is_multiplayer:
+		_fall(reason)
+		return
 	game_over_reason = reason
 	NetworkManager.save_user_progress(distance_traveled, false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	set_phase(Phase.GAME_OVER)
 
+func _fall(reason: String) -> void:
+	# The others play on, so nobody is sent back to the menu.
+	if down_for > 0.0:
+		return
+	crew_health = maxf(crew_health, 1.0)
+	if crew_health > 5.0: # not us: the hull has given way
+		if _warn_warmth_cd <= 0.0:
+			_warn_warmth_cd = 20.0
+			notify("ตัวถังรถพังหนัก รถวิ่งได้ช้ามาก รีบใช้อะไหล่ซ่อม", "danger")
+		return
+	down_for = 5.0
+	if player_mode == PlayerMode.DRIVING:
+		NetworkManager.send_action("release_driver")
+		set_player_mode(PlayerMode.ON_FOOT_IN_CRUISER)
+	player_down.emit(reason)
+
 func trigger_victory() -> void:
 	if phase == Phase.VICTORY:
 		return
+	if NetworkManager.is_multiplayer:
+		NetworkManager.send_action("finish")
 	AudioManager.play_sfx("victory")
 	NetworkManager.save_user_progress(distance_traveled, true)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -413,6 +448,12 @@ func quick_load_standard_kit() -> void:
 func update_survival(delta: float) -> void:
 	if phase != Phase.PLAYING:
 		return
+	if down_for > 0.0:
+		down_for -= delta
+		if down_for <= 0.0:
+			down_for = 0.0
+			respawn_now.emit()
+		return
 
 	expedition_elapsed_sec += delta
 	# Smooth 24-hour polar day/night cycle (~5.3 min per full cycle)
@@ -492,7 +533,7 @@ func update_survival(delta: float) -> void:
 	if crew_stamina < 25.0 and _warn_stamina_cd <= 0.0:
 		_warn_stamina_cd = 14.0
 		if outdoors_exposed:
-			notify("[!] พลังงานกำลังจะหมดเพราะอยู่ข้างนอกนานเกินไป! รีบกลับเข้ารถ Snow Cruiser ทันที!", "danger")
+			notify("[!] พลังงานกำลังจะหมดเพราะอยู่ข้างนอกนานเกินไป! รีบกลับเข้ารถทันที!", "danger")
 		else:
 			notify("[!] ร่างกายอ่อนเพลียมาก! เดินไป 'ห้องนอน' กด [E] เพื่อนอนพักผ่อน", "warn")
 	if crew_hunger < 25.0 and _warn_hunger_cd <= 0.0:
@@ -686,7 +727,7 @@ func sleep_in_quarters() -> bool:
 	return true
 
 func hurt(amount: float, by: String) -> void:
-	if phase != Phase.PLAYING:
+	if phase != Phase.PLAYING or down_for > 0.0:
 		return
 	hurt_by = by
 	_hurt_recent = 6.0

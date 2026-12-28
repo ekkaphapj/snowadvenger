@@ -42,6 +42,8 @@ async function hashPin(salt, pin) {
     .join("");
 }
 
+const SHARED_ROOM = "ALPHA";
+
 function makeRoomCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let out = "";
@@ -218,6 +220,12 @@ export default {
       // ==============================================================
       // CO-OP MULTIPLAYER ROOMS (Durable Objects, no D1 queries)
       // ==============================================================
+      // Everybody plays in the same room: no codes to pass around.
+      if (path === "/api/rooms/enter" && request.method === "POST") {
+        return withCors(await callRoom(env, SHARED_ROOM, "enter", await request.json()));
+      }
+
+      // Private rooms, still used by game builds from before the shared room.
       if (path === "/api/rooms/create" && request.method === "POST") {
         const body = await request.json();
         for (let tries = 0; tries < 6; tries++) {

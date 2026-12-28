@@ -178,6 +178,8 @@ func fresh_contact() -> Dictionary:
 	for s in seen:
 		if s["hostile"] and not s["indoors"] and now - float(_warned.get(s["c"], -100.0)) > 35.0:
 			_warned[s["c"]] = now
+			if radar and GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
+				AudioManager.play_sfx("radar_ping", -10.0)
 			return s
 	return {}
 

@@ -83,6 +83,13 @@ func _process(delta: float) -> void:
 		_check_in = randf_range(9.0, 17.0)
 		_maybe_spawn(focus)
 	_watch_cruiser(delta)
+	# How close the nearest hunter is decides the music.
+	var near := 0.0
+	var here := GameState.vehicle_pos if GameState.player_mode == GameState.PlayerMode.DRIVING else focus
+	for c in pool:
+		if c.alive and c.state in ["hunt", "raid"]:
+			near = maxf(near, 1.0 - c.global_position.distance_to(here) / 48.0)
+	GameState.danger = near
 
 func _wake_lairs(focus: Vector3) -> void:
 	for b in world.ruins:
@@ -170,6 +177,7 @@ func _watch_cruiser(delta: float) -> void:
 func on_raid_hit(c: Creature) -> void:
 	GameState.wear_vehicle(0.0, 5.0)
 	AudioManager.play_sfx("impact", -10.0)
+	AudioManager.play_at("claw_metal", c.global_position, -2.0, 60.0)
 	if randf() < 0.4 and GameState.food > 0 and Combat.I.crew.guards().is_empty():
 		GameState.food -= 1
 		GameState.notify("%sตะปบรถเสียหายและคาบเสบียงไป 1 ชุด!" % c.info["name"], "danger")

@@ -168,7 +168,7 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 static func chips_rect(i: int) -> Rect2:
-	return Rect2(12.0 + i * 130.0, 152.0, 126.0, 44.0)
+	return Rect2(12.0 + i * 130.0, 106.0, 126.0, 44.0)
 
 func _draw() -> void:
 	if GameState.phase != GameState.Phase.PLAYING or crew == null:

@@ -43,10 +43,69 @@ func load_rest() -> void:
 		"hurt": "res://assets/audio/hurt.wav",
 		"door_slam": "res://assets/audio/door_slam.wav",
 	}
+	for n in ["bear_growl", "bear_huff", "mutant_growl", "mutant_scream", "mutant_click", "seal_moan", "mammoth_rumble", "howl_far", "claw_metal",
+			"step_giant", "step_snow0", "step_snow1", "step_snow2", "step_snow3", "step_floor0", "step_floor1", "step_floor2", "step_metal0", "step_metal1", "step_metal2", "radar_ping", "radio_in"]:
+		sfx_map[n] = "res://assets/audio/%s.wav" % n
 	for k in sfx_map:
 		var res = load(sfx_map[k])
 		if res:
 			_sfx_streams[k] = res
+	for n in MUSIC:
+		var p := AudioStreamPlayer.new()
+		var tune: AudioStreamWAV = load("res://assets/audio/music_%s.wav" % n)
+		tune.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		tune.loop_begin = 0
+		tune.loop_end = int(tune.get_length() * tune.mix_rate)
+		p.stream = tune
+		p.volume_db = SILENT
+		add_child(p)
+		_music[n] = p
+
+# ------------------------------------------------------------------ music
+const MUSIC := {"road": -13.0, "home": -14.0, "hunt": -10.0} # loudness of each piece
+const SILENT := -60.0
+var _music: Dictionary = {}
+var _tense: float = 0.0
+var _howl_in: float = 40.0
+
+func _play_music(delta: float) -> void:
+	# One piece fades into the other: at the centre, on the road, and when something is after you.
+	_tense = maxf(_tense - delta * 0.12, GameState.danger)
+	var want := "road"
+	if GameState.phase == GameState.Phase.PLAYING:
+		if _tense > 0.35: want = "hunt"
+		elif GameState.in_hq: want = "home"
+	for n in _music:
+		var p: AudioStreamPlayer = _music[n]
+		var on: bool = n == want and GameState.music_on
+		if on and not p.playing:
+			p.play()
+		p.volume_db = move_toward(p.volume_db, MUSIC[n] if on else SILENT, delta * (26.0 if on else 15.0))
+		if not on and p.playing and p.volume_db <= SILENT + 1.0:
+			p.stop()
+
+# ------------------------------------------------------------------ in the world
+func play_at(sound: String, at: Vector3, vol_db: float = -4.0, reach: float = 40.0, pitch: float = 1.0) -> void:
+	# Fainter with distance, and dull through the walls of the vehicle.
+	var d := at.distance_to(GameState.player_world_pos if GameState.player_mode != GameState.PlayerMode.DRIVING else GameState.vehicle_pos)
+	if d > reach:
+		return
+	var db := vol_db - 26.0 * pow(d / reach, 0.8)
+	if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		db -= 9.0
+	play_sfx(sound, db, pitch * randf_range(0.93, 1.07))
+
+func footstep(at: Vector3, surface: String, loud: float) -> void:
+	var n: int = {"snow": 4, "floor": 3, "metal": 3}[surface]
+	var aboard := surface == "metal" or GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE
+	play_at("step_%s%d" % [surface, randi() % n], at, linear_to_db(loud) - (13.0 if surface == "metal" else 11.0) + (9.0 if aboard else 0.0), 18.0)
+
+func _night_sounds(delta: float) -> void:
+	_howl_in -= delta
+	if _howl_in <= 0.0:
+		_howl_in = randf_range(55.0, 130.0)
+		if GameState.phase == GameState.Phase.PLAYING and (GameState.is_night_time() or GameState.in_ruin) and not GameState.in_hq:
+			play_sfx("howl_far", randf_range(-20.0, -14.0) - (6.0 if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE else 0.0), randf_range(0.82, 1.05))
 
 func _make_loop_player(path: String, initial_db: float) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
@@ -76,6 +135,8 @@ func _process(delta: float) -> void:
 	_wind_player.volume_db = lerpf(_wind_player.volume_db, target_wind_db, delta * 2.5)
 	if _engine_player == null:
 		return
+	_play_music(delta)
+	_night_sounds(delta)
 	_blizzard_player.volume_db = lerpf(_blizzard_player.volume_db, target_bliz_db, delta * 2.5)
 
 	# Diesel engine sound

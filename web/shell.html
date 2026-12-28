@@ -91,17 +91,6 @@ $GODOT_HEAD_INCLUDE
 		</div>
 		<p class="status" role="status">เข้าครั้งเดียว ครั้งหน้าไม่ต้องกรอกใหม่</p>
 	</form>
-	<form id="coopForm" novalidate hidden>
-		<div class="head"><h2>เล่นกับเพื่อน</h2><button type="button" class="alt" id="coopClose">ปิด</button></div>
-		<label>ชื่อลูกเรือ<input id="cName" type="text" autocomplete="nickname" maxlength="24"></label>
-		<button type="button" id="coopCreate">สร้างห้องใหม่</button>
-		<div class="two">
-			<label>รหัสห้องของเพื่อน<input id="cCode" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="8" placeholder="เช่น K7M2"></label>
-			<button type="submit" class="join">เข้าร่วมห้อง</button>
-		</div>
-		<details><summary>ตั้งค่าเซิร์ฟเวอร์</summary><input id="cUrl" type="url" autocomplete="off"></details>
-		<p class="status" role="status"></p>
-	</form>
 </div>
 <noscript>เกมนี้ต้องเปิดใช้ JavaScript</noscript>
 <script>
@@ -183,11 +172,11 @@ $GODOT_HEAD_INCLUDE
 // when the player touches an input directly, which a field drawn inside the canvas can never be.
 (function () {
 	const $ = (id) => document.getElementById(id);
-	const box = $('forms'), login = $('loginForm'), coop = $('coopForm'), canvas = $('canvas');
+	const box = $('forms'), login = $('loginForm'), canvas = $('canvas');
 	let register = false;
 	const send = (...args) => { if (api.onAction) api.onAction(...args.map(String)); };
-	const current = () => (coop.hidden ? login : coop);
-	const busy = (on) => box.querySelectorAll('button').forEach((b) => { if (b.id !== 'coopClose') b.disabled = on; });
+	const current = () => login;
+	const busy = (on) => box.querySelectorAll('button').forEach((b) => { b.disabled = on; });
 	let guard = 0;
 	const wait = (text) => {
 		api.status(text, '');
@@ -197,7 +186,6 @@ $GODOT_HEAD_INCLUDE
 	};
 	const open = (form) => {
 		login.hidden = form !== login;
-		coop.hidden = form !== coop;
 		busy(false);
 		box.hidden = false;
 		fit();
@@ -205,7 +193,6 @@ $GODOT_HEAD_INCLUDE
 	const api = window.snowUI = {
 		onAction: null,
 		showLogin(phone) { if (phone && !$('fPhone').value) $('fPhone').value = phone; $('fPin').value = ''; api.status('เข้าครั้งเดียว ครั้งหน้าไม่ต้องกรอกใหม่', ''); open(login); },
-		showCoop(name, url) { $('cName').value = name; $('cUrl').value = url; open(coop); api.status('สร้างห้องแล้วส่งรหัสให้เพื่อน หรือใส่รหัสที่ได้มา', ''); },
 		status(text, kind) {
 			const p = current().querySelector('.status');
 			p.textContent = text;
@@ -249,13 +236,6 @@ $GODOT_HEAD_INCLUDE
 		wait('กำลังตรวจสอบบัญชี');
 		send(register ? 'register' : 'login', $('fPhone').value, $('fPin').value, $('fName').value);
 	};
-	$('coopCreate').onclick = () => { wait('กำลังสร้างห้อง'); send('create', $('cUrl').value, $('cName').value); };
-	coop.onsubmit = (e) => {
-		e.preventDefault();
-		wait('กำลังเข้าร่วมห้อง');
-		send('join', $('cUrl').value, $('cName').value, $('cCode').value.trim().toUpperCase());
-	};
-	$('coopClose').onclick = () => api.hide();
 })();
 </script>
 <script>

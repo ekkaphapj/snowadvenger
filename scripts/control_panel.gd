@@ -252,7 +252,7 @@ func _process(_delta: float) -> void:
 		_bars[i][1].value = clampf(rows[i][1], 0.0, 1.0) * 100.0
 		_bars[i][2].bg_color = ControlRoom.colour(rows[i][1])
 	var who := room.operator_name()
-	_info.text = "%s\nอะไหล่ %d ชุด • ในรถ %+.0f° • ข้างนอก %.0f°" % ["ผู้ดูแลรถ: " + who if who != "" else "ยังไม่มีผู้ดูแลประจำ", gs.spare_parts, gs.cabin_temp, gs.outside_temp]
+	_info.text = "%s\nอะไหล่ %d ชุด • ในรถ %+.0f° • ข้างนอก %.0f°" % ["ผู้ดูแลรถ: " + who if who != "" else "ยังไม่มีผู้ดูแลประจำ", gs.spare_parts, gs.cabin_temp, gs.outside_temp] + "\nอาหาร %d • ยา %d • ยาง %d • พลุ %d • หนัก %.0f กก." % [gs.food, gs.medkits, gs.spare_tires, gs.flares, gs.get_current_weight_kg()]
 	_fuel.text = "เติมน้ำมัน"
 	_fuel.disabled = gs.reserve_fuel <= 0.5 or gs.fuel >= gs.MAX_FUEL_TANK - 1.0
 	_fix.text = "ซ่อม (%d)" % gs.spare_parts

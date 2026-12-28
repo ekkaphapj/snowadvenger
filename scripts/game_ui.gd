@@ -21,10 +21,6 @@ var _login_is_register: bool = false
 var _lbl_user_welcome: Label
 var _btn_start: Button
 var _btn_coop: Button
-var _coop_modal: Control
-var _coop_name_input: LineEdit
-var _coop_url_input: LineEdit
-var _coop_code_input: LineEdit
 var _coop_status_lbl: Label
 var _coop_hud_panel: PanelContainer
 var _coop_hud_lbl: Label
@@ -43,8 +39,6 @@ var _bar_hunger: ProgressBar
 var _bar_stamina: ProgressBar
 var _bar_health: ProgressBar
 var _bar_hull: ProgressBar
-var _bar_engine: ProgressBar
-var _bar_tires: ProgressBar
 var _hud_radar_panel: PanelContainer
 var _vit_panel: PanelContainer
 var _mode_panel: PanelContainer
@@ -52,8 +46,6 @@ var _btn_touch_toggle: Button
 var _mobile_controls: MobileControls
 var _sleep_overlay: ColorRect
 var _sleep_label: Label
-var _lbl_fuel_txt: Label
-var _lbl_cargo_summary: Label
 var _lbl_mode_title: Label
 var _lbl_speed_or_cam: Label
 var _lbl_controls_hint: Label
@@ -102,24 +94,18 @@ func _ready() -> void:
 	GameState.sleep_transition_started.connect(_on_sleep_transition)
 	GameState.mobile_controls_toggled.connect(func(_e): _apply_mobile_layout())
 	NetworkManager.room_joined.connect(func(_c, _h):
-		if _coop_modal: _coop_modal.visible = false
 		if _js_ui: _js_ui.hide()
-		_refresh_coop_hud()
-	)
+		_coop_ready()
+		_refresh_coop_hud())
 	NetworkManager.room_left.connect(_refresh_coop_hud)
 	NetworkManager.state_synced.connect(func(_r, _p): _refresh_coop_hud())
 	NetworkManager.room_error.connect(func(msg):
-		if _js_ui: _js_ui.status(str(msg), "bad")
-		if _coop_status_lbl:
-			_coop_status_lbl.text = "" + msg
-			_coop_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
-	)
-	NetworkManager.health_checked.connect(func(ok, msg):
-		if _js_ui: _js_ui.status(str(msg), "good" if ok else "bad")
-		if _coop_status_lbl:
-			_coop_status_lbl.text = ("" if ok else "") + msg
-			_coop_status_lbl.add_theme_color_override("font_color", Color(0.38, 0.98, 0.65) if ok else Color(1.0, 0.50, 0.35))
-	)
+		_coop_ready()
+		_coop_status_lbl.text = str(msg)
+		_coop_status_lbl.visible = true)
+	GameState.player_down.connect(_on_player_down)
+	GameState.woke_up.connect(_on_woke_up)
+	GameState.music_changed.connect(func(_on): _mark_music())
 	NetworkManager.auth_succeeded.connect(_on_auth_succeeded)
 	NetworkManager.auth_failed.connect(_on_auth_failed)
 	NetworkManager.auth_logged_out.connect(_on_auth_logged_out)
@@ -174,10 +160,6 @@ func _on_web_form(args: Array) -> void:
 			NetworkManager.auth_login(a[1], a[2])
 		"register":
 			NetworkManager.auth_register(a[1], a[2], a[3])
-		"create":
-			NetworkManager.create_room(a[1], a[2])
-		"join":
-			NetworkManager.join_room(a[1], a[2], a[3])
 
 func _panel_style(bg: Color, border: Color = Color(0.35, 0.62, 0.82, 0.45), radius: int = 10, pad: int = 14) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -378,6 +360,7 @@ func _build_title_screen() -> void:
 		look_editor.open()
 	)
 	user_row.add_child(_btn_look)
+	user_row.add_child(_music_button(18 if touch else 13))
 	user_row.add_child(btn_logout)
 
 	if not touch:
@@ -416,23 +399,21 @@ func _build_title_screen() -> void:
 	)
 	_play_menu_box.add_child(_btn_start)
 
-	_btn_coop = _make_button("  [CO-OP] เล่นหลายคน (Co-op Crew • Cloudflare D1)  ", Color(0.12, 0.44, 0.56), 22 if touch else 17)
+	_btn_coop = _make_button(COOP_TEXT, Color(0.12, 0.44, 0.56), 22 if touch else 17)
 	if touch:
 		_btn_start.custom_minimum_size.y = 74.0
 		_btn_coop.custom_minimum_size.y = 62.0
 	_btn_coop.disabled = true
 	_btn_coop.pressed.connect(func():
 		AudioManager.play_sfx("click")
-		if _js_ui:
-			_js_ui.showCoop(NetworkManager.player_name, NetworkManager.server_url)
-		elif _coop_modal:
-			_coop_name_input.text = NetworkManager.player_name
-			_coop_url_input.text = NetworkManager.server_url
-			_coop_modal.visible = true
-	)
+		_btn_coop.disabled = true
+		_btn_coop.text = "  กำลังเข้าห้อง...  "
+		NetworkManager.enter_room())
 	_play_menu_box.add_child(_btn_coop)
-
-	_build_coop_lobby_modal()
+	_coop_status_lbl = _make_label("", 16 if touch else 13, Color(1.0, 0.55, 0.42))
+	_coop_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_coop_status_lbl.visible = false
+	_play_menu_box.add_child(_coop_status_lbl)
 
 var _truck_btns: Dictionary = {}
 var _lbl_truck: Label
@@ -460,6 +441,7 @@ func set_vehicle_busy(on: bool) -> void:
 	if world_ready:
 		_btn_start.text = "  กำลังเตรียมรถ...  " if on else START_TEXT
 
+const COOP_TEXT := "  เล่นหลายคน (ทุกคนอยู่ห้องเดียวกัน)  "
 const START_TEXT := "  เริ่มภารกิจคนเดียว (Solo Expedition)  >>  "
 
 func _toggle_auth_mode() -> void:
@@ -529,89 +511,6 @@ func _make_line_edit(placeholder: String, init_text: String = "") -> LineEdit:
 	le.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
 	le.add_theme_stylebox_override("normal", _panel_style(Color(0.08, 0.14, 0.22, 0.96), Color(0.34, 0.64, 0.85, 0.65), 8, 10))
 	return le
-
-func _build_coop_lobby_modal() -> void:
-	_coop_modal = Control.new()
-	_coop_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_coop_modal.visible = false
-	_title_panel.add_child(_coop_modal)
-
-	var bg := ColorRect.new()
-	bg.color = Color(0.01, 0.03, 0.06, 0.72)
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_coop_modal.add_child(bg)
-
-	var cc := CenterContainer.new()
-	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_coop_modal.add_child(cc)
-
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.18, 0.96), Color(0.30, 0.86, 0.95, 0.85), 14, 24))
-	panel.custom_minimum_size = Vector2(660, 440)
-	cc.add_child(panel)
-
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
-	panel.add_child(vb)
-
-	vb.add_child(_make_label("โหมดเล่นหลายคน — CO-OP SNOW CRUISER (Cloudflare D1)", 22, Color(0.45, 0.94, 1.0), true))
-	vb.add_child(_make_label("1 คนขับรถ • เพื่อนเดินซ่อมเครื่องยนต์ ทำอาหาร หรือนอนพักรอผลัดกันขับได้พร้อมกัน!", 14, Color(0.84, 0.92, 0.98)))
-
-	vb.add_child(_make_label("ชื่อลูกเรือ (Crew Name):", 14, Color(0.95, 0.86, 0.45), true))
-	_coop_name_input = _make_line_edit("เช่น CaptainSomchai", NetworkManager.player_name)
-	vb.add_child(_coop_name_input)
-
-	vb.add_child(_make_label("Cloudflare Worker D1 Server URL:", 14, Color(0.95, 0.86, 0.45), true))
-	var url_row := HBoxContainer.new()
-	url_row.add_theme_constant_override("separation", 8)
-	vb.add_child(url_row)
-	_coop_url_input = _make_line_edit("https://snow-cruiser-coop-d1.<your-name>.workers.dev", NetworkManager.server_url)
-	_coop_url_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var btn_test := _make_button("ทดสอบเชื่อมต่อ", Color(0.18, 0.36, 0.52), 14)
-	btn_test.pressed.connect(func():
-		AudioManager.play_sfx("click")
-		_coop_status_lbl.text = "กำลังทดสอบเชื่อมต่อ Cloudflare D1..."
-		NetworkManager.test_server(_coop_url_input.text)
-	)
-	url_row.add_child(_coop_url_input)
-	url_row.add_child(btn_test)
-
-	var act_row := HBoxContainer.new()
-	act_row.add_theme_constant_override("separation", 10)
-	vb.add_child(act_row)
-	var btn_create := _make_button("  สร้างห้องใหม่ (Create Room)  ", Color(0.14, 0.56, 0.38), 16)
-	btn_create.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_create.pressed.connect(func():
-		AudioManager.play_sfx("click")
-		_coop_status_lbl.text = "กำลังสร้างห้องทีมสำรวจใน Cloudflare D1..."
-		NetworkManager.create_room(_coop_url_input.text, _coop_name_input.text)
-	)
-	act_row.add_child(btn_create)
-
-	var join_row := HBoxContainer.new()
-	join_row.add_theme_constant_override("separation", 8)
-	vb.add_child(join_row)
-	_coop_code_input = _make_line_edit("กรอกรหัสห้อง 4 ตัว เช่น K7M2", "")
-	_coop_code_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var btn_join := _make_button("  เข้าร่วมห้อง (Join)  ", Color(0.76, 0.44, 0.12), 16)
-	btn_join.pressed.connect(func():
-		AudioManager.play_sfx("click")
-		_coop_status_lbl.text = "กำลังเข้าร่วมห้องทีมสำรวจ..."
-		NetworkManager.join_room(_coop_url_input.text, _coop_name_input.text, _coop_code_input.text)
-	)
-	join_row.add_child(_coop_code_input)
-	join_row.add_child(btn_join)
-
-	_coop_status_lbl = _make_label("เชื่อมต่อเซิร์ฟเวอร์ Cloudflare D1 อัตโนมัติพร้อมใช้งานแล้ว! กด 'สร้างห้องใหม่' หรือกรอกรหัสเพื่อเข้าร่วม", 13, Color(0.55, 0.92, 0.78))
-	_coop_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vb.add_child(_coop_status_lbl)
-
-	var btn_close := _make_button("ปิดหน้าต่าง", Color(0.24, 0.28, 0.34), 14)
-	btn_close.pressed.connect(func():
-		AudioManager.play_sfx("click")
-		_coop_modal.visible = false
-	)
-	vb.add_child(btn_close)
 
 var world_ready: bool = false
 var _wants_look: bool = false
@@ -753,7 +652,8 @@ func _build_hud() -> void:
 	_vit_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.84), Color(0.35, 0.62, 0.85, 0.45), 12, 12))
 	_vit_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_vit_panel.position = Vector2(18, -290)
-	_vit_panel.custom_minimum_size = Vector2(360, 266)
+	_vit_panel.custom_minimum_size = Vector2(330, 0)
+	_vit_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_hud_root.add_child(_vit_panel)
 
 	var vroot := VBoxContainer.new()
@@ -766,41 +666,14 @@ func _build_hud() -> void:
 	vgrid.add_theme_constant_override("v_separation", 6)
 	vroot.add_child(vgrid)
 
-	_lbl_fuel_txt = _make_label("น้ำมันดีเซล", 14, Color(0.98, 0.78, 0.28), true)
-	_bar_fuel = _make_bar(Color(0.95, 0.68, 0.18), 180.0, 14.0)
+	# About the explorer only. The vehicle's own gauges are at the control desk; the driver sees the two that matter for driving.
+	_bar_warmth = _vital(vgrid, "ความอบอุ่น", Color(0.45, 0.86, 1.0), Color(0.32, 0.78, 0.98))
+	_bar_hunger = _vital(vgrid, "ความอิ่ม", Color(0.98, 0.76, 0.48), Color(0.94, 0.58, 0.24))
+	_bar_stamina = _vital(vgrid, "แรง (หมดต้องนอน)", Color(0.98, 0.90, 0.36), Color(0.95, 0.85, 0.22))
+	_bar_health = _vital(vgrid, "บาดเจ็บ", Color(1.0, 0.62, 0.55), Color(0.92, 0.30, 0.26))
+	_bar_fuel = _vital(vgrid, "น้ำมันรถ", Color(0.98, 0.78, 0.28), Color(0.95, 0.68, 0.18))
 	_bar_fuel.max_value = GameState.MAX_FUEL_TANK
-	vgrid.add_child(_lbl_fuel_txt); vgrid.add_child(_bar_fuel)
-
-	vgrid.add_child(_make_label("พลังงาน / ความสดชื่น", 14, Color(0.98, 0.90, 0.36), true))
-	_bar_stamina = _make_bar(Color(0.95, 0.85, 0.22), 180.0, 14.0)
-	vgrid.add_child(_bar_stamina)
-
-	vgrid.add_child(_make_label("ความอบอุ่นร่างกาย", 14, Color(0.45, 0.86, 1.0)))
-	_bar_warmth = _make_bar(Color(0.32, 0.78, 0.98), 180.0, 14.0)
-	vgrid.add_child(_bar_warmth)
-
-	vgrid.add_child(_make_label("ความอิ่ม / เสบียง", 14, Color(0.98, 0.76, 0.48)))
-	_bar_hunger = _make_bar(Color(0.94, 0.58, 0.24), 180.0, 14.0)
-	vgrid.add_child(_bar_hunger)
-
-	vgrid.add_child(_make_label("สุขภาพนักสำรวจ", 14, Color(0.55, 0.96, 0.65)))
-	_bar_health = _make_bar(Color(0.28, 0.86, 0.48), 180.0, 14.0)
-	vgrid.add_child(_bar_health)
-
-	vgrid.add_child(_make_label("ตัวถังรถ (Hull)", 13, Color(0.95, 0.56, 0.56)))
-	_bar_hull = _make_bar(Color(0.86, 0.28, 0.28), 180.0, 11.0)
-	vgrid.add_child(_bar_hull)
-
-	vgrid.add_child(_make_label("เครื่องยนต์ (Engine)", 13, Color(0.68, 0.92, 0.72)))
-	_bar_engine = _make_bar(Color(0.42, 0.78, 0.52), 180.0, 11.0)
-	vgrid.add_child(_bar_engine)
-
-	vgrid.add_child(_make_label("ยางล้อยักษ์ (Tires)", 13, Color(0.80, 0.86, 0.94)))
-	_bar_tires = _make_bar(Color(0.58, 0.70, 0.84), 180.0, 11.0)
-	vgrid.add_child(_bar_tires)
-
-	_lbl_cargo_summary = _make_label("อาหาร: 4 | อะไหล่: 3 | ยาง: 1 | ยา: 1 | หนัก: 600 กก.", 12, Color(0.76, 0.88, 0.96))
-	vroot.add_child(_lbl_cargo_summary)
+	_bar_hull = _vital(vgrid, "สภาพรถ", Color(0.68, 0.92, 0.72), Color(0.42, 0.78, 0.52))
 
 	# LIVE DRIVING HUD RADAR (Bottom-Right above Mode Card — shows Omega, Abandoned Stations, Crevasses!)
 	_hud_radar_panel = PanelContainer.new()
@@ -820,10 +693,12 @@ func _build_hud() -> void:
 	_sleep_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_sleep_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_sleep_overlay.visible = false
+	_sleep_overlay.z_index = 60 # over subtitles, chips and hints
 	var sc := CenterContainer.new()
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_sleep_overlay.add_child(sc)
 	_sleep_label = _make_label("กำลังนอนพักผ่อนในห้องนอน 3 ชั่วโมง... (+พลังงาน +ความอบอุ่น)", 26, Color(0.75, 0.92, 1.0), true)
+	_sleep_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sc.add_child(_sleep_label)
 	add_child(_sleep_overlay)
 
@@ -859,6 +734,10 @@ func _build_hud() -> void:
 		GameState.set_mobile_controls(not GameState.mobile_controls_enabled)
 	)
 	_hud_root.add_child(_btn_touch_toggle)
+	var mb := _music_button(13)
+	mb.position = Vector2(186, 14)
+	_hud_root.add_child(mb)
+	_mark_music()
 
 	# LIVE CO-OP CREW ROSTER HUD (Visible only in Multiplayer mode!)
 	_coop_hud_panel = PanelContainer.new()
@@ -892,6 +771,21 @@ func _build_hud() -> void:
 			control_panel.open(crew_ui.crew.cruiser.control))
 	_apply_mobile_layout()
 
+func _vital(grid: GridContainer, txt: String, ink: Color, fill: Color) -> ProgressBar:
+	var l := _make_label(txt, 15, ink, true)
+	var b := _make_bar(fill, 170.0, 15.0)
+	b.set_meta("label", l)
+	grid.add_child(l)
+	grid.add_child(b)
+	return b
+
+static func vehicle_condition() -> float:
+	return minf(GameState.hull_integrity, minf(GameState.engine_integrity, GameState.tire_integrity))
+
+func _show_vital(b: ProgressBar, on: bool) -> void:
+	b.visible = on
+	b.get_meta("label").visible = on
+
 func _refresh_coop_hud() -> void:
 	if not _coop_hud_panel or not _coop_hud_lbl:
 		return
@@ -900,7 +794,7 @@ func _refresh_coop_hud() -> void:
 		return
 	var drv := NetworkManager.driver_name if NetworkManager.driver_name != "" else "ว่าง (ขึ้นขับได้!)"
 	var lines: Array[String] = [
-		"ห้อง Co-op: [%s] (%d คน)" % [NetworkManager.room_code, max(1, NetworkManager.all_players.size())],
+		"ออนไลน์ %d คน" % max(1, NetworkManager.all_players.size()),
 		"คนขับตอนนี้: %s" % drv
 	]
 	for p in NetworkManager.all_players:
@@ -932,6 +826,7 @@ func open_menu() -> void:
 		["มุมมอง: " + view, again.call(GameState.toggle_camera_view)],
 		["ความเร็วกล้อง: " + str(speeds[at][0]), again.call(func(): GameState.set_look_speed(speeds[(at + 1) % 3][1]))],
 		["ไฟ: " + ("เปิด" if GameState.headlights_on else "ปิด"), again.call(func(): GameState.touch_lights_pressed.emit())],
+		["เพลง: " + ("เปิด" if GameState.music_on else "ปิด"), again.call(func(): GameState.set_music(not GameState.music_on))],
 		["ฮีตเตอร์รถ: ระดับ %d" % GameState.heater_level, again.call(GameState.cycle_heater)],
 		["ยิงพลุ (เหลือ %d)" % GameState.flares, func(): GameState.touch_flare_pressed.emit()],
 		["กลับไปเล่น", func(): pass],
@@ -946,6 +841,7 @@ func _apply_mobile_layout() -> void:
 	var tall := vs.x < vs.y
 	_btn_touch_toggle.text = "ปุ่มสัมผัสมือถือ: เปิด" if mob else "ปุ่มสัมผัสมือถือ: ปิด"
 	_btn_touch_toggle.visible = not GameState.is_mobile
+	_music_btns[-1].visible = not mob # on a phone it is in the menu
 	_mode_panel.visible = not mob
 	# MobileControls draws its own compact status, so the desktop panels step aside.
 	_vit_panel.visible = not mob
@@ -977,7 +873,7 @@ func _apply_mobile_layout() -> void:
 		_coop_hud_panel.custom_minimum_size = Vector2(260, 0)
 	else:
 		_btn_touch_toggle.position = Vector2(16, 14)
-		_place(_vit_panel, Vector2(0.0, 1.0), Rect2(18, -286, 360, 268))
+		_place(_vit_panel, Vector2(0.0, 1.0), Rect2(18, -18, 330, 0))
 		_place(_hud_radar_panel, Vector2.ONE, Rect2(-248, -424, 230, 214))
 		_interact_banner.custom_minimum_size = Vector2(560, 68)
 		_carry_banner.custom_minimum_size = Vector2(520, 40)
@@ -1073,7 +969,60 @@ func _update_end_stats() -> void:
 func _on_avalanche_warning(active: bool) -> void:
 	_avalanche_banner.visible = active
 
+func _coop_ready() -> void:
+	_btn_coop.disabled = not world_ready
+	_btn_coop.text = COOP_TEXT
+	_coop_status_lbl.visible = false
+
+var _fade: Tween
+
+func _curtain(words: String, col: Color) -> void:
+	if _fade: _fade.kill()
+	_sleep_label.text = words
+	_sleep_overlay.visible = true
+	_sleep_overlay.color = col
+	_sleep_overlay.modulate.a = 1.0
+	_sleep_label.add_theme_font_size_override("font_size", 24)
+
+func _on_player_down(reason: String) -> void:
+	_curtain(reason + "\n\nกำลังพาคุณกลับมา รอสักครู่", Color(0.16, 0.01, 0.02, 0.0))
+	_fade = create_tween()
+	_fade.tween_property(_sleep_overlay, "color:a", 0.93, 0.8)
+
+func _on_woke_up(words: String) -> void:
+	# Eyes open slowly
+	_curtain(words, Color(0.0, 0.0, 0.0, 1.0))
+	_fade = create_tween()
+	_fade.tween_interval(1.1)
+	_fade.tween_property(_sleep_overlay, "modulate:a", 0.0, 1.6).set_ease(Tween.EASE_IN)
+	_fade.tween_callback(func():
+		_sleep_overlay.visible = false
+		_sleep_overlay.modulate.a = 1.0)
+
+func _mark_music() -> void:
+	var on := GameState.music_on
+	for b in _music_btns:
+		b.text = ("เพลง: เปิด" if on else "เพลง: ปิด") + ("" if b == _music_btns[0] or GameState.is_mobile else "  [M]")
+
+var _music_btns: Array[Button] = []
+
+func _music_button(size: int) -> Button:
+	var b := _make_button("", Color(0.20, 0.26, 0.42, 0.9), size)
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		GameState.set_music(not GameState.music_on))
+	_music_btns.append(b)
+	return b
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M and GameState.phase == GameState.Phase.PLAYING and not GameState.ui_modal:
+		GameState.set_music(not GameState.music_on)
+
 func _on_sleep_transition(hours: float) -> void:
+	if _fade: _fade.kill()
+	_sleep_overlay.modulate.a = 1.0
+	_sleep_overlay.color = Color(0.02, 0.04, 0.08, 0.0)
 	_sleep_label.text = "กำลังนอนพักผ่อนในห้องนอน %.0f ชั่วโมง... (+พลังงาน +ความอบอุ่น)" % hours
 	_sleep_overlay.visible = true
 	_sleep_overlay.color.a = 0.0
@@ -1167,15 +1116,17 @@ func _update_hud() -> void:
 	_lbl_weather.add_theme_color_override("font_color", w_cols[GameState.weather])
 	_lbl_temps.text = "นอก %.0f°C | ในรถ %+.0f°C" % [GameState.outside_temp, GameState.cabin_temp]
 
-	_lbl_fuel_txt.text = "น้ำมัน %.0fL (+%.0fL)" % [GameState.fuel, GameState.reserve_fuel]
-	_bar_fuel.value = GameState.fuel
-	_bar_stamina.value = GameState.crew_stamina
+	var at_the_wheel := GameState.player_mode == GameState.PlayerMode.DRIVING
 	_bar_warmth.value = GameState.crew_warmth
 	_bar_hunger.value = GameState.crew_hunger
+	_bar_stamina.value = GameState.crew_stamina
 	_bar_health.value = GameState.crew_health
-	_bar_hull.value = GameState.hull_integrity
-	_bar_engine.value = GameState.engine_integrity
-	_bar_tires.value = GameState.tire_integrity
+	_bar_fuel.value = GameState.fuel
+	_bar_hull.value = vehicle_condition()
+	_show_vital(_bar_health, GameState.crew_health < 98.5)
+	_show_vital(_bar_fuel, at_the_wheel)
+	_show_vital(_bar_hull, at_the_wheel)
+	_vit_panel.size.y = 0.0
 	# In first person the dashboard already shows speed and navigation, so keep the windshield clear.
 	var driving := GameState.player_mode == GameState.PlayerMode.DRIVING
 	var at_wheel := driving and GameState.camera_view == GameState.CameraView.FIRST_PERSON
@@ -1186,11 +1137,6 @@ func _update_hud() -> void:
 		_vit_panel.scale = Vector2.ONE * (0.72 if at_wheel else 1.0)
 	else:
 		_vit_panel.pivot_offset = Vector2.ZERO
-
-	_lbl_cargo_summary.text = "อาหาร: %d | อะไหล่: %d | ยาง: %d | ยา: %d | พลุ: %d | หนัก: %.0f กก." % [
-		GameState.food, GameState.spare_parts, GameState.spare_tires,
-		GameState.medkits, GameState.flares, GameState.get_current_weight_kg()
-	]
 
 	_door_btn.visible = GameState.cruiser_door_open and not GameState.mobile_controls_enabled and (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE or GameState.player_world_pos.distance_to(GameState.vehicle_pos) < 9.0)
 	_carry_banner.visible = (GameState.carrying_type != "")

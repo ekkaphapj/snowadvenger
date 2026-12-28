@@ -185,13 +185,35 @@ func _build_camera() -> void:
 		_view_guns[id].visible = false
 		_view_root.add_child(_view_guns[id])
 
-func reset_to_station_alpha() -> void:
-	var sx := -7.1 # between the cruiser and the research centre
-	var sz := 3.4
-	var sy := world_ref.get_terrain_height(sx, sz) if world_ref else 0.0
-	global_position = Vector3(sx, sy, sz)
+func wake_in_bedroom() -> void:
+	# Beside one of the three beds of the men's or the women's room, facing the door side.
+	var x := 7.15 if str(NetworkManager.look.get("g", "m")) == "m" else 0.15
+	var at := world_ref.hq.global_position + Vector3(x, 3.7, 4.2 + 2.9 * (randi() % 3))
+	at.y = world_ref.get_floor_height_for_player(at)
+	global_position = at
+	GameState.player_world_pos = at
 	yaw = PI * 0.5
-	pitch = -0.02
+	pitch = -0.04
+	camera.global_position = at + Vector3(0.8, 1.8, 0)
+
+func surface_at(p: Vector3, aboard: bool) -> String:
+	if aboard:
+		return "metal" if cruiser_ref.kind == "rover" else "floor"
+	if world_ref.is_point_inside_warehouse(p) or not world_ref.get_abandoned_station_containing(p).is_empty():
+		return "floor"
+	var b := world_ref.building_at(p)
+	return "floor" if b and b.covers(p) else "snow"
+
+var _walked: float = 0.0
+
+func _steps(moved: float, sprinting: bool, aboard: bool) -> void:
+	_walked += moved
+	if _walked > (1.25 if sprinting else 0.80):
+		_walked = 0.0
+		AudioManager.footstep(global_position, surface_at(global_position, aboard), 1.0 if sprinting else 0.8)
+
+func reset_to_station_alpha() -> void:
+	wake_in_bedroom()
 	_reload_left = 0.0
 	_cool = 0.0
 	cruiser_local_pos = cruiser_ref.get_interior_entry_local_pos() if cruiser_ref else Vector3(0.5, 1.28, 0.1)
@@ -617,7 +639,7 @@ func _fill_from_locker() -> void:
 	AudioManager.play_sfx("reload")
 
 func _get_walk_input() -> Vector2:
-	if GameState.ui_modal:
+	if GameState.ui_modal or GameState.down_for > 0.0:
 		return Vector2.ZERO
 	var fwd := Input.get_axis("move_backward", "move_forward") + GameState.touch_move.y
 	var strafe := Input.get_axis("turn_left", "turn_right") + GameState.touch_move.x
@@ -685,6 +707,7 @@ func _process_outside_walk(delta: float) -> void:
 	GameState.player_world_pos = global_position
 
 	var is_moving := move.length() > 0.002
+	_steps(Vector2(next_pos.x - old_pos.x, next_pos.z - old_pos.z).length(), sprinting, false)
 	if _combat_time > 0.0:
 		body_root.rotation.y = lerp_angle(body_root.rotation.y, yaw, delta * 16.0)
 	elif is_moving:
@@ -754,6 +777,7 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 	GameState.player_world_pos = global_position
 
 	var is_moving := move_local.length() > 0.002
+	_steps(move_local.length(), false, true)
 	var body_local_yaw := yaw
 	if is_moving:
 		body_local_yaw = atan2(-move_local.x, -move_local.z)
@@ -1069,7 +1093,7 @@ func _apply_interact_prompt(best: Dictionary) -> void:
 		GameState.interact_prompt_changed.emit(true, best["prompt"], best["sub"])
 
 func _trigger_current_interact() -> void:
-	if _current_interact.is_empty():
+	if GameState.down_for > 0.0 or _current_interact.is_empty():
 		return
 	var kind: String = _current_interact["kind"]
 	match kind:

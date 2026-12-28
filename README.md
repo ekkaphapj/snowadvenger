@@ -61,7 +61,10 @@
 - รถ: ตัวถังและห้องภายในอยู่ใน `scripts/cruiser_body.gd` ระบบขับอยู่ใน `scripts/snow_cruiser.gd` ห้องควบคุมคือ `scripts/control_room.gd` + `scripts/control_panel.gd`
 - รถมี 2 คัน เลือกได้ที่หน้าเมนู: `scripts/vehicles.gd` เก็บค่าของแต่ละคัน (ความทน ตำแหน่งที่นั่ง เตียง จุดใช้งาน กล้อง) คันเดิมสร้างใน `cruiser_body.gd` คันใหม่ (rover) สร้างใน `rover_body.gd` และสลับคันด้วย `SnowCruiser.set_vehicle()`
 - จอของ rover: เรดาร์และสแกนตึกวาดใน `scan_display.gd` ข้อมูลมาจาก `control_room.gd` ส่วนวิทยุอยู่ใน `radio.gd`
-- รถที่หัวหน้าห้อง Co-op เลือก ส่งผ่านรายการประตูของห้อง (`vehicle_rover`) เซิร์ฟเวอร์จึงไม่ต้องแก้
+- เล่นหลายคนมีห้องเดียว ไม่ต้องใส่รหัส (`POST /api/rooms/enter`) รถที่คนแรกเลือกเป็นรถของห้อง ถ้าไม่มีใครอยู่เกิน 20 นาทีหรือภารกิจจบแล้ว คนถัดไปที่เข้าจะเริ่มเที่ยวใหม่
+- ตำแหน่งเพื่อนและรถส่งสดผ่าน WebSocket แล้วเดินตามแบบลื่นด้วย `scripts/net_track.gd`
+- แก้เซิร์ฟเวอร์แล้วต้องเปิด `server/cloudflare-worker/update_server.bat` หนึ่งครั้ง (GitHub Actions deploy เฉพาะหน้าเว็บ)
+- เสียงและเพลงทั้งหมดสร้างเองด้วย `tools/life/life_sfx.py` และ `tools/life/music.py` ต้องเป็น WAV เพราะ engine เว็บตัด ogg/mp3 ออก
 - ไฟล์ที่ตัวถังด้านนอกใช้ต้องอยู่ใน `index.pck` (ห้ามเรียก `assets/props` หรือ `assets/life` ที่อยู่ใน `rest.pck`) เพราะหน้าเมนูแสดงก่อนโหลดส่วนที่สอง
 - ความเชี่ยวชาญของ NPC แก้ที่ `CrewData.SKILLS` (ต่อสู้, รักษา, ซ่อม, ขับ ระดับ 1-5)
 - อ่าวน้ำแข็งกับเรือตัดน้ำแข็ง: `scripts/sea_ice.gd` ถ้าแก้รูปร่างพื้นที่ต้องรัน `tools/bake_terrain.gd` ใหม่

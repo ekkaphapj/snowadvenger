@@ -207,8 +207,29 @@ func _set_state(s: String) -> void:
 	_path_in = 0.0
 	if s == "warn" or (s == "hunt" and _roar_cd <= 0.0):
 		_roar_cd = 7.0
-		var d := Combat.I.player.global_position.distance_to(global_position)
-		AudioManager.play_sfx(info["sfx"], -4.0 - clampf(d * 0.3, 0.0, 24.0), randf_range(0.92, 1.08))
+		AudioManager.play_at("mutant_scream" if kind == "zombie_bear" and randf() < 0.6 else ("seal_moan" if kind == "zombie_seal" and randf() < 0.5 else info["sfx"]), global_position, -2.0, 75.0)
+
+# What it sounds like when nothing special is happening: calm, and on the hunt.
+const VOICE := {
+	"polar_bear": [["bear_huff"], ["bear_growl", "bear_huff"]], "mammoth": [["mammoth_rumble"], ["mammoth_rumble"]],
+	"zombie_bear": [["mutant_click", "mutant_growl"], ["mutant_growl", "mutant_scream"]], "zombie_seal": [["mutant_click", "seal_moan"], ["seal_moan", "mutant_growl"]],
+}
+var _voice_in: float = 4.0
+var _stride: float = 0.0
+
+func _sounds(delta: float, moved: float) -> void:
+	_voice_in -= delta
+	if _voice_in <= 0.0:
+		var angry := state in ["hunt", "raid", "warn"]
+		_voice_in = randf_range(2.2, 4.5) if angry else randf_range(6.0, 14.0)
+		AudioManager.play_at((VOICE[kind][1 if angry else 0] as Array).pick_random(), global_position, -3.0 if angry else -7.0, 60.0 if kind == "mammoth" else 42.0, 1.8 if kind == "mammoth" else 1.0)
+	_stride += moved
+	if _stride > (1.9 if kind == "mammoth" else 1.1):
+		_stride = 0.0
+		if kind == "mammoth":
+			AudioManager.play_at("step_giant", global_position, -3.0, 45.0)
+		elif kind != "zombie_seal":
+			AudioManager.play_at("step_floor%d" % (randi() % 3) if home or not home_station.is_empty() else "step_snow%d" % (randi() % 4), global_position, -7.0, 24.0, 0.68)
 
 func _play(a: String, speed: float) -> void:
 	if _anim != a:
@@ -235,7 +256,9 @@ func _process(delta: float) -> void:
 	if _think_in <= 0.0:
 		_think_in = randf_range(0.22, 0.34)
 		_think()
+	var was := global_position
 	_act(delta)
+	_sounds(delta, was.distance_to(global_position))
 
 # ------------------------------------------------------------------ decisions
 func _can_reach(p: Dictionary) -> bool:

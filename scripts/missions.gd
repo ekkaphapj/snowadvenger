@@ -251,7 +251,7 @@ func _process(delta: float) -> void:
 
 func radio(txt: String) -> void:
 	GameState.chat_line.emit(HQ_NAME, txt, true)
-	AudioManager.play_sfx("click", -4.0)
+	AudioManager.play_sfx("radio_in", -10.0)
 
 func _once(key: String) -> bool:
 	if _story.has(key):

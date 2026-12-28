@@ -1020,12 +1020,18 @@ func _apply_remote_cruiser_state(delta: float) -> void:
 	var r: Dictionary = NetworkManager.latest_room
 	if r.is_empty():
 		return
-	var target_pos := Vector3(float(r.get("vx", global_position.x)), float(r.get("vy", global_position.y)), float(r.get("vz", global_position.z)))
-	global_position = global_position.lerp(target_pos, clampf(delta * 6.5, 0.0, 1.0))
-	heading_rad = lerp_angle(heading_rad, float(r.get("heading", heading_rad)), clampf(delta * 6.5, 0.0, 1.0))
-	current_pitch = lerpf(current_pitch, float(r.get("pitch", 0.0)), clampf(delta * 6.5, 0.0, 1.0))
-	current_roll = lerpf(current_roll, float(r.get("roll", 0.0)), clampf(delta * 6.5, 0.0, 1.0))
-	velocity_fwd = lerpf(velocity_fwd, float(r.get("speed", 0.0)), clampf(delta * 6.5, 0.0, 1.0))
+	if NetworkManager.vehicle_owner_id != _track_owner: # another driver, another clock
+		_track_owner = NetworkManager.vehicle_owner_id
+		_track.clear()
+	_track.add(float(r.get("vts", 0.0)), Vector3(float(r.get("vx", global_position.x)), float(r.get("vy", global_position.y)), float(r.get("vz", global_position.z))),
+		float(r.get("heading", heading_rad)), Vector3(float(r.get("pitch", 0.0)), float(r.get("roll", 0.0)), float(r.get("speed", 0.0))))
+	if _track.step(delta):
+		# Taking over from our own steering: ease into it rather than jump.
+		global_position = _track.pos if global_position.distance_to(_track.pos) > 12.0 else global_position.lerp(_track.pos, minf(1.0, delta * 16.0))
+		heading_rad = lerp_angle(heading_rad, _track.yaw, minf(1.0, delta * 16.0))
+		current_pitch = lerpf(current_pitch, _track.extra.x, minf(1.0, delta * 16.0))
+		current_roll = lerpf(current_roll, _track.extra.y, minf(1.0, delta * 16.0))
+		velocity_fwd = _track.extra.z
 	visual_root.rotation = Vector3(current_pitch, heading_rad, current_roll)
 	wheel_spin -= (velocity_fwd / CruiserBody.WHEEL_R) * delta
 	for w in wheels:
@@ -1036,6 +1042,11 @@ func _apply_remote_cruiser_state(delta: float) -> void:
 	GameState.current_speed_kmh = velocity_fwd * 3.6
 	GameState.distance_remaining = maxf(0.0, global_position.z - GameState.DESTINATION_Z)
 	_update_tracks()
+	if global_position.distance_to(Vector3(0.0, global_position.y, GameState.DESTINATION_Z)) < 36.0:
+		GameState.trigger_victory()
+
+var _track := NetTrack.new()
+var _track_owner: String = ""
 
 func start_autopilot(who: CrewMember) -> void:
 	auto_driver = who
@@ -1111,7 +1122,7 @@ func _update_driving(delta: float) -> void:
 		GameState.low_gear = false
 
 	var has_fuel := GameState.fuel > 0.05
-	var engine_factor := lerpf(0.30, 1.0, GameState.engine_integrity / 100.0)
+	var engine_factor := lerpf(0.30, 1.0, GameState.engine_integrity / 100.0) * (0.35 if GameState.hull_integrity <= 0.5 else 1.0) # limping home
 	var tire_factor := lerpf(0.38, 1.0, GameState.tire_integrity / 100.0)
 	var weight_penalty := lerpf(1.06, 0.84, clampf(GameState.get_weight_ratio() - 0.3, 0.0, 1.0))
 
