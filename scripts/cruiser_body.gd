@@ -91,12 +91,15 @@ static func _arch(s: float) -> ArrayMesh:
 	st.generate_normals()
 	return st.commit()
 
-static var _wheel: ArrayMesh
+static var _wheel: Dictionary = {} # by kind of vehicle
 
 ## One all-terrain wheel, axle along x, the same from both sides.
 static func wheel_mesh(c: SnowCruiser) -> ArrayMesh:
-	if _wheel:
-		return _wheel
+	if _wheel.has(c.kind):
+		return _wheel[c.kind]
+	var ring := c._mat_accent if c.kind == "polar" else c._mat_rim
+	var dish := c._mat_dish if c.kind == "polar" else c._mat_dark_metal
+	var made: ArrayMesh
 	var root := Node3D.new()
 	var r := WHEEL_R
 	var w := 0.33
@@ -109,33 +112,34 @@ static func wheel_mesh(c: SnowCruiser) -> ArrayMesh:
 			lug.transform = Transform3D(Basis(Vector3.RIGHT, b) * Basis(Vector3.UP, s * 0.28), Vector3(s * w * 0.50, cos(b) * r * 0.968, sin(b) * r * 0.968))
 			var side := c._add_box(root, Vector3(0.05, 0.16, 0.13), Vector3.ZERO, c._mat_rubber)
 			side.transform = Transform3D(Basis(Vector3.RIGHT, b), Vector3(s * w * 0.98, cos(b) * r * 0.885, sin(b) * r * 0.885))
-	_mi(root, _lathe(PackedVector2Array([Vector2(-w * 0.80, r * 0.535), Vector2(-w * 0.94, r * 0.575), Vector2(-w * 0.86, r * 0.62)]), 36), c._mat_accent)
-	_mi(root, _lathe(PackedVector2Array([Vector2(w * 0.86, r * 0.62), Vector2(w * 0.94, r * 0.575), Vector2(w * 0.80, r * 0.535)]), 36), c._mat_accent)
-	_mi(root, _lathe(PackedVector2Array([Vector2(-w * 0.70, 0.0), Vector2(-w * 0.70, r * 0.16), Vector2(-w * 0.40, r * 0.22), Vector2(-w * 0.34, r * 0.46), Vector2(-w * 0.82, r * 0.54)]), 24), c._mat_dish)
-	_mi(root, _lathe(PackedVector2Array([Vector2(w * 0.82, r * 0.54), Vector2(w * 0.34, r * 0.46), Vector2(w * 0.40, r * 0.22), Vector2(w * 0.70, r * 0.16), Vector2(w * 0.70, 0.0)]), 24), c._mat_dish)
+	_mi(root, _lathe(PackedVector2Array([Vector2(-w * 0.80, r * 0.535), Vector2(-w * 0.94, r * 0.575), Vector2(-w * 0.86, r * 0.62)]), 36), ring)
+	_mi(root, _lathe(PackedVector2Array([Vector2(w * 0.86, r * 0.62), Vector2(w * 0.94, r * 0.575), Vector2(w * 0.80, r * 0.535)]), 36), ring)
+	_mi(root, _lathe(PackedVector2Array([Vector2(-w * 0.70, 0.0), Vector2(-w * 0.70, r * 0.16), Vector2(-w * 0.40, r * 0.22), Vector2(-w * 0.34, r * 0.46), Vector2(-w * 0.82, r * 0.54)]), 24), dish)
+	_mi(root, _lathe(PackedVector2Array([Vector2(w * 0.82, r * 0.54), Vector2(w * 0.34, r * 0.46), Vector2(w * 0.40, r * 0.22), Vector2(w * 0.70, r * 0.16), Vector2(w * 0.70, 0.0)]), 24), dish)
 	c._add_cyl(root, r * 0.15, w * 1.52, Vector3.ZERO, c._mat_rim, Vector3(0, 0, 90))
 	for i in range(10):
 		var a := TAU * i / 10.0
 		c._add_cyl(root, 0.028, w * 0.92, Vector3(0, cos(a) * r * 0.29, sin(a) * r * 0.29), c._mat_rim, Vector3(0, 0, 90))
 	Scenery.merge_below(root)
 	for m in root.find_children("*", "MeshInstance3D", true, false):
-		_wheel = m.mesh
+		made = m.mesh
 		break
-	if _wheel.get_surface_count() < 2: # merge_below made one mesh per material
+	if made.get_surface_count() < 2: # merge_below made one mesh per material
 		var all := ArrayMesh.new()
 		for m in root.find_children("*", "MeshInstance3D", true, false):
 			for s in range(m.mesh.get_surface_count()):
 				all.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, m.mesh.surface_get_arrays(s))
 				all.surface_set_material(all.get_surface_count() - 1, m.material_override if m.material_override else m.mesh.surface_get_material(s))
-		_wheel = all
+		made = all
 	root.free()
-	return _wheel
+	_wheel[c.kind] = made
+	return made
 
 # ------------------------------------------------------------------ outside
 static func exterior(c: SnowCruiser) -> void:
 	var p := Node3D.new()
 	p.name = "Outside"
-	c.visual_root.add_child(p)
+	c.body.add_child(p)
 	var paint := c._mat_hull
 	var dark := c._mat_dark_metal
 	var black := c._mat_rubber
@@ -212,7 +216,7 @@ static func exterior(c: SnowCruiser) -> void:
 	c._add_cyl(p, 0.042, 0.04, Vector3(2.69, 1.56, 1.62), c._mat_tail_light, Vector3(0, 0, 90))
 	c.door_pivot = Node3D.new()
 	c.door_pivot.position = Vector3(2.55, 0.0, -0.70)
-	c.visual_root.add_child(c.door_pivot)
+	c.body.add_child(c.door_pivot)
 	c._add_box(c.door_pivot, Vector3(0.12, 2.10, 1.60), Vector3(0, 2.30, 0.80), paint)
 	c._add_box(c.door_pivot, Vector3(0.15, 0.62, 0.52), Vector3(0, 2.80, 0.86), black)
 	c._add_box(c.door_pivot, Vector3(0.16, 0.50, 0.40), Vector3(0, 2.80, 0.86), c._mat_glass_ext)
@@ -244,7 +248,7 @@ static func exterior(c: SnowCruiser) -> void:
 	_mi(p, _nose(PackedVector2Array([Vector2(-7.98, 4.40), Vector2(-8.20, 4.30), Vector2(-8.46, 3.95), Vector2(-8.60, 3.1), Vector2(-8.62, 2.2), Vector2(-8.52, 1.62)]), 2.47), paint)
 	_mi(p, _nose(PackedVector2Array([Vector2(-7.56, 6.40), Vector2(-7.90, 6.34), Vector2(-7.96, 6.20), Vector2(-7.60, 6.10)]), 2.50), black) # sun visor
 	c._add_box(p, Vector3(4.3, 0.05, 0.42), Vector3(0, 4.39, -7.72), black) # cowl under the windscreen
-	c._glass_parts.append(_mi(c.visual_root, _nose(PackedVector2Array([Vector2(-7.56, 6.16), Vector2(-7.99, 4.41)]), 2.44), c._mat_glass))
+	c._glass_parts.append(_mi(c.body, _nose(PackedVector2Array([Vector2(-7.56, 6.16), Vector2(-7.99, 4.41)]), 2.44), c._mat_glass))
 	for x in [-0.9, 0.7]: # wipers
 		c._add_box(p, Vector3(1.15, 0.03, 0.03), Vector3(x + 0.3, 4.60, -8.03), black, Vector3(0, 0, 9))
 	# grille
@@ -337,7 +341,7 @@ static func exterior(c: SnowCruiser) -> void:
 		var snow := Scenery.snow_blanket(Vector2(4.6, 1.2), 0.10, int(z + 20.0))
 		_mi(p, snow, c._snow_mat(), Vector3(0, 6.66, z))
 	# four cameras for the control room
-	for d in ControlRoom.CAMS:
+	for d in c.plan["cams"]:
 		var at: Vector3 = d["pos"]
 		c._add_box(p, Vector3(0.20, 0.16, 0.20), at + Vector3(0, 0.10, 0), c._mat_int_white)
 		c._add_cyl(p, 0.09, 0.10, at + Vector3(0, -0.02, 0), black)
@@ -354,7 +358,7 @@ static func exterior(c: SnowCruiser) -> void:
 		lb.double_sided = false
 		lb.position = Vector3(s * 2.716, 4.36, 6.4)
 		lb.rotation_degrees.y = 90.0 * s
-		c.visual_root.add_child(lb)
+		c.body.add_child(lb)
 	c._glass_ready = false
 
 static func _window(c: SnowCruiser, p: Node3D, s: float, w: Array, x: float) -> void:
@@ -366,7 +370,7 @@ static func _window(c: SnowCruiser, p: Node3D, s: float, w: Array, x: float) -> 
 	for k: float in [-1.0, 1.0]:
 		c._add_box(p, Vector3(depth, 0.05, l + 0.10), Vector3(s * (x - depth * 0.5 + 0.03), y + k * (h * 0.5 + 0.015), z), c._mat_rubber)
 		c._add_box(p, Vector3(depth, h + 0.10, 0.05), Vector3(s * (x - depth * 0.5 + 0.03), y, z + k * (l * 0.5 + 0.015)), c._mat_rubber)
-	c._glass_parts.append(c._add_box(c.visual_root, Vector3(0.03, h, l), Vector3(s * (x - 0.03), y, z), c._mat_glass))
+	c._glass_parts.append(c._add_box(c.body, Vector3(0.03, h, l), Vector3(s * (x - 0.03), y, z), c._mat_glass))
 
 # ------------------------------------------------------------------ inside
 static func rooms(c: SnowCruiser) -> void:

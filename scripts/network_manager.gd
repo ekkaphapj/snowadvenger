@@ -77,6 +77,7 @@ var local_vehicle: Dictionary = {}
 
 func _ready() -> void:
 	_load_config()
+	_recall_vehicle()
 	_sync_http = HTTPRequest.new()
 	_sync_http.timeout = 8.0
 	add_child(_sync_http)
@@ -128,6 +129,39 @@ var look_chosen: bool = false # false until this account has been to the changin
 
 func _look_key() -> String:
 	return "snowcruiser_look_" + (user_phone if user_phone != "" else "guest")
+
+# A few words over the radio travel in the player's status line, so the server needs no change.
+var _radio_text: String = ""
+var _radio_n: int = 0
+var _radio_heard: Dictionary = {}
+
+func radio_out(txt: String) -> void:
+	_radio_n += 1
+	_radio_text = "~%d|%s" % [_radio_n, txt]
+	GameState.chat_line.emit(player_name + " (วิทยุ)", txt, false)
+
+func _hear_radio(p: Dictionary) -> void:
+	var t := str(p.get("status_text", ""))
+	var id := str(p.get("player_id", ""))
+	if t.begins_with("~") and _radio_heard.get(id, "") != t:
+		_radio_heard[id] = t
+		GameState.chat_line.emit(str(p.get("name", "เพื่อน")) + " (วิทยุ)", t.get_slice("|", 1), false)
+		AudioManager.play_sfx("click", -4.0)
+
+func remember_vehicle(k: String) -> void:
+	if OS.has_feature("web"):
+		_web_write("snowcruiser_vehicle", k)
+	var cfg := ConfigFile.new()
+	cfg.load(CONFIG_PATH)
+	cfg.set_value("vehicle", "kind", k)
+	cfg.save(CONFIG_PATH)
+
+func _recall_vehicle() -> void:
+	var k := _web_read("snowcruiser_vehicle") if OS.has_feature("web") else ""
+	if not Vehicles.LIST.has(k):
+		var cfg := ConfigFile.new()
+		k = str(cfg.get_value("vehicle", "kind", "")) if cfg.load(CONFIG_PATH) == OK else ""
+	GameState.vehicle = Vehicles.clean(k)
 
 func load_look() -> void:
 	# Each account keeps its own explorer on this device.
@@ -467,6 +501,8 @@ func leave_room() -> void:
 	_last_seen_flare_id = 0
 	_local_override_until_ms.clear()
 	_action_queue.clear()
+	_radio_text = ""
+	_radio_heard.clear()
 	room_left.emit()
 
 func mark_local_override(key: String, duration_ms: int = 850) -> void:
@@ -628,6 +664,8 @@ func _do_sync() -> void:
 	local_pose["is_sleeping"] = is_local_sleeping
 	# The look travels with the animation name, so friends see it without any change on the server.
 	local_pose["anim"] = str(local_pose.get("anim", "idle")).get_slice("|", 0) + "|" + Looks.pack(look)
+	if _radio_text != "":
+		local_pose["status_text"] = _radio_text
 	var body_dict: Dictionary = {
 		"player_id": player_id,
 		"name": player_name,
@@ -737,6 +775,7 @@ func _apply_snapshot(snap: Dictionary) -> void:
 		for p in plist:
 			if typeof(p) == TYPE_DICTIONARY and str(p.get("player_id", "")) != player_id:
 				remote_players.append(p)
+				_hear_radio(p)
 
 	var evs = snap.get("events", [])
 	if typeof(evs) == TYPE_ARRAY:

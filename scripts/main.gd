@@ -39,6 +39,8 @@ func _ready() -> void:
 	ui = GameUI.new()
 	ui.name = "GameUI"
 	add_child(ui)
+	GameState.vehicle_chosen.connect(func(k): # only the outside exists yet
+		if not all_ready and not cruiser.busy and GameState.phase == GameState.Phase.TITLE: cruiser.set_vehicle(k))
 	ui.set_world_load_progress(0.0, false)
 	await _boot_stage(3)
 	cruiser.reset_to_start(Vector3(0.0, world.get_terrain_height(0.0, 0.0), 0.0))
@@ -125,6 +127,9 @@ func _load_rest() -> void:
 	_reset_entities_to_alpha()
 
 	GameState.request_restart.connect(_on_restart)
+	GameState.vehicle_chosen.connect(_on_vehicle_chosen)
+	if cruiser.kind != GameState.vehicle: # changed while the rest was still loading
+		await cruiser.set_vehicle(GameState.vehicle)
 	GameState.phase_changed.connect(_on_phase_changed)
 	NetworkManager.room_joined.connect(_on_coop_room_joined)
 	NetworkManager.room_left.connect(_clear_remote_avatars)
@@ -185,9 +190,9 @@ func _warm_up_rest() -> void:
 		[hq + Vector3(9, 2, 0), hq + Vector3(0, 1.4, 0), false, world.hq],
 		[hq + Vector3(1.6, 2.2, -2.6), hq + Vector3(5, 1, -8), false, world.hq],
 		[hq + Vector3(6, 5.6, 2.4), hq + Vector3(6, 4.6, 9), false, world.hq],
-		[Vector3(0.6, 2.8, 8.6), Vector3(0, 2.4, 0), true],
-		[Vector3(0.2, 5.4, 7.6), Vector3(0, 5.2, -7), true],
-		[Vector3(0, 5.3, -5.7), Vector3(0, 4.6, -12), true],
+		cruiser.plan["warm"][0] + [true],
+		cruiser.plan["warm"][1] + [true],
+		cruiser.plan["warm"][2] + [true],
 		[wh + Vector3(5, 2.6, 6), wh + Vector3(-1, 1, -2), false],
 		[Vector3(pass_x, 60, -1395), Vector3(world.get_corridor_center_x(-1500.0), 30, -1500), false],
 		[Vector3(pass_x, 60, -1500), Vector3(world.get_corridor_center_x(-1441.0), 20, -1441), false],
@@ -243,7 +248,22 @@ func _on_phase_changed(new_phase: int) -> void:
 		world.reset_world()
 		_reset_entities_to_alpha()
 
+func _on_vehicle_chosen(k: String) -> void:
+	if GameState.phase == GameState.Phase.TITLE:
+		await _use_vehicle(k)
+	# After an expedition the new truck is brought out when the next one starts.
+
+func _use_vehicle(k: String) -> void:
+	if cruiser.kind == k:
+		return
+	crew.reset()
+	ui.set_vehicle_busy(true)
+	governor.settle(4.0)
+	await cruiser.set_vehicle(k)
+	ui.set_vehicle_busy(false)
+
 func _on_restart() -> void:
+	await _use_vehicle(GameState.vehicle)
 	if NetworkManager.is_multiplayer:
 		NetworkManager.leave_room()
 	world.reset_world()
@@ -251,6 +271,13 @@ func _on_restart() -> void:
 	GameState.start_new_expedition()
 
 func _on_coop_room_joined(code: String, is_host_flag: bool) -> void:
+	# The room remembers the host's truck as a door that is open, so the server needs no change.
+	if is_host_flag:
+		if GameState.vehicle != "polar":
+			NetworkManager.send_action("toggle_door", {"door_id": "vehicle_" + GameState.vehicle})
+	else:
+		GameState.vehicle = "rover" if bool(NetworkManager.latest_doors.get("vehicle_rover", false)) else "polar"
+	await _use_vehicle(GameState.vehicle)
 	world.reset_world()
 	_reset_entities_to_alpha()
 	GameState.start_new_expedition()
@@ -321,7 +348,7 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			root_node.reparent(new_parent, false)
 
 		if pmode == GameState.PlayerMode.DRIVING:
-			av["target_pos"] = Vector3(0.0, SnowCruiser.DECK2_Y + 0.05, -5.58)
+			av["target_pos"] = cruiser.plan["seat"] + Vector3(0, 0.05, 0)
 			av["target_yaw"] = 0.0
 		elif in_cruiser:
 			av["target_pos"] = Vector3(float(p.get("lx", 0.55)), float(p.get("ly", 1.28)), float(p.get("lz", 0.10)))

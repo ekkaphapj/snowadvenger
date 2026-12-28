@@ -3,22 +3,24 @@ extends Node3D
 ## The control room on the upper deck: four cameras around the vehicle, gauges for everything that can
 ## run out or break, and the pump and repair controls. A companion who is good with engines can be
 ## posted here, and in co-op a friend can sit down at the console. See also ControlPanel.
+## The rover's desk also has a radar that sees much further than the cameras, and scans buildings: see ScanDisplay.
 
-const CAMS := [
-	{"name": "หน้ารถ", "pos": Vector3(0.0, 6.35, -8.15), "yaw": 0.0, "pitch": -20.0},
-	{"name": "ท้ายรถ", "pos": Vector3(-0.4, 6.15, 10.02), "yaw": 180.0, "pitch": -20.0},
-	{"name": "ด้านซ้าย", "pos": Vector3(-2.88, 5.95, 2.6), "yaw": 90.0, "pitch": -20.0},
-	{"name": "ด้านขวา", "pos": Vector3(2.88, 5.95, 2.6), "yaw": -90.0, "pitch": -20.0},
-]
-const SEAT := Vector3(-1.10, SnowCruiser.DECK2_Y, 3.05)
-const RANGE := 65.0
+const SCAN_REACH := 60.0   # metres from the vehicle to the wall of a building
 
 var cruiser: SnowCruiser
 var views: Array[SubViewport] = []
 var panel_open: bool = false
 var seen: Array[Dictionary] = []   # {c, name, dir, far, hostile}
 
+var cams: Array = []               # from Vehicles
+var sees: float = 65.0
+var radar: bool = false
+var scan: Dictionary = {}          # the building alongside: {place, part 0..1, marks: [{at, level, bad, name}]}
+
 var _cams: Array[Camera3D] = []
+var _radar_vp: SubViewport
+var _scan_view: ScanDisplay
+var _told: Dictionary = {}         # what was reported about each building
 var _gauge_vp: SubViewport
 var _frame: int = 0
 var _next: int = 0
@@ -28,8 +30,11 @@ var _warned: Dictionary = {}
 func build(at: Vector3) -> void:
 	# `at`: middle of the screen wall, which faces +x
 	var size := Vector2i(384, 216) if GameState.is_mobile else Vector2i(640, 360)
+	cams = cruiser.plan["cams"]
+	sees = cruiser.plan["sees"]
+	radar = cruiser.plan["radar"]
 	var n := 0
-	for d in CAMS:
+	for d in cams:
 		var vp := SubViewport.new()
 		vp.size = size
 		vp.scaling_3d_scale = 0.99 # same shaders as the main view
@@ -43,7 +48,10 @@ func build(at: Vector3) -> void:
 		cam.current = true
 		views.append(vp)
 		_cams.append(cam)
-		_screen(vp.get_texture(), at + Vector3(0.05, 0.31 - 0.59 * int(n / 2), 0.98 - 0.98 * (n % 2)), 0.93, 0.53, d["name"])
+		if not radar:
+			_screen(vp.get_texture(), at + Vector3(0.05, 0.31 - 0.59 * int(n / 2), 0.98 - 0.98 * (n % 2)), 0.93, 0.53, d["name"])
+		elif n < 2: # the other two are shown at the desk only
+			_screen(vp.get_texture(), at + Vector3(0.05, 0.31 - 0.59 * n, 0.98), 0.93, 0.53, d["name"])
 		n += 1
 	_gauge_vp = SubViewport.new()
 	_gauge_vp.size = Vector2i(800, 1000)
@@ -57,8 +65,28 @@ func build(at: Vector3) -> void:
 	g.room = self
 	_gauge_vp.add_child(g)
 	_screen(_gauge_vp.get_texture(), at + Vector3(0.05, 0.015, -0.98), 0.90, 1.12, "")
+	if radar:
+		_radar_vp = SubViewport.new()
+		_radar_vp.size = Vector2i(512, 640) if GameState.is_mobile else Vector2i(768, 960)
+		_radar_vp.disable_3d = true
+		_radar_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		add_child(_radar_vp)
+		_scan_view = ScanDisplay.new()
+		_scan_view.room = self
+		_scan_view.size = Vector2(_radar_vp.size)
+		_radar_vp.add_child(_scan_view)
+		_screen(_radar_vp.get_texture(), at + Vector3(0.05, 0.015, 0.0), 0.90, 1.12, "")
 
-func _screen(tex: Texture2D, at: Vector3, w: float, h: float, label: String) -> void:
+func repeat_radar(at: Vector3, w: float, h: float, rot: Vector3) -> void:
+	# The same picture once more, on the dashboard: the middle part of the upright screen.
+	var mi := _screen(_radar_vp.get_texture(), at, w, h, "")
+	mi.rotation_degrees = rot
+	var m: StandardMaterial3D = mi.material_override
+	var part := (h / w) * 0.8 # of the height of the 4:5 picture
+	m.uv1_scale = Vector3(1.0, part, 1.0)
+	m.uv1_offset = Vector3(0.0, (1.0 - part) * 0.5, 0.0)
+
+func _screen(tex: Texture2D, at: Vector3, w: float, h: float, label: String) -> MeshInstance3D:
 	var q := QuadMesh.new()
 	q.size = Vector2(w, h)
 	var m := StandardMaterial3D.new()
@@ -82,6 +110,7 @@ func _screen(tex: Texture2D, at: Vector3, w: float, h: float, label: String) -> 
 		lb.position = at + Vector3(0.006, h * 0.5 - 0.04, 0.0)
 		lb.rotation_degrees.y = 90.0
 		add_child(lb)
+	return mi
 
 func watched() -> bool:
 	# Is somebody in front of the screens?
@@ -90,7 +119,8 @@ func watched() -> bool:
 	if GameState.player_mode != GameState.PlayerMode.ON_FOOT_IN_CRUISER or GameState.phase != GameState.Phase.PLAYING:
 		return false
 	var p := cruiser.visual_root.to_local(GameState.player_world_pos)
-	return p.y > 3.0 and p.z > 1.1 and p.z < 4.95
+	var w: Array = cruiser.plan["watch"]
+	return p.y > w[2] and p.z > w[0] and p.z < w[1]
 
 func _process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
@@ -101,13 +131,16 @@ func _process(delta: float) -> void:
 		_look_around()
 		if watched():
 			_gauge_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_frame += 1
+	if radar and _frame % 3 == 0 and not panel_open and (watched() or cruiser._interior_root.visible and GameState.player_mode == GameState.PlayerMode.DRIVING):
+		_scan_view.queue_redraw()
+		_radar_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if not watched():
 		return
 	# One camera at a time, like a real multiplexer: it costs a fraction of a second view of the world.
-	_frame += 1
 	if _frame % (5 if GameState.is_mobile else 3) == 0:
-		_next = (_next + 1) % CAMS.size()
-		var d: Dictionary = CAMS[_next]
+		_next = (_next + 1) % cams.size()
+		var d: Dictionary = cams[_next]
 		var basis := cruiser.visual_root.global_basis.orthonormalized() * Basis.from_euler(Vector3(deg_to_rad(d["pitch"]), deg_to_rad(d["yaw"]), 0))
 		_cams[_next].global_transform = Transform3D(basis, cruiser.visual_root.to_global(d["pos"]))
 		views[_next].render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -122,40 +155,167 @@ func _look_around() -> void:
 		return
 	for c in crew.wildlife.alive():
 		var far: float = c.global_position.distance_to(cruiser.global_position)
-		if far < RANGE:
+		if far < sees:
 			var l := cruiser.visual_root.to_local(c.global_position)
 			var dir := "ด้านขวา" if l.x > 0.0 else "ด้านซ้าย"
 			if l.z < -9.0 and absf(l.x) < -l.z:
 				dir = "หน้ารถ"
 			elif l.z > 10.0 and absf(l.x) < l.z:
 				dir = "ท้ายรถ"
-			seen.append({"c": c, "name": c.info["name"], "dir": dir, "far": far, "hostile": c.kind != "mammoth"})
+			seen.append({"c": c, "name": c.info["name"], "dir": dir, "far": far, "hostile": c.kind != "mammoth", "indoors": radar and cruiser.world_ref.is_sheltered(c.global_position)})
 	seen.sort_custom(func(a, b): return a["far"] < b["far"])
+	if radar:
+		_scan_building(crew)
 	# A friend at the console sees it: the driver hears about it.
 	if NetworkManager.is_multiplayer and GameState.player_mode == GameState.PlayerMode.DRIVING and operator_name() != "":
 		var s := fresh_contact()
 		if not s.is_empty():
-			GameState.notify("%s ในห้องควบคุม: กล้อง%s เห็น%s %.0f ม." % [operator_name(), s["dir"], s["name"], s["far"]], "warn")
+			GameState.notify("%s ที่จอควบคุม: %s %s เห็น%s %.0f ม." % [operator_name(), "เรดาร์" if radar else "กล้อง", s["dir"], s["name"], s["far"]], "warn")
 
 ## Something dangerous that has not been called out yet.
 func fresh_contact() -> Dictionary:
 	var now := GameState.expedition_elapsed_sec
 	for s in seen:
-		if s["hostile"] and now - float(_warned.get(s["c"], -100.0)) > 35.0:
+		if s["hostile"] and not s["indoors"] and now - float(_warned.get(s["c"], -100.0)) > 35.0:
 			_warned[s["c"]] = now
 			return s
 	return {}
 
 ## Who is looking after the vehicle: a companion, a friend online, or nobody.
 func operator_name() -> String:
-	if cruiser.crew:
-		for m in cruiser.crew.team():
-			if m.order == "operate" and m.aboard:
-				return str(m.data["name"])
+	var op := operator()
+	if op:
+		return str(op.data["name"])
 	for p in NetworkManager.remote_players:
 		if "ห้องควบคุม" in str(p.get("room_name", "")):
 			return str(p.get("name", "เพื่อน"))
 	return ""
+
+# ------------------------------------------------------------------ the rover's radar
+## Everything with walls: {id, name, short, pos, half, levels: [{y, name, rooms}], building, station}
+func places() -> Array:
+	if not _places.is_empty():
+		return _places
+	var w: AntarcticWorld = cruiser.world_ref
+	for b in w.buildings:
+		var ys: Array = []
+		for r in b.rooms:
+			if not ys.any(func(y): return absf(y - float(r["y"])) < 0.5):
+				ys.append(float(r["y"]))
+		ys.sort()
+		ys.reverse() # the upper floor first
+		var mid := b.outer.get_center()
+		var levels: Array = []
+		for k in range(ys.size()):
+			var rects: Array = []
+			for r in b.rooms:
+				if absf(ys[k] - float(r["y"])) < 0.5:
+					rects.append(Rect2((r["rect"] as Rect2).position - mid, (r["rect"] as Rect2).size))
+			levels.append({"y": ys[k], "rooms": rects, "name": ("ชั้นบน" if k == 0 else "ใต้ดิน") if b != w.hq else ("ชั้น 2" if k == 0 else "ชั้น 1")})
+		var t := "ศูนย์วิจัย Alpha" if b == w.hq else b.title
+		_places.append({"id": b, "name": t, "short": t, "pos": b.global_position + Vector3(mid.x, 0, mid.y), "half": b.outer.size * 0.5, "levels": levels})
+	for st in w.abandoned_stations:
+		var half := Vector2(st["half_w"], st["half_d"])
+		_places.append({"id": st["id"], "name": st["name"], "short": str(st["name"]).replace("สถานีวิจัยทิ้งร้าง ", "สถานี "), "pos": st["center"], "half": half, "levels": [{"y": 0.3, "name": "", "rooms": [Rect2(-half, half * 2.0)]}]})
+	return _places
+
+var _places: Array = []
+
+func _gap(p: Dictionary) -> float:
+	# From the vehicle to the nearest wall
+	var d := cruiser.global_position - Vector3(p["pos"])
+	var h: Vector2 = p["half"]
+	return Vector2(maxf(absf(d.x) - h.x, 0.0), maxf(absf(d.z) - h.y, 0.0)).length()
+
+func nearest_place() -> Dictionary:
+	var best := {}
+	for p in places():
+		var g := _gap(p)
+		if best.is_empty() or g < best["far"]:
+			best = {"name": p["name"], "far": g, "place": p}
+	return best
+
+func people() -> Array:
+	# Everyone on our side: {name, pos, aboard}
+	var out: Array = []
+	for m in (cruiser.crew.team() + cruiser.crew.passengers() if cruiser.crew else []):
+		out.append({"name": m.data["name"], "pos": m.global_position, "aboard": m.aboard})
+	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		out.append({"name": "คุณ", "pos": GameState.player_world_pos, "aboard": false})
+	for p in NetworkManager.remote_players:
+		if int(p.get("mode", 1)) == GameState.PlayerMode.ON_FOOT_OUTSIDE:
+			out.append({"name": str(p.get("name", "เพื่อน")), "pos": Vector3(float(p.get("wx", 0.0)), float(p.get("wy", 0.0)), float(p.get("wz", 0.0))), "aboard": false})
+	return out
+
+func _scan_building(crew: CrewManager) -> void:
+	var near := nearest_place()
+	if near.is_empty() or float(near["far"]) > SCAN_REACH or absf(cruiser.velocity_fwd) > 0.8:
+		scan = {}
+		return
+	var p: Dictionary = near["place"]
+	if scan.is_empty() or scan["place"]["id"] != p["id"]:
+		scan = {"place": p, "part": 0.0, "marks": []}
+	scan["part"] = minf(1.0, float(scan["part"]) + 0.11)
+	var marks: Array = []
+	var put := func(at: Vector3, bad: bool, who: String) -> void:
+		var l: Vector3 = at - Vector3(p["pos"])
+		if absf(l.x) > p["half"].x or absf(l.z) > p["half"].y:
+			return
+		var best := 0
+		for i in range(p["levels"].size()):
+			if absf(l.y - float(p["levels"][i]["y"])) < absf(l.y - float(p["levels"][best]["y"])):
+				best = i
+		marks.append({"at": Vector2(l.x, l.z), "level": best, "bad": bad, "name": who})
+	if crew.wildlife._awake.has(p["id"]):
+		for c in crew.wildlife.alive():
+			put.call(c.global_position, true, c.info["name"])
+	else: # still asleep in there
+		for l in crew.wildlife._lairs.get(p["id"], []):
+			var o: Vector3 = p["id"].global_position if p["id"] is Building else p["pos"]
+			put.call(o + l[1], true, "")
+	for m in crew.members:
+		if m.alive and not m.aboard and (m.recruited or m.passenger or m.hideout.x != INF or not m.data.has("look")):
+			put.call(m.global_position if m.hideout.x == INF else m.hideout, false, m.data["name"])
+	for o in people():
+		if o["name"] == "คุณ" or not crew.members.any(func(m): return m.data["name"] == o["name"]):
+			if not o["aboard"]:
+				put.call(o["pos"], false, o["name"])
+	scan["marks"] = marks
+	if scan["part"] >= 1.0:
+		_report(crew, p, marks)
+
+func _report(crew: CrewManager, p: Dictionary, marks: Array) -> void:
+	# Whoever sits at the desk says what is in there; without an operator the computer tells those on board.
+	var bad := marks.filter(func(m): return m["bad"]).size()
+	var strangers := marks.filter(func(m): return not m["bad"] and not people().any(func(o): return o["name"] == m["name"])).size()
+	if p["id"] is Building and p["id"] == cruiser.world_ref.hq:
+		return
+	if _told.has(p["id"]):
+		return
+	var found := "ไม่พบสิ่งมีชีวิต"
+	if bad or strangers:
+		found = "พบ" + ("สัตว์ร้าย %d ตัว" % bad if bad else "") + (" และ" if bad and strangers else "") + ("คน %d คน" % strangers if strangers else "")
+	var op := operator()
+	if op:
+		_told[p["id"]] = true
+		op.say("scan", {"site": p["short"], "found": found})
+	elif GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
+		_told[p["id"]] = true
+		AudioManager.play_sfx("click")
+		GameState.notify("สแกน %s: %s" % [p["short"], found], "danger" if bad else "good")
+
+func reset() -> void:
+	_told.clear()
+	_warned.clear()
+	scan = {}
+
+## The companion at the desk, if there is one.
+func operator() -> CrewMember:
+	if cruiser.crew:
+		for m in cruiser.crew.team():
+			if m.order == "operate" and m.aboard:
+				return m
+	return null
 
 static func rows() -> Array:
 	var gs := GameState

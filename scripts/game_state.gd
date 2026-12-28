@@ -24,6 +24,7 @@ signal panel_requested(title: String, text: String, options: Array) # options: [
 signal chat_line(speaker: String, text: String, female: bool)
 signal player_hurt(amount: float)
 signal shot_fired(at: Vector3)
+signal vehicle_chosen(kind: String)
 signal touch_door_pressed
 signal touch_team_pressed
 signal touch_drop_pressed
@@ -37,6 +38,7 @@ const MAX_CARGO_KG: float = 2500.0
 const MAX_FUEL_TANK: float = 200.0
 
 var phase: int = Phase.TITLE
+var vehicle: String = "polar"            # see Vehicles.LIST
 var player_mode: int = PlayerMode.ON_FOOT_OUTSIDE
 var camera_view: int = CameraView.THIRD_PERSON
 var game_over_reason: String = ""
@@ -139,6 +141,13 @@ func _ready() -> void:
 		OS.has_feature("web_android") or
 		OS.has_feature("web_ios")
 	)
+
+func choose_vehicle(k: String, keep: bool = true) -> void:
+	# `keep` is false when joining a friend whose team is using the other truck.
+	vehicle = Vehicles.clean(k)
+	if keep:
+		NetworkManager.remember_vehicle(vehicle)
+	vehicle_chosen.emit(vehicle)
 
 func set_look_speed(v: float) -> void:
 	look_speed = v
@@ -390,7 +399,7 @@ func quick_load_standard_kit() -> void:
 	fuel = MAX_FUEL_TANK
 	reserve_fuel = maxf(reserve_fuel, 60.0)
 	food = max(food, 14)
-	spare_parts = max(spare_parts, 10)
+	spare_parts = max(spare_parts, 10 if vehicle == "polar" else 4)
 	spare_tires = 2
 	medkits = max(medkits, 3)
 	flares = max(flares, 4)
@@ -399,7 +408,7 @@ func quick_load_standard_kit() -> void:
 		NetworkManager.mark_local_override("supplies")
 		NetworkManager.send_action("quick_load")
 	interior_action_performed.emit("quick_load")
-	notify("ขนชุดเสบียงมาตรฐานขึ้นรถครบแล้ว! (น้ำมัน 260L, อาหาร 14, อะไหล่ 10, ยางอะไหล่ 2)", "good")
+	notify("ขนชุดเสบียงมาตรฐานขึ้นรถครบแล้ว! (น้ำมัน 260L, อาหาร %d, อะไหล่ %d, ยางอะไหล่ 2)" % [food, spare_parts], "good")
 
 func update_survival(delta: float) -> void:
 	if phase != Phase.PLAYING:
@@ -528,6 +537,10 @@ func wear_vehicle(fuel_used: float, hull_dmg: float = 0.0, engine_dmg: float = 0
 	# In co-op only the client simulating the vehicle applies it; the rest receive it from the server.
 	if not NetworkManager.is_vehicle_owner():
 		return
+	var wear: float = Vehicles.of(vehicle)["wear"]
+	hull_dmg *= wear
+	engine_dmg *= wear
+	tire_dmg *= wear
 	fuel_used = minf(fuel_used, fuel)
 	hull_dmg = minf(hull_dmg, hull_integrity)
 	engine_dmg = minf(engine_dmg, engine_integrity)
@@ -664,7 +677,7 @@ func sleep_in_quarters() -> bool:
 	if NetworkManager.is_multiplayer:
 		NetworkManager.mark_local_override("supplies")
 		NetworkManager.send_action("sleep_rest")
-		notify("พักงีบในห้องนอนชั้น 2 เรียบร้อย (+68% พลังงาน — พร้อมผลัดขึ้นขับรถต่อ!)", "good")
+		notify("พักงีบในห้องนอนเรียบร้อย (+68% พลังงาน — พร้อมผลัดขึ้นขับรถต่อ!)", "good")
 	else:
 		time_of_day = fmod(time_of_day + 3.0, 24.0)
 		request_sleep_skip.emit(3.0)

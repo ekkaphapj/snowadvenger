@@ -288,6 +288,8 @@ func needs(delta: float) -> void:
 func hurt(amount: float, by: Creature) -> void:
 	if not alive:
 		return
+	if hideout.x != INF and mgr.player.global_position.distance_to(global_position) > 24.0:
+		return # they have kept hidden this long; nothing finds them before we come
 	health = maxf(0.0, health - amount * (0.45 if data.has("look") else 1.05 - 0.09 * data["levels"][CrewData.FIGHT])) # survivors are tough
 	AudioManager.play_sfx("hurt", -8.0, 1.25 if data["female"] else 0.95)
 	_hurt_flash = 0.4
@@ -425,7 +427,7 @@ func board(delta: float) -> void:
 func leave(delta: float) -> void:
 	if not aboard:
 		return
-	if go(Vector3(1.35, SnowCruiser.DECK1_Y, 0.1), false, delta, 0.5):
+	if go(cruiser.plan["exit"], false, delta, 0.5):
 		if not GameState.cruiser_door_open:
 			GameState.cruiser_door_open = true
 			AudioManager.play_sfx("click", -8.0)
@@ -749,13 +751,13 @@ func _satisfy(delta: float) -> void:
 		return
 	match _need:
 		"warm":
-			if _sit(Vector3(0.75, SnowCruiser.DECK2_Y, 2.65), PI * 0.5, "idle", delta) and warmth > 72.0:
+			if _at("stove", "idle", delta) and warmth > 72.0:
 				_need = ""
 				say("warm_again")
 			elif stamina < 21.0 or (health < 54.0 and GameState.medkits > 0) or (hunger < 31.0 and GameState.food > 0):
 				_need = "" # something else is more urgent
 		"eat":
-			if _sit(Vector3(-0.25, SnowCruiser.DECK1_Y, 2.65), -PI * 0.5, "work", delta):
+			if _at("cook", "work", delta):
 				if _timer == INF:
 					_timer = 7.0
 				elif _timer <= 0.0:
@@ -767,7 +769,7 @@ func _satisfy(delta: float) -> void:
 						AudioManager.play_sfx("eat", -10.0)
 					_need = ""
 		"heal":
-			if _sit(Vector3(0.45, SnowCruiser.DECK1_Y, 5.48), PI * 0.5, "work", delta):
+			if _at("heal", "work", delta):
 				if _timer == INF:
 					_timer = 5.0
 				elif _timer <= 0.0:
@@ -777,26 +779,32 @@ func _satisfy(delta: float) -> void:
 						say("healed")
 					_need = ""
 		"sleep":
-			if _arrived(Vector3(0.1, SnowCruiser.DECK2_Y, 6.55), 0.4) or _model.rotation.x != 0.0:
+			var beside: Vector3 = cruiser.plan["beside_bed"]
+			if _arrived(beside, 0.4) or _model.rotation.x != 0.0:
 				if _model.rotation.x == 0.0:
-					lp = Vector3(-1.35, SnowCruiser.DECK2_Y, 6.55)
+					var beds: Array = cruiser.plan["beds"]
+					var bed: Array = beds[maxi(0, mgr.team().find(self)) % beds.size()] # each has a bunk
+					lp = bed[0]
 					position = lp
 					_turn(0.0, 1.0)
-					_rest_pose("idle", true, 0.62)
+					_rest_pose("idle", true, bed[1])
 				stamina = minf(100.0, stamina + 1.9 * delta)
 				if warmth < 70.0: # under two blankets
 					warmth += 1.4 * delta
 				if stamina > 88.0 or (stamina > 45.0 and (hunger < 15.0 or mgr.wake_all)):
 					_need = ""
 					_stand_up()
-					lp = Vector3(0.1, SnowCruiser.DECK2_Y, 6.55)
+					lp = beside
 					position = lp
 					_path.clear()
 					say("awake")
 			else:
-				go(Vector3(0.1, SnowCruiser.DECK2_Y, 6.55), false, delta, 0.3)
+				go(beside, false, delta, 0.3)
 	if _need == "":
 		_timer = 0.0
+
+func _at(place: String, anim: String, delta: float) -> bool:
+	return _sit(cruiser.plan[place][0], cruiser.plan[place][1], anim, delta)
 
 func _sit(at: Vector3, facing: float, anim: String, delta: float) -> bool:
 	if go(at, false, delta, 0.25):
@@ -814,14 +822,14 @@ func _cabin_life(delta: float) -> void:
 		return
 	if _spot.is_empty() or _timer <= 0.0:
 		var others: Array = mgr.members.filter(func(o): return o != self and o.aboard).map(func(o): return o._spot.get("pos"))
-		var list := mgr.CABIN_SPOTS.filter(func(s): return not others.has(s["pos"]))
+		var list := (cruiser.plan["spots"] as Array).filter(func(s): return not others.has(s["pos"]))
 		_spot = list[randi() % list.size()].duplicate()
 		_timer = randf_range(25.0, 60.0)
 	_sit(_spot["pos"], _spot["yaw"], _spot["anim"], delta)
 
 func _do_task(delta: float) -> void:
 	if task == "repair":
-		if _sit(Vector3(0.32, SnowCruiser.DECK1_Y, -3.70), PI * 0.5, "work", delta):
+		if _at("fix", "work", delta):
 			if _job.is_empty():
 				_job = {"left": 9.0 / float(data["fix"]) + 3.0, "clang": 0.0}
 			_job["left"] -= delta
@@ -835,7 +843,7 @@ func _do_task(delta: float) -> void:
 				if mgr.finish_repair(self):
 					say("repaired")
 	elif task == "cook":
-		if _sit(Vector3(-0.25, SnowCruiser.DECK1_Y, 2.65), -PI * 0.5, "work", delta):
+		if _at("cook", "work", delta):
 			if _job.is_empty():
 				_job = {"left": 6.0}
 			_job["left"] -= delta
@@ -900,9 +908,10 @@ func _operate(delta: float) -> void:
 	if mgr.wants_repair(self):
 		_job = {}
 		return
-	if not go(ControlRoom.SEAT + Vector3(0.10, 0, 0.55), false, delta, 0.75):
+	var seat: Vector3 = cruiser.plan["console"]
+	if not go(seat + Vector3(0.10, 0, 0.55), false, delta, 0.75):
 		return
-	lp = ControlRoom.SEAT
+	lp = seat
 	position = lp
 	_turn(-PI * 0.5, 1.0)
 	play("sit")
@@ -915,7 +924,15 @@ func _operate(delta: float) -> void:
 		elif gs.fuel < 60.0 and mgr.may_say(self, "no_reserve", 150.0):
 			say("no_reserve")
 	var c: Dictionary = cruiser.control.fresh_contact()
-	if not c.is_empty():
+	if not c.is_empty() and cruiser.control.radar:
+		var out := gs.player_mode == gs.PlayerMode.ON_FOOT_OUTSIDE
+		var at: Vector3 = c["c"].global_position
+		var away := at.distance_to(mgr.player.global_position)
+		if out and away < 90.0:
+			say("radar_out", {"what": c["name"], "dir": mgr._dir_word(at), "far": "%.0f" % away})
+		else:
+			say("radar", {"cam": c["dir"], "what": c["name"], "far": "%.0f" % c["far"]})
+	elif not c.is_empty():
 		say("camera", {"cam": c["dir"], "what": c["name"], "far": "%.0f" % c["far"]})
 
 func _wait(delta: float) -> void:
@@ -971,7 +988,7 @@ func _bring_home(delta: float) -> void:
 	if not aboard:
 		board(delta)
 		return
-	if go(Vector3(-0.1, SnowCruiser.DECK1_Y, 7.35), false, delta, 0.35):
+	if go(cruiser.plan["hold"], false, delta, 0.35):
 		var bits: Array[String] = []
 		var full := false
 		for l in (_sack if not _sack.is_empty() else [carrying]):
@@ -1037,9 +1054,9 @@ func _drive(delta: float) -> void:
 		task = ""
 		cruiser.stop_autopilot()
 		return
-	var seat := Vector3(0.0, SnowCruiser.DECK2_Y, -5.55)
+	var seat: Vector3 = cruiser.plan["seat"]
 	if task != "drive":
-		if go(Vector3(0.0, SnowCruiser.DECK2_Y, -4.65), false, delta, 0.35):
+		if go(cruiser.plan["stand"], false, delta, 0.35):
 			task = "drive"
 			lp = seat
 			position = lp
@@ -1055,7 +1072,7 @@ func stop_driving() -> void:
 	if task == "drive":
 		task = ""
 		_stand_up()
-		lp = Vector3(0.0, SnowCruiser.DECK2_Y, -4.65)
+		lp = cruiser.plan["stand"]
 		position = lp
 		_path.clear()
 	if order == "drive":

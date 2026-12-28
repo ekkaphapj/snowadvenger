@@ -279,16 +279,20 @@ func _build_title_screen() -> void:
 		card.offset_bottom = -20.0
 		card.custom_minimum_size = Vector2(600, 0)
 	else:
-		card.position = Vector2(48, -460)
-		card.custom_minimum_size = Vector2(610, 412)
+		card.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		card.offset_left = 48.0
+		card.offset_top = -36.0
+		card.offset_bottom = -36.0
+		card.custom_minimum_size = Vector2(610, 0)
 	_title_panel.add_child(card)
 
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
 	card.add_child(vb)
 
-	vb.add_child(_make_label("EXPEDITION 1939 • ANTARCTICA", 14, Color(0.95, 0.78, 0.32), true))
-	vb.add_child(_make_label("ANTARCTIC SNOW CRUISER", 36, Color(0.98, 0.99, 1.0), true))
+	if not touch: # a phone on its side has no room for it
+		vb.add_child(_make_label("EXPEDITION 1939 • ANTARCTICA", 14, Color(0.95, 0.78, 0.32), true))
+	vb.add_child(_make_label("ANTARCTIC SNOW CRUISER", 32 if touch else 36, Color(0.98, 0.99, 1.0), true))
 
 	# === PHONE + 4-DIGIT PIN LOGIN / REGISTER GATE (Cloudflare D1) ===
 	_login_box = VBoxContainer.new()
@@ -361,6 +365,7 @@ func _build_title_screen() -> void:
 	_play_menu_box.add_child(user_row)
 	_lbl_user_welcome = _make_label("ยินดีต้อนรับ", 18 if touch else 15, Color(0.45, 0.96, 0.72), true)
 	_lbl_user_welcome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_user_welcome.clip_text = true
 	var btn_logout := _make_button("ออกจากระบบ", Color(0.32, 0.22, 0.24), 18 if touch else 13)
 	btn_logout.pressed.connect(func():
 		AudioManager.play_sfx("click")
@@ -377,9 +382,28 @@ func _build_title_screen() -> void:
 
 	if not touch:
 		_play_menu_box.add_child(_make_label(
-			"สวมบทนักสำรวจขั้วโลก ณ ศูนย์วิจัย Alpha — ขนน้ำมันและอาหารขึ้นรถ 2 ชั้น\nขับคนเดียวหรือร่วมทีมกับเพื่อนผลัดกันขับ ซ่อมเครื่องยนต์ และทำอาหารข้ามทวีปแอนตาร์กติกา",
+			"สวมบทนักสำรวจขั้วโลก ณ ศูนย์วิจัย Alpha — ขนน้ำมันและอาหารขึ้นรถ\nขับคนเดียวหรือร่วมทีมกับเพื่อนผลัดกันขับ ซ่อมเครื่องยนต์ และทำอาหารข้ามทวีปแอนตาร์กติกา",
 			14, Color(0.82, 0.90, 0.97)
 		))
+
+	# Which truck: it stands beside the menu while one chooses.
+	_lbl_truck = _make_label("", 17 if touch else 14, Color(0.95, 0.84, 0.52))
+	_lbl_truck.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_play_menu_box.add_child(_lbl_truck)
+	var trucks := HBoxContainer.new()
+	trucks.add_theme_constant_override("separation", 10)
+	_play_menu_box.add_child(trucks)
+	for k in Vehicles.LIST:
+		var b := _make_button(Vehicles.LIST[k]["short"], Color(0.13, 0.22, 0.30), 22 if touch else 17)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 62 if touch else 46)
+		b.pressed.connect(func():
+			AudioManager.play_sfx("click")
+			GameState.choose_vehicle(k))
+		trucks.add_child(b)
+		_truck_btns[k] = b
+	GameState.vehicle_chosen.connect(func(_k): _mark_truck())
+	_mark_truck()
 
 	_btn_start = _make_button("  กำลังเตรียมภูมิประเทศแอนตาร์กติกา...  ", Color(0.74, 0.16, 0.18), 25 if touch else 19)
 	_btn_start.disabled = true
@@ -394,8 +418,8 @@ func _build_title_screen() -> void:
 
 	_btn_coop = _make_button("  [CO-OP] เล่นหลายคน (Co-op Crew • Cloudflare D1)  ", Color(0.12, 0.44, 0.56), 22 if touch else 17)
 	if touch:
-		_btn_start.custom_minimum_size.y = 88.0
-		_btn_coop.custom_minimum_size.y = 74.0
+		_btn_start.custom_minimum_size.y = 74.0
+		_btn_coop.custom_minimum_size.y = 62.0
 	_btn_coop.disabled = true
 	_btn_coop.pressed.connect(func():
 		AudioManager.play_sfx("click")
@@ -409,6 +433,34 @@ func _build_title_screen() -> void:
 	_play_menu_box.add_child(_btn_coop)
 
 	_build_coop_lobby_modal()
+
+var _truck_btns: Dictionary = {}
+var _lbl_truck: Label
+var _btn_other: Button
+
+func _mark_truck() -> void:
+	for k in _truck_btns:
+		_truck_btns[k].modulate = Color(1.0, 1.0, 1.0) if k == GameState.vehicle else Color(0.72, 0.76, 0.80)
+		_truck_btns[k].text = ("• " if k == GameState.vehicle else "") + str(Vehicles.LIST[k]["short"])
+		var col := Color(0.62, 0.40, 0.08) if k == GameState.vehicle else Color(0.13, 0.22, 0.30)
+		for st in ["normal", "hover", "pressed", "disabled"]:
+			var box: StyleBoxFlat = _truck_btns[k].get_theme_stylebox(st).duplicate()
+			box.bg_color = col.lightened(0.10 if st == "hover" else 0.0)
+			_truck_btns[k].add_theme_stylebox_override(st, box)
+	_lbl_truck.text = "เลือกรถ: %s — %s" % [Vehicles.of(GameState.vehicle)["name"], Vehicles.of(GameState.vehicle)["text"]]
+	if _btn_other:
+		_btn_other.text = "รอบหน้าใช้: %s (กดเพื่อเปลี่ยน)" % Vehicles.of(GameState.vehicle)["short"]
+
+func set_vehicle_busy(on: bool) -> void:
+	# The inside of a truck takes a moment to fit out the first time.
+	for k in _truck_btns:
+		_truck_btns[k].disabled = on
+	_btn_start.disabled = on or not world_ready
+	_btn_coop.disabled = on or not world_ready
+	if world_ready:
+		_btn_start.text = "  กำลังเตรียมรถ...  " if on else START_TEXT
+
+const START_TEXT := "  เริ่มภารกิจคนเดียว (Solo Expedition)  >>  "
 
 func _toggle_auth_mode() -> void:
 	AudioManager.play_sfx("click")
@@ -503,7 +555,7 @@ func _build_coop_lobby_modal() -> void:
 	panel.add_child(vb)
 
 	vb.add_child(_make_label("โหมดเล่นหลายคน — CO-OP SNOW CRUISER (Cloudflare D1)", 22, Color(0.45, 0.94, 1.0), true))
-	vb.add_child(_make_label("1 คนขับรถบนชั้น 2 • เพื่อนเดินซ่อมเครื่องยนต์ ทำอาหาร หรือนอนพักรอผลัดกันขับได้พร้อมกัน!", 14, Color(0.84, 0.92, 0.98)))
+	vb.add_child(_make_label("1 คนขับรถ • เพื่อนเดินซ่อมเครื่องยนต์ ทำอาหาร หรือนอนพักรอผลัดกันขับได้พร้อมกัน!", 14, Color(0.84, 0.92, 0.98)))
 
 	vb.add_child(_make_label("ชื่อลูกเรือ (Crew Name):", 14, Color(0.95, 0.86, 0.45), true))
 	_coop_name_input = _make_line_edit("เช่น CaptainSomchai", NetworkManager.player_name)
@@ -574,7 +626,7 @@ func set_world_load_progress(pct: float, is_ready: bool) -> void:
 		look_editor.open()
 	if is_ready:
 		_btn_start.disabled = false
-		_btn_start.text = "  เริ่มภารกิจคนเดียว (Solo Expedition)  >>  "
+		_btn_start.text = START_TEXT
 		if _btn_coop:
 			_btn_coop.disabled = false
 	else:
@@ -972,10 +1024,19 @@ func _build_end_screen() -> void:
 		GameState.request_restart.emit()
 	)
 
+	_btn_other = _make_button("", Color(0.16, 0.36, 0.54), 20 if GameState.mobile_controls_enabled else 15)
+	if GameState.mobile_controls_enabled:
+		_btn_other.custom_minimum_size.y = 64.0
+	_btn_other.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		GameState.choose_vehicle("polar" if GameState.vehicle == "rover" else "rover"))
+	_mark_truck()
+
 	vb.add_child(_end_title)
 	vb.add_child(_end_reason)
 	vb.add_child(_end_stats)
 	vb.add_child(btn_retry)
+	vb.add_child(_btn_other)
 
 func _on_phase_changed(new_phase: int) -> void:
 	_title_panel.visible = (new_phase == GameState.Phase.TITLE)
@@ -986,7 +1047,7 @@ func _on_phase_changed(new_phase: int) -> void:
 	if new_phase == GameState.Phase.VICTORY:
 		_end_title.text = "ถึงศูนย์วิจัย STATION OMEGA สำเร็จ!"
 		_end_title.add_theme_color_override("font_color", Color(0.42, 1.0, 0.72))
-		_end_reason.text = "คุณนำรถ Antarctic Snow Cruiser ฝ่าพายุหิมะ หุบเหว และหิมะถล่มข้ามทวีปได้อย่างปลอดภัย!"
+		_end_reason.text = "คุณนำรถฝ่าพายุหิมะ หุบเหว และหิมะถล่มข้ามทวีปได้อย่างปลอดภัย!"
 		_update_end_stats()
 	elif new_phase == GameState.Phase.GAME_OVER:
 		_end_title.text = "ภารกิจล้มเหลวกลางทวีปแอนตาร์กติกา"
@@ -1145,9 +1206,9 @@ func _update_hud() -> void:
 			ht_names[GameState.heater_level], "เปิด" if GameState.headlights_on else "ปิด", GameState.flares
 		]
 	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
-		_lbl_mode_title.text = "เดินสำรวจรถ Snow Cruiser (2 ชั้น)"
+		_lbl_mode_title.text = "เดินในรถ " + str(Vehicles.of(GameState.vehicle)["name"])
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: เปิด-ปิดประตูรถ | T: สั่งงานทีม\nชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/ควบคุม/นอน"
+		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: เปิด-ปิดประตูรถ | T: สั่งงานทีม\n" + ("หน้าไปหลัง: ขับรถ/เรดาร์/ตู้ปืน/ครัว/เก็บของ/นอน" if GameState.vehicle == "rover" else "ชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/ควบคุม/นอน")
 	else:
 		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"

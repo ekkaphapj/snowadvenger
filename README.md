@@ -59,6 +59,10 @@
 ## โครงสร้างที่ควรรู้ (อัปเดตล่าสุด)
 
 - รถ: ตัวถังและห้องภายในอยู่ใน `scripts/cruiser_body.gd` ระบบขับอยู่ใน `scripts/snow_cruiser.gd` ห้องควบคุมคือ `scripts/control_room.gd` + `scripts/control_panel.gd`
+- รถมี 2 คัน เลือกได้ที่หน้าเมนู: `scripts/vehicles.gd` เก็บค่าของแต่ละคัน (ความทน ตำแหน่งที่นั่ง เตียง จุดใช้งาน กล้อง) คันเดิมสร้างใน `cruiser_body.gd` คันใหม่ (rover) สร้างใน `rover_body.gd` และสลับคันด้วย `SnowCruiser.set_vehicle()`
+- จอของ rover: เรดาร์และสแกนตึกวาดใน `scan_display.gd` ข้อมูลมาจาก `control_room.gd` ส่วนวิทยุอยู่ใน `radio.gd`
+- รถที่หัวหน้าห้อง Co-op เลือก ส่งผ่านรายการประตูของห้อง (`vehicle_rover`) เซิร์ฟเวอร์จึงไม่ต้องแก้
+- ไฟล์ที่ตัวถังด้านนอกใช้ต้องอยู่ใน `index.pck` (ห้ามเรียก `assets/props` หรือ `assets/life` ที่อยู่ใน `rest.pck`) เพราะหน้าเมนูแสดงก่อนโหลดส่วนที่สอง
 - ความเชี่ยวชาญของ NPC แก้ที่ `CrewData.SKILLS` (ต่อสู้, รักษา, ซ่อม, ขับ ระดับ 1-5)
 - อ่าวน้ำแข็งกับเรือตัดน้ำแข็ง: `scripts/sea_ice.gd` ถ้าแก้รูปร่างพื้นที่ต้องรัน `tools/bake_terrain.gd` ใหม่
 - เสียงปืนสร้างด้วย `tools/life/guns_sfx.py`

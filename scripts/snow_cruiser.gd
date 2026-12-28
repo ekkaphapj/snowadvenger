@@ -107,14 +107,9 @@ func _ready() -> void:
 	visual_root.name = "VisualRoot"
 	add_child(visual_root)
 
-	_interior_root = Node3D.new() # furnished later, see build_interior()
-	_interior_root.name = "Interior"
-	_interior_root.visible = false
-	visual_root.add_child(_interior_root)
-	CruiserBody.exterior(self)
-	_glass_root = Scenery.merge(visual_root, _glass_parts, "Glass", 0.0, false)
-	_build_wheels()
-	_build_lights_and_particles()
+	kind = "" # nothing yet
+	set_vehicle(GameState.vehicle)
+	GameState.interior_action_performed.connect(func(_id): _update_spare_tire_visuals())
 	_build_camera()
 	_build_track_ribbon()
 
@@ -129,14 +124,85 @@ func _ready() -> void:
 	GameState.touch_flare_pressed.connect(_on_touch_flare)
 	GameState.touch_lights_pressed.connect(_on_touch_lights)
 
+# ------------------------------------------------------------------ which vehicle
+# Each truck is built once below its own node and kept, so changing one's mind on the menu is instant.
+const PARTS := ["body", "door_pivot", "_interior_root", "_glass_root", "_glass_parts", "steering_wheel_node", "stove_fire_light", "_cockpit_display", "_radar_vp",
+	"wheels", "front_wheel_pivots", "spare_tire_meshes", "headlights", "cabin_lights", "beacon_light", "snow_spray_l", "snow_spray_r", "exhaust_particles",
+	"interior_doors", "interior_box_colliders", "interior_circle_colliders", "interior_interactables", "control", "_furnished", "_mat_hull"]
+
+var kind: String = "polar"
+var plan: Dictionary = Vehicles.LIST["polar"]
+var body: Node3D
+var busy: bool = false       # the inside of a vehicle is being built
+var _built: Dictionary = {}  # kind -> the parts named above
+var _may_furnish: bool = false
+
+func set_vehicle(k: String) -> void:
+	# Swaps the truck. Whoever is aboard has to get out first (see CrewManager.reset).
+	if k == kind and body != null:
+		return
+	if body != null:
+		var kept := {}
+		for n in PARTS:
+			kept[n] = get(n)
+		_built[kind] = kept
+		body.visible = false
+		body.process_mode = Node.PROCESS_MODE_DISABLED
+		snow_spray_l.emitting = false
+		snow_spray_r.emitting = false
+	kind = k
+	plan = Vehicles.of(k)
+	door_angle = 0.0
+	if _built.has(k):
+		for n in PARTS:
+			set(n, _built[k][n])
+		body.visible = true
+		body.process_mode = Node.PROCESS_MODE_INHERIT
+	else:
+		_build_body()
+	_glass_ready = false
+	_update_interior_visibility()
+	if _may_furnish and not _furnished:
+		await build_interior()
+
+func _build_body() -> void:
+	for n in ["_glass_parts", "wheels", "front_wheel_pivots", "spare_tire_meshes", "headlights", "cabin_lights", "interior_doors", "interior_box_colliders", "interior_circle_colliders", "interior_interactables"]:
+		var empty: Array = get(n).duplicate() # keeps the element type
+		empty.clear()
+		set(n, empty)
+	for n in ["door_pivot", "steering_wheel_node", "stove_fire_light", "_cockpit_display", "_radar_vp", "control"]:
+		set(n, null)
+	_furnished = false
+	body = Node3D.new()
+	body.name = "Body_" + kind
+	visual_root.add_child(body)
+	_interior_root = Node3D.new() # furnished later, see build_interior()
+	_interior_root.name = "Interior"
+	_interior_root.visible = false
+	body.add_child(_interior_root)
+	if kind == "rover":
+		_mat_hull = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.66, 0.615, 0.54), "frost_amount": 0.30, "panels": Vector2(4.3, 9.1), "ledges": Vector2(5.62, 4.50), "detail": load("res://assets/life/detail.webp")})
+		RoverBody.exterior(self)
+	else:
+		_mat_hull = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.33, 0.375, 0.42), "frost_amount": 0.42, "detail": load("res://assets/life/detail.webp")})
+		CruiserBody.exterior(self)
+	_glass_root = Scenery.merge(body, _glass_parts, "Glass", 0.0, false)
+	_build_wheels()
+	_build_lights_and_particles()
+
 func build_interior() -> void:
 	# Everything inside, and the parts of the vehicle that only matter once somebody is playing.
+	_may_furnish = true
+	busy = true
+	await get_tree().process_frame
 	Decor.in_truck = true
-	CruiserBody.rooms(self)
+	if kind == "rover":
+		RoverBody.rooms(self)
+	else:
+		CruiserBody.rooms(self)
+		_register_stations()
 	Decor.in_truck = false
 	Scenery.forget_slabs()
-	await get_tree().process_frame
-	_register_stations()
 	var keep: Array = [steering_wheel_node, control]
 	for d in interior_doors:
 		Scenery.merge_below(d["pivot"])
@@ -144,9 +210,14 @@ func build_interior() -> void:
 	keep.append_array(spare_tire_meshes)
 	Scenery.merge_below(_interior_root, keep, "Rooms")
 	_furnished = true
-	GameState.interior_action_performed.connect(func(_id): _update_spare_tire_visuals())
 	_glass_ready = false
+	_update_spare_tire_visuals()
 	_update_interior_visibility()
+	await get_tree().process_frame
+	busy = false
+
+func floor_y(deck: int) -> float:
+	return Vehicles.F if kind == "rover" else (DECK1_Y if deck == 1 else DECK2_Y)
 
 func _snow_mat() -> StandardMaterial3D:
 	var snow := StandardMaterial3D.new()
@@ -155,7 +226,6 @@ func _snow_mat() -> StandardMaterial3D:
 	return snow
 
 func _create_materials() -> void:
-	_mat_hull = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.33, 0.375, 0.42), "frost_amount": 0.42, "detail": load("res://assets/life/detail.webp")})
 	_mat_glass_ext = Scenery.shader_material("res://assets/shaders/glass_exterior.gdshader")
 
 	# outside, under the sky
@@ -204,7 +274,7 @@ func _lit(c: Color, e: Color, power: float) -> StandardMaterial3D:
 
 func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	if mat == _mat_hull or mat == _mat_glass or mat == _mat_glass_ext or mat == CruiserBody._wall_mat or (mat is ShaderMaterial and mat.shader.resource_path.ends_with("room.gdshader")):
+	if mat == _mat_hull or mat == _mat_glass or mat == _mat_glass_ext or (mat is ShaderMaterial and mat.shader.resource_path.ends_with("room.gdshader")):
 		var bm := BoxMesh.new() # panels that must meet without a visible joint
 		bm.size = size
 		mi.mesh = bm
@@ -266,13 +336,13 @@ func _add_room_sign(txt: String, pos: Vector3, yaw_deg: float, px_sz: float = 0.
 	lb.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
 	_interior_root.add_child(lb)
 
-func _add_partition_with_door(door_id: String, door_name: String, deck: int, bz: float, fwd_sign: String, back_sign: String, door_x: float = 0.0) -> void:
-	var fy := DECK1_Y if deck == 1 else DECK2_Y
-	var wall_h := 2.41
+func _add_partition_with_door(door_id: String, door_name: String, deck: int, bz: float, fwd_sign: String, back_sign: String, door_x: float = 0.0, wall_h: float = 2.41, wall: Material = null) -> void:
+	var fy := floor_y(deck)
 	var w := 1.18
 	var h := 2.08
 	var p := _interior_root
-	var wall := CruiserBody.partition_material()
+	if wall == null:
+		wall = CruiserBody.partition_material()
 	var l := door_x - w * 0.5
 	var r := door_x + w * 0.5
 	_add_box(p, Vector3(l + 2.26, wall_h, 0.12), Vector3((l - 2.26) * 0.5, fy + wall_h * 0.5, bz), wall)
@@ -379,7 +449,7 @@ func _build_cockpit(base_y: float) -> void:
 	_radar_vp.size = Vector2i(1800, 300) if not GameState.is_mobile else Vector2i(1200, 200)
 	_radar_vp.disable_3d = true
 	_radar_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	add_child(_radar_vp)
+	body.add_child(_radar_vp)
 	_cockpit_display = CockpitDisplay.new()
 	_cockpit_display.size = Vector2(_radar_vp.size)
 	_radar_vp.add_child(_cockpit_display)
@@ -459,11 +529,11 @@ func set_exterior_light(day_factor: float, sky_tint: Color) -> void:
 	_lamp_strength = lerpf(1.0, 0.06, day_factor)
 
 func _build_wheels() -> void:
-	for z: float in CruiserBody.AXLES:
+	for z: float in plan["axles"]:
 		for side: float in [-1.0, 1.0]:
 			var pivot := Node3D.new()
-			pivot.position = Vector3(side * 2.72, CruiserBody.WHEEL_R, z)
-			visual_root.add_child(pivot)
+			pivot.position = Vector3(side * float(plan["track"]), CruiserBody.WHEEL_R, z)
+			body.add_child(pivot)
 			if z < 0.0:
 				front_wheel_pivots.append(pivot)
 			var m := MeshInstance3D.new()
@@ -472,9 +542,10 @@ func _build_wheels() -> void:
 			wheels.append(m)
 
 func _build_lights_and_particles() -> void:
-	for hx in [-1.72, 1.72]:
+	var lamps: Vector3 = plan["lamps"]
+	for hx: float in [-lamps.x, lamps.x]:
 		var sl := SpotLight3D.new()
-		sl.position = Vector3(hx, 2.25, -9.15)
+		sl.position = Vector3(hx, lamps.y, lamps.z)
 		sl.rotation_degrees = Vector3(-8.5, 0.0, 0.0)
 		sl.light_color = Color(1.0, 0.90, 0.70)
 		sl.light_energy = 28.0
@@ -484,20 +555,20 @@ func _build_lights_and_particles() -> void:
 		sl.shadow_enabled = not GameState.is_web
 		sl.shadow_bias = 0.06
 		sl.light_volumetric_fog_energy = 3.8
-		visual_root.add_child(sl)
+		body.add_child(sl)
 		headlights.append(sl)
 
 	beacon_light = OmniLight3D.new()
-	beacon_light.position = Vector3(0.0, 7.05, -5.6)
+	beacon_light.position = plan["beacon"]
 	beacon_light.light_color = Color(1.0, 0.40, 0.10)
 	beacon_light.light_energy = 4.2
 	beacon_light.omni_range = 22.0
 	beacon_light.light_volumetric_fog_energy = 2.6
-	visual_root.add_child(beacon_light)
+	body.add_child(beacon_light)
 
-	snow_spray_l = _create_snow_spray(Vector3(-2.72, 0.4, 8.6))
-	snow_spray_r = _create_snow_spray(Vector3(2.72, 0.4, 8.6))
-	exhaust_particles = _create_exhaust_particles(Vector3(-2.25, 7.5, -4.25))
+	snow_spray_l = _create_snow_spray(Vector3(-float(plan["track"]), 0.4, 8.6))
+	snow_spray_r = _create_snow_spray(Vector3(float(plan["track"]), 0.4, 8.6))
+	exhaust_particles = _create_exhaust_particles(plan["exhaust"])
 
 func _create_snow_spray(pos: Vector3) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
@@ -525,7 +596,7 @@ func _create_snow_spray(pos: Vector3) -> GPUParticles3D:
 	sm.vertex_color_use_as_albedo = true
 	qm.material = sm
 	p.draw_pass_1 = qm
-	visual_root.add_child(p)
+	body.add_child(p)
 	return p
 
 func _create_exhaust_particles(pos: Vector3) -> GPUParticles3D:
@@ -554,7 +625,7 @@ func _create_exhaust_particles(pos: Vector3) -> GPUParticles3D:
 	sm.vertex_color_use_as_albedo = true
 	qm.material = sm
 	p.draw_pass_1 = qm
-	visual_root.add_child(p)
+	body.add_child(p)
 	return p
 
 func _build_camera() -> void:
@@ -604,7 +675,7 @@ func _on_player_mode_changed(new_mode: int) -> void:
 		camera.current = true
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		GameState.cruiser_door_open = false
-		GameState.current_room_name = "ชั้น 2: ห้องขับรถ (กำลังขับ Snow Cruiser)"
+		GameState.current_room_name = "ห้องขับรถ (กำลังขับ)"
 		cam_yaw_offset = 0.0
 		cam_pitch_deg = FP_PITCH_DEG if GameState.camera_view == GameState.CameraView.FIRST_PERSON else 15.0
 
@@ -625,15 +696,28 @@ func get_exterior_door_world_pos() -> Vector3:
 	return visual_root.to_global(Vector3(3.15, 1.35, 0.1))
 
 func get_interior_entry_local_pos() -> Vector3:
-	return Vector3(0.65, DECK1_Y, 0.1)
+	return plan["entry"]
 
 func get_cockpit_stand_local_pos() -> Vector3:
-	return Vector3(0.0, DECK2_Y, -4.65)
+	return plan["stand"]
 
 func get_deck_for_y(local_y: float) -> int:
-	return 2 if local_y >= 2.65 else 1
+	return 2 if local_y >= 2.65 and plan["decks"] == 2 else 1
+
+func cabin_box(lp: Vector3) -> Array:
+	# How far the camera behind somebody's shoulder may go: [front, back, ceiling]
+	if kind == "rover":
+		return [-4.9, 9.3, Vehicles.F + (2.20 if lp.z < 1.35 else 2.80)]
+	return [-5.85, 9.35, 3.55] if get_deck_for_y(lp.y) == 1 and not is_on_stairs(lp) else [-7.05, 8.15, 6.12]
 
 func get_room_name_at_local_pos(lp: Vector3) -> String:
+	if kind == "rover":
+		if lp.z < -3.2: return "ห้องขับรถ"
+		elif lp.z < -0.35 and lp.x < 0.45: return "ห้องควบคุมและเรดาร์"
+		elif lp.z < 1.35: return "โถงทางเข้าและตู้อาวุธ"
+		elif lp.z < 4.65: return "ห้องครัวและโต๊ะกินข้าว"
+		elif lp.z < 6.95: return "ห้องเก็บเสบียงและอุปกรณ์"
+		return "ห้องนอน 3 เตียง"
 	if is_on_stairs(lp):
 		return "บันไดเชื่อมชั้น 1 - ชั้น 2 (Staircase)"
 	var deck := get_deck_for_y(lp.y)
@@ -659,12 +743,12 @@ func toggle_interior_door(door: Dictionary) -> void:
 	GameState.notify("%s: %sแล้ว" % [door["name"], "เปิด" if door["open"] else "ปิด"], "info")
 
 func is_on_stairs(lp: Vector3) -> bool:
-	return (lp.x > STAIR_X_MIN - 0.10 and lp.x < STAIR_X_MAX and lp.z >= STAIR_Z_TOP - 0.05 and lp.z <= STAIR_Z_BOTTOM + 0.05
+	return plan["decks"] == 2 and (lp.x > STAIR_X_MIN - 0.10 and lp.x < STAIR_X_MAX and lp.z >= STAIR_Z_TOP - 0.05 and lp.z <= STAIR_Z_BOTTOM + 0.05
 		and lp.y > DECK1_Y + 0.05 and lp.y < DECK2_Y - 0.05)
 
 func resolve_interior_walk(old_pos: Vector3, new_pos: Vector3) -> Vector3:
 	var p := new_pos
-	var on_width := p.x > STAIR_X_MIN - 0.10 and p.x < STAIR_X_MAX
+	var on_width: bool = plan["decks"] == 2 and p.x > STAIR_X_MIN - 0.10 and p.x < STAIR_X_MAX
 	var on_stairs := is_on_stairs(old_pos)
 	var entering_bottom := old_pos.y < 2.2 and on_width and p.z <= STAIR_Z_BOTTOM + 0.05 and p.z >= STAIR_Z_BOTTOM - 0.45
 	var entering_top := old_pos.y > 3.1 and on_width and p.z >= STAIR_Z_TOP and p.z <= STAIR_Z_TOP + 0.45
@@ -683,11 +767,13 @@ func resolve_interior_walk(old_pos: Vector3, new_pos: Vector3) -> Vector3:
 			return p
 
 	var deck := get_deck_for_y(old_pos.y)
-	p.y = DECK1_Y if deck == 1 else DECK2_Y
+	p.y = floor_y(deck)
 
 	# Hull exterior limits per deck
 	p.x = clampf(p.x, -1.95, 1.95)
-	if deck == 1:
+	if kind == "rover":
+		p.z = clampf(p.z, -4.75, 9.35)
+	elif deck == 1:
 		p.z = clampf(p.z, -5.65, 9.25)
 	else:
 		p.z = clampf(p.z, -6.20, 7.95)
@@ -748,7 +834,7 @@ func toggle_door() -> void:
 	if NetworkManager.is_multiplayer:
 		NetworkManager.mark_local_override("door:exterior")
 		NetworkManager.send_action("toggle_door", {"door_id": "exterior"})
-	GameState.notify("ประตูรถ Snow Cruiser: " + ("เปิด" if GameState.cruiser_door_open else "ปิด"), "info")
+	GameState.notify("ประตูรถ: " + ("เปิด" if GameState.cruiser_door_open else "ปิด"), "info")
 
 func is_point_inside_exterior_box(world_p: Vector3) -> bool:
 	var lp := visual_root.to_local(world_p)
@@ -816,7 +902,7 @@ func _launch_flare() -> void:
 		return
 	GameState.flares -= 1
 	AudioManager.play_sfx("flare")
-	var origin := global_position + Vector3(0, 7.2, 0)
+	var origin := global_position + Vector3(0, plan["beacon"].y + 0.2, 0)
 	var fwd := -visual_root.global_transform.basis.z
 	if NetworkManager.is_multiplayer:
 		NetworkManager.mark_local_override("supplies")
@@ -839,7 +925,7 @@ func _on_touch_exit_seat() -> void:
 		if NetworkManager.is_multiplayer:
 			NetworkManager.send_action("release_driver")
 		GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
-		GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินสำรวจชั้น 2 หรือให้เพื่อนผลัดขึ้นขับแทนได้", "info")
+		GameState.notify("ลุกจากเบาะคนขับแล้ว — เดินในรถ หรือให้เพื่อนผลัดขึ้นขับแทนได้", "info")
 	else:
 		GameState.notify("กรุณากดเบรกให้รถหยุดก่อนลุกจากเบาะคนขับ!", "warn")
 
@@ -1056,7 +1142,7 @@ func _update_driving(delta: float) -> void:
 			burn *= 1.22
 		GameState.wear_vehicle(burn * delta)
 		if GameState.fuel <= 0.05 and GameState.reserve_fuel > 1.0:
-			GameState.notify("น้ำมันถังหลักหมด! ลงไปชั้น 1 ห้องเก็บเสบียงเพื่อถ่ายน้ำมันสำรอง", "danger")
+			GameState.notify("น้ำมันถังหลักหมด! ไปที่ห้องเก็บเสบียงในรถเพื่อถ่ายน้ำมันสำรอง", "danger")
 	else:
 		velocity_fwd -= slope_resistance * 0.55 * delta
 		velocity_fwd = move_toward(velocity_fwd, 0.0, snow_drag * delta)
@@ -1160,8 +1246,8 @@ func _update_tracks() -> void:
 		return
 	_last_track_pos = global_position
 	var right := Vector3(cos(heading_rad), 0.0, -sin(heading_rad))
-	_track_points_l.append(global_position - right * 2.55 + Vector3(0, 0.14, 0))
-	_track_points_r.append(global_position + right * 2.55 + Vector3(0, 0.14, 0))
+	_track_points_l.append(global_position - right * (float(plan["track"]) - 0.17) + Vector3(0, 0.14, 0))
+	_track_points_r.append(global_position + right * (float(plan["track"]) - 0.17) + Vector3(0, 0.14, 0))
 	if _track_points_l.size() > 75:
 		_track_points_l.pop_front()
 		_track_points_r.pop_front()
@@ -1210,7 +1296,7 @@ func _update_camera(delta: float) -> void:
 	if GameState.camera_view == GameState.CameraView.FIRST_PERSON:
 		# Elevated 2nd-Deck Command Cockpit View!
 		camera.fov = 74.0
-		var eye_pos := visual_root.to_global(Vector3(0.0, DECK2_Y + 1.42, -5.70))
+		var eye_pos := visual_root.to_global(plan["eye"])
 		var fwd_dir := (-visual_root.global_transform.basis.z).rotated(visual_root.global_transform.basis.y, cam_yaw_offset)
 		var pitch_clamped := clampf(cam_pitch_deg, -24.0, 14.0)
 		var look_pt := eye_pos + fwd_dir * 24.0 + visual_root.global_transform.basis.y * (tan(deg_to_rad(pitch_clamped)) * 24.0)

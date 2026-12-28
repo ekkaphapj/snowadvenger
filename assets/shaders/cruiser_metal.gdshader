@@ -6,6 +6,8 @@ uniform vec3 paint_color : source_color = vec3(0.17, 0.20, 0.23);
 uniform sampler2D fx_noise : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D detail : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float frost_amount : hint_range(0.0, 1.0) = 0.6;
+uniform vec2 ledges = vec2(6.40, 3.86); // heights of the roof edge and the ledge between the storeys
+uniform vec2 panels = vec2(1.45, 1.28); // width and height of a sheet of cladding
 varying vec3 obj_pos;
 varying vec3 obj_nrm;
 varying float up_facing;
@@ -32,7 +34,7 @@ void fragment() {
 	vec3 mid = texture(detail, q * vec2(0.42, 0.17) + 0.3).rgb;
 
 	vec2 px = fwidth(q);
-	vec2 cell = vec2(1.45, 1.28);
+	vec2 cell = panels;
 	vec2 e = (fract(q / cell + 0.5) - 0.5) * cell; // signed distance to the nearest joint
 	float gap = max(line(e.x, 0.006, px.x), line(e.y, 0.006, px.y));
 	float lip = max(line(e.x - 0.013, 0.005, px.x), line(e.y + 0.013, 0.005, px.y)); // the edge that catches the light
@@ -53,7 +55,7 @@ void fragment() {
 	// shade under the roof edge and the ledge between the storeys
 	if (side) {
 		float y = obj_pos.y;
-		col *= 1.0 - 0.45 * exp(-max(6.40 - y, 0.0) * 5.0) - 0.35 * exp(-max(3.86 - y, 0.0) * 7.0) * step(y, 3.9);
+		col *= 1.0 - 0.45 * exp(-max(ledges.x - y, 0.0) * 5.0) - 0.35 * exp(-max(ledges.y - y, 0.0) * 7.0) * step(y, ledges.y + 0.04);
 	}
 	// thin runs of melt water, then salt and packed snow thrown up by the wheels
 	float runs = smoothstep(0.62, 0.95, texture(detail, q.yx * vec2(0.10, 0.9)).r) * smoothstep(0.35, 0.65, big.g) * (flat_top ? 0.0 : 1.0);

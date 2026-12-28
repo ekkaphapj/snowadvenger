@@ -6,6 +6,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 uniform int part = 0; // 0 wall, 1 floor, 2 ceiling
 uniform bool own_space = false; // for a vehicle: measured in its own space, whichever way it leans
+uniform bool rugged = false; // the rover: tread plate underfoot and bare metal overhead
 uniform bool station = false; // the research centre: orange corridors, pale bedrooms
 uniform vec3 origin;
 uniform vec2 levels = vec2(0.3, 3.7); // height of both floors above the origin
@@ -93,7 +94,24 @@ void cabin(out vec3 col, out float rough, out vec3 bump, out float ao) {
 	} else if (part == 1) {
 		vec2 px = max(fwidth(lp.xz), vec2(0.0004));
 		bool boots = base < 2.0 && (lp.z < 1.2 || lp.z > 6.9);
-		if (boots) {
+		if (rugged) {
+			// raised bars, every other one turned
+			vec2 g = lp.xz / 0.052;
+			vec2 id = floor(g);
+			vec2 c = (fract(g) - 0.5) * 0.052;
+			float s = mod(id.x + id.y, 2.0) < 0.5 ? 1.0 : -1.0;
+			vec2 t = vec2(c.x + s * c.y, c.y - s * c.x) * 0.7071;
+			float aa = length(px);
+			float k = clamp(1.3 - aa * 42.0, 0.0, 1.0);
+			float d = length(t / vec2(0.0215, 0.0062));
+			float bar = 1.0 - smoothstep(0.75, 1.0 + aa * 60.0, d);
+			vec3 dt = texture(detail, lp.xz * 2.2).rgb;
+			float worn = texture(grime, lp.xz * 0.21).r * (1.0 - smoothstep(0.3, 1.2, abs(lp.x)));
+			col = mix(vec3(0.125, 0.130, 0.128), vec3(0.23, 0.235, 0.23), worn) * (0.84 + 0.32 * dt.b);
+			col *= mix(1.0, 0.86 + 0.75 * bar, k);
+			bump = vec3(t.x, 0.0, t.y) * 26.0 * bar * (1.0 - bar) * k;
+			rough = mix(0.62, 0.34, bar * k);
+		} else if (boots) {
 			vec2 c = (fract(lp.xz / 0.062) - 0.5) * 0.062;
 			float r = length(c);
 			float aa = length(px);
@@ -137,6 +155,15 @@ void cabin(out vec3 col, out float rough, out vec3 bump, out float ao) {
 		float margin = step(0.06, min(abs(e.x), abs(e.y)));
 		col = vec3(0.80, 0.80, 0.78) * (1.0 - 0.72 * hole * margin) * (1.0 - 0.6 * groove);
 		rough = 0.8;
+		if (rugged) { // pressed sheets held by rivets
+			vec2 b = (fract(lp.xz / vec2(0.19, 0.17)) - 0.5) * vec2(0.19, 0.17);
+			float near = step(min(abs(abs(e.x) - 0.03), abs(abs(e.y) - 0.03)), 0.012);
+			vec3 dt = texture(detail, lp.xz * vec2(0.6, 2.4)).rgb;
+			float rib = line(fract(lp.z / 0.255) * 0.255 - 0.127, 0.020, px.y);
+			col = vec3(0.36, 0.375, 0.36) * (0.90 + 0.16 * dt.b) * (1.0 + 0.16 * rib) * (1.0 - 0.65 * groove);
+			col = mix(col, vec3(0.62), (1.0 - smoothstep(0.007, 0.007 + px.x, length(vec2(b.x, abs(abs(e.y) - 0.03))))) * near * 0.7);
+			rough = 0.5;
+		}
 		ao = mix(0.62, 1.0, smoothstep(0.0, 0.45, 2.25 - abs(lp.x)));
 	}
 }

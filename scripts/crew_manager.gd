@@ -3,17 +3,6 @@ class_name CrewManager
 ## Everyone at the research centre, the two who may come along, and what they notice on the way.
 
 const MAX_TEAM := 2
-const D1 := SnowCruiser.DECK1_Y
-const D2 := SnowCruiser.DECK2_Y
-const CABIN_SPOTS := [
-	{"pos": Vector3(0.75, D2, 2.65), "yaw": PI * 0.5, "anim": "idle"},
-	{"pos": Vector3(0.55, D2, -1.65), "yaw": PI * 0.5, "anim": "work"},
-	{"pos": Vector3(-1.0, D2, 3.6), "yaw": -PI * 0.5, "anim": "idle"},
-	{"pos": Vector3(1.15, D2, -4.45), "yaw": PI, "anim": "idle"},
-	{"pos": Vector3(-0.25, D1, 2.65), "yaw": -PI * 0.5, "anim": "idle"},
-]
-const CABIN_WALLS := {1: [[-2.38, 0.35], [1.25, 0.10], [4.10, 0.0], [6.85, 0.0]], 2: [[-3.85, 0.0], [1.25, 0.20], [4.85, 0.0]]}
-
 var world: AntarcticWorld
 var cruiser: SnowCruiser
 var player: PlayerController
@@ -57,6 +46,8 @@ func build() -> void:
 
 func reset() -> void:
 	_own_choice.clear()
+	if cruiser.control:
+		cruiser.control.reset()
 	crumbs.clear()
 	_said.clear()
 	_seen_kinds.clear()
@@ -193,7 +184,7 @@ func _base_life(delta: float, in_hq: bool) -> void:
 		_idle_at_base = 0.0
 		return
 	_idle_at_base += delta
-	if _idle_at_base > 28.0 and (gs.food < 14 or gs.medkits < 3 or gs.spare_parts < 8) and gs.get_current_weight_kg() < gs.MAX_CARGO_KG - 160.0:
+	if _idle_at_base > 28.0 and (gs.food < 14 or gs.medkits < 3 or gs.spare_parts < cruiser.plan["parts"]) and gs.get_current_weight_kg() < gs.MAX_CARGO_KG - 160.0:
 		_idle_at_base = 0.0
 		for m in team():
 			if m.order == "follow" and m._need == "" and m.trust > 30.0 and may_say(m, "load_self", 240.0) and not team().any(func(o): return o.order == "load"):
@@ -277,9 +268,10 @@ func _on_player_mode(mode: int) -> void:
 
 func _man_the_console() -> void:
 	# Someone who is good with engines goes to the control room without being asked.
-	var t := team().filter(func(m): return m.order == "follow" and m._need == "" and m.task == "" and int(m.data["levels"][CrewData.FIX]) >= 4 and not _own_choice.has(m))
+	var t := team().filter(func(m): return m.order == "follow" and m._need == "" and m.task == "" and (cruiser.kind == "rover" or int(m.data["levels"][CrewData.FIX]) >= 4) and not _own_choice.has(m))
 	if t.is_empty() or team().any(func(m): return m.order == "operate"):
 		return
+	t.sort_custom(func(a, b): return a.data["levels"][CrewData.FIX] > b.data["levels"][CrewData.FIX])
 	t[0].order = "operate"
 	t[0].say("operate")
 
@@ -289,8 +281,8 @@ func _assign_watch() -> void:
 	if not away_from_base() or t.is_empty() or guards().any(func(m): return m.order in ["guard", "operate"]):
 		return
 	t.sort_custom(func(a, b): return a.stamina + a.warmth < b.stamina + b.warmth)
-	t[0].order = "guard"
-	t[0].say("guard")
+	t[0].order = "operate" if cruiser.kind == "rover" else "guard" # at the radar, warning whoever is outside
+	t[0].say(t[0].order)
 	if t.size() > 1:
 		_banter.append([3.0, t[1], CrewData.LINES["follow"][0]])
 
@@ -402,8 +394,10 @@ func open_doors(p: Vector3, _who: CrewMember) -> void:
 
 func plan_inside(from: Vector3, to: Vector3) -> PackedVector3Array:
 	var out := PackedVector3Array()
-	var da := 2 if from.y > 2.65 else 1
-	var db := 2 if to.y > 2.65 else 1
+	var da := cruiser.get_deck_for_y(from.y)
+	var db := cruiser.get_deck_for_y(to.y)
+	const D1 := SnowCruiser.DECK1_Y
+	const D2 := SnowCruiser.DECK2_Y
 	var cur := from
 	if da != db:
 		var up := db == 2
@@ -417,11 +411,11 @@ func plan_inside(from: Vector3, to: Vector3) -> PackedVector3Array:
 	return out
 
 func _through(out: PackedVector3Array, a: Vector3, b: Vector3, deck: int) -> void:
-	var walls: Array = CABIN_WALLS[deck].duplicate()
+	var walls: Array = cruiser.plan["walls"][deck].duplicate()
 	var south := b.z > a.z
 	if not south:
 		walls.reverse()
-	var y := D1 if deck == 1 else D2
+	var y := cruiser.floor_y(deck)
 	for w in walls:
 		if (w[0] > a.z and w[0] < b.z) or (w[0] < a.z and w[0] > b.z):
 			var s := 0.42 if south else -0.42
@@ -430,12 +424,12 @@ func _through(out: PackedVector3Array, a: Vector3, b: Vector3, deck: int) -> voi
 	out.append(b)
 
 func cabin_floor(q: Vector3, y: float) -> float:
-	if q.x > SnowCruiser.STAIR_X_MIN and q.x < SnowCruiser.STAIR_X_MAX and q.z < 0.25 and q.z > -2.25:
-		return lerpf(D1, D2, clampf((0.25 - q.z) / 2.5, 0.0, 1.0))
-	return D2 if y > 2.65 else D1
+	if cruiser.plan["decks"] == 2 and q.x > SnowCruiser.STAIR_X_MIN and q.x < SnowCruiser.STAIR_X_MAX and q.z < 0.25 and q.z > -2.25:
+		return lerpf(SnowCruiser.DECK1_Y, SnowCruiser.DECK2_Y, clampf((0.25 - q.z) / 2.5, 0.0, 1.0))
+	return cruiser.floor_y(cruiser.get_deck_for_y(y))
 
 func open_cabin_doors(p: Vector3, to: Vector3) -> void:
-	var deck := 2 if p.y > 2.65 else 1
+	var deck := cruiser.get_deck_for_y(p.y)
 	for d in cruiser.interior_doors:
 		if int(d["deck"]) == deck and not d["open"] and absf(float(d["z"]) - p.z) < 1.0 and (to.z - p.z) * (float(d["z"]) - p.z) >= 0.0:
 			d["open"] = true
@@ -453,7 +447,7 @@ func next_warehouse_load(held: Array = []) -> Dictionary:
 	if gs.food + have.get("food", 0.0) < 14: want = "food"
 	elif gs.fuel + gs.reserve_fuel + have.get("fuel", 0.0) < 255.0: want = "fuel"
 	elif gs.medkits + have.get("medkit", 0.0) < 3: want = "medkit"
-	elif gs.spare_parts + have.get("parts", 0.0) < 8: want = "parts"
+	elif gs.spare_parts + have.get("parts", 0.0) < cruiser.plan["parts"]: want = "parts"
 	if want != "":
 		for it in world.warehouse_interactables:
 			if it["type"] == want:
@@ -959,6 +953,8 @@ func order_menu(m: CrewMember) -> void:
 		opt.append(["ซ่อมรถ (อะไหล่ %d)" % gs.spare_parts, func(): give_order(m, "repair")])
 		opt.append(["ทำอาหารให้ทุกคน (อาหาร %d)" % gs.food, func(): give_order(m, "cook")])
 		opt.append(["ไปนอนพัก", func(): give_order(m, "rest")])
+	if not inside and m.aboard and cruiser.kind == "rover":
+		opt.push_front(["วิทยุถาม: รอบตัวฉันมีอะไรบ้าง", func(): Radio.ask_radar(self, m)])
 	if not away_from_base():
 		opt.append(["ขนเสบียงและปืนขึ้นรถ", func(): give_order(m, "load")])
 		if world.hq.near(m.global_position, 40.0) and not m.aboard:

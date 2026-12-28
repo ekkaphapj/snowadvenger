@@ -771,9 +771,9 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 		var cam_local := local_eye + cam_offset_local
 		cam_local.x = clampf(cam_local.x, -2.02, 2.02)
 		var cur_deck := cruiser_ref.get_deck_for_y(cruiser_local_pos.y)
-		var on_stair_well := cruiser_ref.is_on_stairs(cruiser_local_pos)
-		var min_cam_z := -5.85 if (cur_deck == 1 and not on_stair_well) else -7.05
-		var max_cam_z := 9.35 if (cur_deck == 1 and not on_stair_well) else 8.15
+		var room := cruiser_ref.cabin_box(cruiser_local_pos)
+		var min_cam_z: float = room[0]
+		var max_cam_z: float = room[1]
 		for d in cruiser_ref.interior_doors:
 			if int(d["deck"]) != cur_deck:
 				continue
@@ -783,10 +783,7 @@ func _process_cruiser_interior_walk(delta: float) -> void:
 			elif cruiser_local_pos.z < bz and bz - 0.24 < max_cam_z:
 				max_cam_z = bz - 0.24
 		cam_local.z = clampf(cam_local.z, min_cam_z, max_cam_z)
-		if cur_deck == 1 and not on_stair_well:
-			cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, 3.55)
-		else:
-			cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, 6.12)
+		cam_local.y = clampf(cam_local.y, cruiser_local_pos.y + 0.65, room[2])
 		camera.global_position = camera.global_position.lerp(vr.to_global(cam_local), minf(1.0, delta * 18.0))
 		camera.look_at(vr.to_global(local_eye), vr.global_transform.basis.y)
 
@@ -848,7 +845,7 @@ func _scan_outside_interactables() -> void:
 						best = {
 							"kind": "ab_loot", "station": st, "slot": "fuel",
 							"prompt": "[E] เก็บน้ำมันดีเซลสำรอง (+%.0f ลิตร)" % float(st["fuel_amt"]),
-							"sub": str(st["name"]) + " — เติมเข้าถังรถ Snow Cruiser ทันที"
+							"sub": str(st["name"]) + " — เติมเข้าถังรถ ทันที"
 						}
 				if not st["food_looted"]:
 					var dfd := p.distance_to(st["food_pos"])
@@ -857,7 +854,7 @@ func _scan_outside_interactables() -> void:
 						best = {
 							"kind": "ab_loot", "station": st, "slot": "food",
 							"prompt": "[E] เก็บเสบียงอาหาร (+%d ชุด)" % int(st["food_amt"]),
-							"sub": str(st["name"]) + " — นำกลับไปทำอาหารกินในรถ Snow Cruiser"
+							"sub": str(st["name"]) + " — นำกลับไปทำอาหารกินในรถ"
 						}
 				if not st["gear_looted"]:
 					var dg := p.distance_to(st["gear_pos"])
@@ -919,17 +916,17 @@ func _scan_outside_interactables() -> void:
 			if not GameState.cruiser_door_open:
 				best = {
 					"kind": "cruiser_open",
-					"prompt": "[E] เปิดประตูรถ Snow Cruiser",
+					"prompt": "[E] เปิดประตูรถ",
 					"sub": "เปิดประตูข้างรถเพื่อเดินเข้าไปในห้องโดยสาร"
 				}
 			else:
 				best = {
 					"kind": "cruiser_enter",
-					"prompt": "[E] เดินขึ้นรถ Snow Cruiser",
+					"prompt": "[E] เดินขึ้นรถ",
 					"sub": "กด [C] หรือปุ่ม ปิดประตูรถ เพื่อปิดประตู"
 				}
 				# the button panel on the outside wall, just behind the door
-				var bp: Vector3 = cruiser_ref.visual_root.to_global(Vector3(2.95, 0.0, 1.62))
+				var bp: Vector3 = cruiser_ref.visual_root.to_global(cruiser_ref.plan["button"])
 				var button_d := Vector2(p.x - bp.x, p.z - bp.z).length()
 				if button_d < 0.95:
 					best_d = minf(best_d, button_d)
@@ -955,7 +952,7 @@ func _scan_interior_interactables() -> void:
 				"kind": "interior_door",
 				"door": d,
 				"prompt": ("[E] ปิด" if is_open else "[E] เปิด") + str(d["name"]),
-				"sub": "กด E เพื่อเปิด/ปิดประตูห้องภายในรถ Snow Cruiser"
+				"sub": "กด E เพื่อเปิด/ปิดประตูห้องภายในรถ"
 			}
 
 	# 2. Scan interactive stations on the current deck!
@@ -972,17 +969,17 @@ func _scan_interior_interactables() -> void:
 				"drive_seat":
 					if NetworkManager.is_multiplayer and not NetworkManager.can_local_claim_driver():
 						pr = "[กำลังขับโดย: %s] รอผลัดเปลี่ยนคนขับ" % NetworkManager.driver_name
-						sub = "ระหว่างนี้เดินลงไปซ่อมเครื่องยนต์ ทำอาหาร หรือนอนพักรอผลัดขับได้!"
+						sub = "ระหว่างนี้ซ่อมรถ ทำอาหาร หรือนอนพักรอผลัดขับได้!"
 					else:
-						pr = "[E] นั่งขับรถ Snow Cruiser"
+						pr = "[E] นั่งขับรถ"
 						sub = "ควบคุมรถออกจากศูนย์วิจัย Alpha สู่ Station Omega (กด V สลับมุมกล้อง 1st/3rd)"
 				"radio_chart":
 					pr = "[E] ตรวจวิทยุและแผนที่เส้นทาง (Navigation Chart)"
 					sub = "สแกนระยะทางสถานีวิจัยร้างใกล้ที่สุดและพยากรณ์อากาศคืนนี้"
 				"control":
 					var who: String = cruiser_ref.control.operator_name()
-					pr = "[E] นั่งห้องควบคุมรถ"
-					sub = "ดูกล้องรอบรถ เติมน้ำมัน ซ่อมรถ" + ("  •  ผู้ดูแล: " + who if who != "" else "")
+					pr = "[E] นั่งโต๊ะควบคุมและเรดาร์" if cruiser_ref.kind == "rover" else "[E] นั่งห้องควบคุมรถ"
+					sub = ("เรดาร์ สแกนตึก วิทยุ กล้อง สภาพรถ" if cruiser_ref.kind == "rover" else "ดูกล้องรอบรถ เติมน้ำมัน ซ่อมรถ") + ("  •  ผู้ดูแล: " + who if who != "" else "")
 				"heater":
 					var hnames: Array[String] = ["ปิด", "ต่ำ", "กลาง", "สูง"]
 					pr = "[E] ปรับระดับฮีตเตอร์ (ตอนนี้: %s)" % hnames[GameState.heater_level]
@@ -995,10 +992,10 @@ func _scan_interior_interactables() -> void:
 					sub = "ปุ่มข้างประตู" if GameState.mobile_controls_enabled else "ปุ่มข้างประตู  •  กด [C] ได้ทุกที่ในรถ"
 				"cruiser_door_in":
 					if GameState.cruiser_door_open:
-						pr = "[E] เดินลงจากรถ Snow Cruiser"
+						pr = "[E] เดินลงจากรถ"
 						sub = "หรือกด [C] / ปุ่ม ปิดประตูรถ เพื่อปิดประตูกันหนาว"
 					else:
-						pr = "[E] เปิดประตูรถ Snow Cruiser"
+						pr = "[E] เปิดประตูรถ"
 						sub = "เปิดประตูข้างรถก่อนเดินลงไปด้านนอก"
 				"bunk":
 					pr = "[E] นอนพักผ่อนในห้องนอน (3 ชั่วโมง)"
@@ -1117,7 +1114,7 @@ func _trigger_current_interact() -> void:
 			cruiser_local_pos = cruiser_ref.get_interior_entry_local_pos()
 			yaw = PI * 0.5
 			GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_IN_CRUISER)
-			GameState.notify("ขึ้นมาในรถ 2 ชั้นแล้ว! กด E เปิดประตูห้องต่างๆ หรือเดินขึ้นบันไดไปชั้น 2 เพื่อขับรถ", "info")
+			GameState.notify("ขึ้นมาในรถแล้ว! เดินไปหน้ารถเพื่อขับ หรือไปที่จอเรดาร์หลังคนขับ" if cruiser_ref.kind == "rover" else "ขึ้นมาในรถ 2 ชั้นแล้ว! กด E เปิดประตูห้องต่างๆ หรือเดินขึ้นบันไดไปชั้น 2 เพื่อขับรถ", "info")
 		"interior_door":
 			cruiser_ref.toggle_interior_door(_current_interact["door"])
 		"interior":
@@ -1155,7 +1152,7 @@ func _trigger_current_interact() -> void:
 						global_position = exit_wp
 						yaw = cruiser_ref.heading_rad - PI * 0.5
 						GameState.set_player_mode(GameState.PlayerMode.ON_FOOT_OUTSIDE)
-						GameState.notify("เดินลงจากรถ Snow Cruiser แล้ว", "info")
+						GameState.notify("เดินลงจากรถแล้ว", "info")
 				"control":
 					AudioManager.play_sfx("click")
 					GameState.control_requested.emit()
