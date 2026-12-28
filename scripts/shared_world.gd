@@ -14,6 +14,8 @@ const CAPACITY := 3 # people one truck takes along
 
 static var I: SharedWorld
 
+signal shot_seen(from: String, weapon: String)
+
 var main: Node
 var wildlife: Wildlife
 var crew: CrewManager
@@ -166,8 +168,9 @@ func _event(from: String, d: Dictionary) -> void:
 			wildlife.on_raid_hit(wildlife.pool[int(d["c"])])
 		"shot":
 			var at := Vector3(d["m"][0], d["m"][1], d["m"][2])
+			shot_seen.emit(from, str(d["w"]))
 			Combat.I.show_shot(str(d["w"]), at, Vector3(d["d"][0], d["d"][1], d["d"][2]))
-			if not following:
+			if not following and str(d["w"]) != "knife":
 				wildlife.heard(at)
 		"attack":
 			if not following:

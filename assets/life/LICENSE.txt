@@ -19,4 +19,9 @@ NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
 WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Animals, mutants and guns were modelled for this game (tools/life).
+Animals and mutants were modelled for this game (tools/life).
+
+Guns, knife, gloves and sleeves, muzzle flash (gun_*, fp_*, arms_*, muzzle_flash): CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+Taken from https://github.com/JedBorseth/shooter (godot/assets/CREDITS.md), fitted together by tools/life/hands.py:
+M4A1 from the Free CC0 Guns & Explosives Pack by 3dmodelscc0; M700 and 1911 from the Free Classic Weapons Pack by
+Stein Games; M870, knife, gloves and flash by that project (hands from MakeHuman, cloth from ambientCG).

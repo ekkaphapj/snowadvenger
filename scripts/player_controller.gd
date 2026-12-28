@@ -31,9 +31,15 @@ var _current_interact: Dictionary = {}
 # Weapons
 var crew: CrewManager
 var _pose: ArmPose
-var _guns: Dictionary = {}       # id -> model in the hands
-var _view_guns: Dictionary = {}  # id -> model in front of the first-person camera
-var _view_root: Node3D
+var _guns: Dictionary = {}       # id -> model in the hands, seen from behind
+var _slung: Dictionary = {}      # id -> model on the back, the thigh or the belt
+var view: ViewModel              # the weapon and the arms in first person
+var _aim: float = 0.0            # 1 = looking through the sights
+var _held: String = ""
+var _pace: float = 0.0
+var _climb: float = 0.0          # how far recoil has pushed the view up
+var _beat: int = 0               # next sound of the reload
+var _look_was: Vector2
 var _cool: float = 0.0
 var _reload_left: float = 0.0
 var _trigger_ready: bool = true
@@ -55,7 +61,9 @@ func _ready() -> void:
 		if crew: crew.team_menu())
 	GameState.touch_reload_pressed.connect(reload)
 	GameState.touch_armor_pressed.connect(toggle_armor)
-	GameState.armor_changed.connect(func(): Armor.dress(human_model, NetworkManager.look["g"], GameState.armor == 1))
+	GameState.armor_changed.connect(func():
+		Armor.dress(human_model, NetworkManager.look["g"], GameState.armor == 1)
+		_paint_arms())
 	GameState.touch_drop_pressed.connect(drop_carried)
 	GameState.touch_weapon_pressed.connect(GameState.next_weapon)
 
@@ -78,8 +86,43 @@ func rebuild_look() -> void:
 	anim_player.play("idle")
 	_pose = ArmPose.new()
 	Looks.skeleton(human_model).add_child(_pose)
-	_pose.setup([["Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand"], ["Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand"]], body_root)
-	_pose.poles = [Vector3(0.55, -1.0, 0.25), Vector3(-0.55, -1.0, 0.25)]
+	_pose.setup()
+	_guns.clear()
+	_slung.clear()
+	for id in Weapons.ORDER:
+		_guns[id] = Weapons.make_model(id)
+		_guns[id].visible = false
+		human_model.add_child(_guns[id])
+	if view:
+		_paint_arms()
+
+func _paint_arms() -> void:
+	view.paint(Color(0.26, 0.29, 0.33) if GameState.armor == 1 else Looks.SUIT_COLORS[NetworkManager.look["suit"]])
+
+# Where a weapon hangs while it is not in the hands: bone, way the barrel points, way the sights point, grip.
+const SLING := [
+	["Bip01 Spine2", Vector3(0.36, 0.93, -0.05), Vector3(-0.93, 0.36, 0.0), Vector3(-0.045, 1.02, -0.160)],
+	["Bip01 R Thigh", Vector3(0.0, -1.0, 0.05), Vector3(0, 0.05, 1.0), Vector3(-0.205, 0.90, -0.02)],
+	["Bip01 L Thigh", Vector3(0.0, -1.0, 0.10), Vector3(0, 0.10, 1.0), Vector3(0.185, 0.95, 0.03)],
+]
+
+func _show_slung(held: String) -> void:
+	var worn: Array = GameState.loadout.map(func(w): return w["id"])
+	for id in Weapons.ORDER:
+		var on: bool = id in worn and id != held
+		if on and not _slung.has(id):
+			var where: Array = SLING[Weapons.DEF[id]["slot"]]
+			var sk := Looks.skeleton(human_model)
+			var hook := BoneAttachment3D.new()
+			hook.bone_name = where[0]
+			sk.add_child(hook)
+			var gun := Weapons.make_model(id)
+			var at := Transform3D(Basis.looking_at(where[1], where[2]), where[3])
+			gun.transform = sk.get_bone_global_rest(sk.find_bone(where[0])).affine_inverse() * at
+			hook.add_child(gun)
+			_slung[id] = gun
+		if _slung.has(id):
+			_slung[id].visible = on
 
 func _build_realistic_human() -> void:
 	body_root = Node3D.new()
@@ -119,11 +162,6 @@ func _build_realistic_human() -> void:
 		mi.visible = false
 		carried_root.add_child(mi)
 		carried_props[k[0]] = mi
-
-	for id in Weapons.ORDER:
-		_guns[id] = Weapons.make_model(id)
-		_guns[id].visible = false
-		body_root.add_child(_guns[id])
 
 func _show_carried() -> void:
 	# Two things in the arms and the third on the back; a tyre fills the arms by itself.
@@ -173,21 +211,16 @@ func _build_camera() -> void:
 	# Explorer's Personal Headlamp Flashlight for walking out in the pitch-black Antarctic night!
 	headlamp = SpotLight3D.new()
 	headlamp.light_color = Color(0.95, 0.96, 1.0)
-	headlamp.light_energy = 7.5
+	headlamp.light_energy = 5.5
 	headlamp.spot_range = 42.0
 	headlamp.spot_angle = 36.0
 	headlamp.spot_attenuation = 0.72
 	headlamp.light_volumetric_fog_energy = 2.0
 	camera.add_child(headlamp)
 
-	_view_root = Node3D.new()
-	camera.add_child(_view_root)
-	_view_root.scale = Vector3.ONE * 0.72
-	for id in Weapons.ORDER:
-		_view_guns[id] = Weapons.make_model(id)
-		_view_guns[id].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_view_guns[id].visible = false
-		_view_root.add_child(_view_guns[id])
+	view = ViewModel.new()
+	camera.add_child(view)
+	_paint_arms()
 
 func wake_in_bedroom() -> void:
 	# Beside one of the three beds of the men's or the women's room, facing the door side.
@@ -300,8 +333,8 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		if not GameState.mobile_controls_enabled and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or _lmb_held or _rmb_held):
 			var mm := event as InputEventMouseMotion
-			yaw -= mm.relative.x * 0.0040
-			pitch = clampf(pitch - mm.relative.y * 0.0036, deg_to_rad(-65.0), deg_to_rad(58.0))
+			yaw -= mm.relative.x * 0.0040 * _look_mul()
+			pitch = clampf(pitch - mm.relative.y * 0.0036 * _look_mul(), deg_to_rad(-65.0), deg_to_rad(58.0))
 
 func _unhandled_input(event: InputEvent) -> void:
 	if GameState.phase != GameState.Phase.PLAYING or GameState.ui_modal:
@@ -313,11 +346,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_T: crew.team_menu()
 			KEY_R: reload()
 			KEY_Q: GameState.next_weapon()
-			KEY_1, KEY_2:
-				var slot: int = 0 if event.physical_keycode == KEY_1 else 1
-				if slot < GameState.loadout.size():
-					GameState.weapon_slot = -1 if GameState.weapon_slot == slot else slot
-					AudioManager.play_sfx("click")
+			KEY_1, KEY_2, KEY_3:
+				var slot: int = event.physical_keycode - KEY_1
+				var held := GameState.active_weapon()
+				if not held.is_empty() and Weapons.DEF[held["id"]]["slot"] == slot:
+					GameState.weapon_slot = -1
+				else:
+					GameState.draw_weapon(slot)
 			KEY_X: toggle_armor()
 			KEY_G: drop_carried()
 
@@ -355,6 +390,10 @@ func _process(delta: float) -> void:
 		return
 
 	if headlamp:
+		# On the forehead, not at the camera: seen from behind it would light up the explorer's own back.
+		headlamp.position = Vector3.ZERO
+		if GameState.camera_view == GameState.CameraView.THIRD_PERSON and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
+			headlamp.global_position = global_position + Vector3(0, 1.66, 0) - camera.global_basis.z * 0.42
 		var need_headlamp := GameState.is_night_time() or GameState.storm_intensity > 0.30 or GameState.time_of_day < 6.8 or GameState.time_of_day > 17.2
 		headlamp.visible = (
 			GameState.phase == GameState.Phase.PLAYING and
@@ -376,8 +415,8 @@ func _process(delta: float) -> void:
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		var tlook := GameState.consume_touch_look()
 		if tlook != Vector2.ZERO:
-			yaw -= tlook.x * 0.0052
-			pitch = clampf(pitch - tlook.y * 0.0046, deg_to_rad(-65.0), deg_to_rad(58.0))
+			yaw -= tlook.x * 0.0052 * _look_mul()
+			pitch = clampf(pitch - tlook.y * 0.0046 * _look_mul(), deg_to_rad(-65.0), deg_to_rad(58.0))
 		_process_outside_walk(delta)
 		_scan_outside_interactables()
 	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
@@ -524,9 +563,20 @@ func _process_act(delta: float) -> void:
 func _can_fight() -> bool:
 	return GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and not GameState.ui_modal
 
+func _look_mul() -> float:
+	return camera.fov / 64.0 # slower through a telescope
+
+# What is heard while reloading: part of the way through, sound.
+const BEATS := {
+	"rifle": [[0.02, "bolt"], [0.18, "mag_out"], [0.54, "mag_in"], [0.76, "bolt"]],
+	"carbine": [[0.12, "mag_out"], [0.50, "mag_in"], [0.76, "bolt_home"]],
+	"pistol": [[0.08, "pistol_out"], [0.48, "pistol_in"], [0.76, "slide_home"]],
+	"shotgun": [[0.30, "shell_in"]],
+}
+
 func reload() -> void:
 	var w := GameState.active_weapon()
-	if w.is_empty() or _reload_left > 0.0 or not _can_fight():
+	if w.is_empty() or w["id"] == "knife" or _reload_left > 0.0 or not _can_fight():
 		return
 	var d: Dictionary = Weapons.DEF[w["id"]]
 	if int(w["mag"]) >= int(d["mag"]):
@@ -535,91 +585,163 @@ func reload() -> void:
 		GameState.notify("%sหมดแล้ว! เติมได้ที่ตู้ปืนในรถหรือห้องเก็บอาวุธ" % Weapons.AMMO[d["ammo"]]["name"], "warn")
 		return
 	_reload_left = d["reload"]
-	AudioManager.play_sfx("reload")
+	_beat = 0
+
+func _update_reload(delta: float, w: Dictionary, d: Dictionary) -> void:
+	_reload_left -= delta
+	var part := 1.0 - maxf(0.0, _reload_left) / float(d["reload"])
+	var beats: Array = BEATS[w["id"]]
+	while _beat < beats.size() and part >= float(beats[_beat][0]):
+		var snd: String = beats[_beat][1]
+		if snd == "shell_in" and randf() < 0.5:
+			snd = "shell_in2"
+		AudioManager.play_sfx(snd, -7.0, randf_range(0.97, 1.03))
+		_beat += 1
+	if _reload_left > 0.0:
+		return
+	var one: bool = w["id"] == "shotgun" # shell by shell, and a shot may come in between
+	var take := mini(1 if one else int(d["mag"]) - int(w["mag"]), int(GameState.ammo_carried[d["ammo"]]))
+	GameState.ammo_carried[d["ammo"]] -= take
+	w["mag"] = int(w["mag"]) + take
+	if one:
+		if int(w["mag"]) < int(d["mag"]) and int(GameState.ammo_carried[d["ammo"]]) > 0:
+			_reload_left = d["reload"]
+			_beat = 0
+		else:
+			AudioManager.play_sfx("pump", -6.0)
+			view._since = 0.2
+			_cool = 0.45
+
+func _later(sec: float, id: String, act: Callable) -> void:
+	# The action works a moment after the shot, if the same gun is still in the hands.
+	get_tree().create_timer(sec, false).timeout.connect(func():
+		if GameState.active_weapon().get("id", "") == id: act.call())
 
 func _update_weapon(delta: float) -> void:
 	_cool = maxf(0.0, _cool - delta)
 	_kick = lerpf(_kick, 0.0, minf(1.0, delta * 9.0))
 	_combat_time = maxf(0.0, _combat_time - delta)
 	var w := GameState.active_weapon()
-	var ready := _can_fight() and not w.is_empty() and GameState.carrying_type == ""
+	var ready := _can_fight() and not w.is_empty() and GameState.carrying_type == "" and GameState.down_for <= 0.0 and _act.is_empty()
+	var id: String = w["id"] if ready else ""
 	var first := GameState.camera_view == GameState.CameraView.FIRST_PERSON
-	GameState.is_aiming = ready
-	for id in Weapons.ORDER:
-		_view_guns[id].visible = ready and first and w.get("id", "") == id
-		_guns[id].visible = ready and not first and w.get("id", "") == id
+	GameState.is_aiming = ready and id != "knife"
+	if id != _held:
+		GameState.aim_held = false
+		if id != "":
+			AudioManager.play_sfx("draw" if Weapons.DEF[id]["two"] else "draw_small", -5.0)
+			_cool = maxf(_cool, 0.32)
+		_held = id
+		_reload_left = 0.0
+		_trigger_ready = false
+	_show_slung(id)
+	for g in Weapons.ORDER:
+		_guns[g].visible = id == g and not first
+	view.take(id if first else "")
+	NetworkManager.held = "" if id == "" else id[0] + ("a" if _combat_time > 0.0 or _aim > 0.5 else "l") + str(clampi(roundi((pitch + 0.8) / 1.6 * 9.0), 0, 9))
 	var trigger := (_lmb_held and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) or GameState.fire_held
 	if not trigger:
 		_trigger_ready = true
 	if _pose:
-		_pose.want = 1.0 if GameState.carrying_type != "" or (ready and not first) else 0.0
-	if GameState.carrying_type != "":
-		if _pose:
-			_pose.right = Vector3(0.24, 1.08, -0.42)
-			_pose.left = Vector3(-0.24, 1.08, -0.42)
-		if trigger and _trigger_ready and _can_fight() and not GameState.loadout.is_empty() and combat_near():
-			_trigger_ready = false
-			while not GameState.carried.is_empty():
-				drop_carried()
-			if GameState.weapon_slot < 0:
-				GameState.weapon_slot = 0
+		_pose.hold = ArmPose.BOX if GameState.carrying_type != "" else id
+		_pose.gun = _guns.get(id)
+		_pose.aiming = _combat_time > 0.0 or _aim > 0.3 or id == "knife"
+		_pose.pitch = pitch
+		_pose.busy = 0.0 if _reload_left <= 0.0 else clampf(1.0 - _reload_left / float(Weapons.DEF[id]["reload"]), 0.02, 0.98)
+	if GameState.carrying_type != "" and trigger and _trigger_ready and _can_fight() and combat_near():
+		_trigger_ready = false
+		while not GameState.carried.is_empty():
+			drop_carried()
+		if GameState.weapon_slot < 0:
+			GameState.weapon_slot = 0
+	var want_aim := ready and id != "knife" and _reload_left <= 0.0 and _cool < 0.9 and (GameState.aim_held or (_rmb_held and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED))
+	_aim = move_toward(_aim, 1.0 if want_aim else 0.0, delta * 5.5)
+	GameState.aim_amount = _aim if first else _aim * 0.5
+	GameState.through_scope = first and view.scoped()
+	var zoom: float = float(Weapons.DEF[id]["zoom"]) if id != "" else 64.0
+	if not first:
+		zoom = maxf(zoom, 44.0)
+	elif id == "rifle" and not view.scoped():
+		zoom = 50.0
+	camera.fov = lerpf(64.0, zoom, smoothstep(0.0, 1.0, _aim)) if GameState.player_mode != GameState.PlayerMode.DRIVING else 64.0
+	if _climb > 0.0: # the muzzle settles again
+		var back := minf(_climb, delta * (0.05 + _climb * 4.0))
+		_climb -= back
+		pitch -= back * 0.75
+	var turned := Vector2(wrapf(yaw - _look_was.x, -PI, PI), pitch - _look_was.y)
+	_look_was = Vector2(yaw, pitch)
+	if first:
+		view.aim = smoothstep(0.0, 1.0, _aim)
+		view.reload_at = -1.0 if _reload_left <= 0.0 else 1.0 - _reload_left / float(Weapons.DEF[id]["reload"])
+		var blocked := 0.0
+		if ready:
+			var e := camera.global_position
+			blocked = 1.0 - smoothstep(0.35, 0.95, world_ref.trace(e, e - camera.global_basis.z * 1.1) * 1.1)
+		view.update(delta, turned, _pace, _pace > 4.6, blocked, not w.is_empty() and int(w["mag"]) <= 0)
 	if not ready:
 		_reload_left = 0.0
 		aim_target = null
 		GameState.sights_on_target = false
 		return
 
-	var d: Dictionary = Weapons.DEF[w["id"]]
+	var d: Dictionary = Weapons.DEF[id]
 	if _reload_left > 0.0:
-		_reload_left -= delta
-		if _reload_left <= 0.0:
-			var need: int = int(d["mag"]) - int(w["mag"])
-			var take := mini(need, int(GameState.ammo_carried[d["ammo"]]))
-			GameState.ammo_carried[d["ammo"]] -= take
-			w["mag"] = int(w["mag"]) + take
-	# Raised when shooting, held low otherwise
-	var dip := 0.0
-	if _reload_left > 0.0:
-		dip = sin(clampf(1.0 - _reload_left / float(d["reload"]), 0.0, 1.0) * PI)
-	_view_root.position = Vector3(0.19, -0.20 - dip * 0.16, -0.36 + _kick * 1.6)
-	_view_root.rotation = Vector3(_kick * 1.4 - dip * 0.7, 0.02, dip * 0.4)
-	if _pose and not first:
-		var up := _combat_time > 0.0 or _reload_left > 0.0
-		var dir := Vector3(0, sin(pitch), -cos(pitch)) if up else Vector3(-0.60, -0.40, -0.70).normalized()
-		var grip := (Vector3(0.12, 1.38, -0.36) if d["two"] else Vector3(0.05, 1.42, -0.50)) if up else Vector3(0.20, 1.08, -0.28)
-		grip.z += _kick * 1.2
-		_pose.right = grip
-		_pose.left = grip + dir * (0.34 if d["two"] else 0.02) + (Vector3.ZERO if d["two"] else Vector3(-0.05, -0.03, 0))
-		_guns[w["id"]].transform = Transform3D(Basis.looking_at(dir, Vector3.UP), grip)
-
+		_update_reload(delta, w, d)
 	var fwd := -camera.global_basis.z
 	var head := global_position + Vector3(0, 1.55, 0)
 	var eye := camera.global_position + fwd * maxf(0.0, (head - camera.global_position).dot(fwd))
 	aim_target = _find_target(eye, fwd, float(d["range"]))
 	GameState.sights_on_target = aim_target != null
-	if trigger and _reload_left <= 0.0 and _cool <= 0.0 and (_trigger_ready or d["auto"]):
-		_trigger_ready = false
-		_combat_time = 2.0
-		if int(w["mag"]) <= 0:
-			AudioManager.play_sfx("dry")
-			_cool = 0.35
-			reload()
+	if not trigger or _cool > 0.0 or not (_trigger_ready or d["auto"]):
+		return
+	if _reload_left > 0.0:
+		if id == "shotgun" and int(w["mag"]) > 0 and _trigger_ready:
+			_reload_left = 0.0 # enough shells for now
+		else:
 			return
-		w["mag"] = int(w["mag"]) - 1
+	_trigger_ready = false
+	_combat_time = 2.0
+	if id == "knife":
 		_cool = d["rate"]
-		var aim := fwd
-		if aim_target and GameState.mobile_controls_enabled:
-			aim = (aim_target.centre() - eye).normalized()
-		var gun: Node3D = _view_guns[w["id"]] if first else _guns[w["id"]]
-		var muzzle := gun.global_transform * (d["muzzle"] as Vector3)
-		if first:
-			muzzle = camera.global_transform * (_view_root.position + (d["muzzle"] as Vector3) * 0.72)
-		Combat.I.fire(w["id"], eye, aim, muzzle, self)
-		_kick = float(d["kick"])
-		pitch = clampf(pitch + float(d["kick"]) * 0.7, deg_to_rad(-65.0), deg_to_rad(58.0))
-		yaw += randf_range(-0.3, 0.3) * float(d["kick"])
-		if int(w["mag"]) <= 0:
-			reload()
+		view.slash()
+		_pose.swing = 1.0
+		AudioManager.play_sfx(["knife_swing", "knife_swing2"].pick_random(), -5.0, randf_range(0.94, 1.08))
+		SharedWorld.I.shot(id, eye, fwd)
+		_later(0.13, id, func(): Combat.I.stab(global_position + Vector3(0, 1.45, 0), -camera.global_basis.z, self))
+		return
+	if int(w["mag"]) <= 0:
+		AudioManager.play_sfx("dry", -4.0)
+		_cool = 0.35
+		reload()
+		return
+	w["mag"] = int(w["mag"]) - 1
+	_cool = d["rate"]
+	var aim := fwd
+	if aim_target and GameState.mobile_controls_enabled:
+		aim = (aim_target.centre() - eye).normalized()
+	var gun: Node3D = _guns[id]
+	var muzzle := view.muzzle() if first else gun.global_transform * (d["muzzle"] as Vector3)
+	var side := camera.global_basis.x
+	Combat.I.fire(id, eye, aim, muzzle, self, lerpf(1.25 + _pace * 0.10, 0.30, _aim))
+	view.shot(float(d["kick"]))
+	_pose.kick = float(d["kick"])
+	_kick = maxf(_kick, float(d["kick"]))
+	var up := float(d["kick"]) * lerpf(0.040, 0.024, _aim)
+	_climb += up
+	pitch = clampf(pitch + up, deg_to_rad(-65.0), deg_to_rad(58.0))
+	yaw += randf_range(-0.35, 0.35) * up
+	var port := func(): Combat.I.drop_case(id, view.eject() if first else gun.global_transform * (d["eject"] as Vector3), side)
+	match id:
+		"shotgun":
+			_later(0.24, id, func(): AudioManager.play_sfx("pump", -5.0, randf_range(0.97, 1.03)))
+			_later(0.40, id, port)
+		"rifle":
+			_later(0.36, id, func(): AudioManager.play_sfx("bolt", -5.0, randf_range(0.97, 1.03)))
+			_later(0.60, id, port)
+		_:
+			port.call()
+	if int(w["mag"]) <= 0:
+		_later(0.35 if id != "rifle" else 1.0, id, reload)
 
 func combat_near() -> bool:
 	for c in Combat.I.wildlife.alive():
@@ -660,36 +782,43 @@ func _pick_loot(type: String, label: String, amount: float) -> bool:
 	if kind == "ammo":
 		var left := GameState.add_ammo(id, int(amount))
 		if left < int(amount):
-			AudioManager.play_sfx("reload", -4.0)
+			AudioManager.play_sfx("mag_in", -6.0)
 			GameState.notify("เก็บ %s +%d" % [label, int(amount) - left], "good")
 			if left > 0 and not GameState.hands_full():
 				GameState.pickup_supply(type, label, left)
 			return true
-	elif kind == "weapon" and GameState.loadout.size() < GameState.MAX_LOADOUT:
-		GameState.notify("ได้ %s แล้ว! [คลิกซ้าย] ยิง  [R] บรรจุกระสุน  [Q] สลับปืน" % label, "good")
-		return GameState.give_weapon(id, int(Weapons.DEF[id]["mag"]))
+	elif kind == "weapon" and GameState.carried_like(id).is_empty():
+		GameState.notify("ได้ %s แล้ว!%s" % [label, _gun_keys()], "good")
+		GameState.give_weapon(id, int(Weapons.DEF[id]["mag"]))
+		return true
 	return GameState.pickup_supply(type, label, amount)
+
+func _gun_keys() -> String:
+	return "" if GameState.mobile_controls_enabled else " [คลิกซ้าย] ยิง  [คลิกขวา] เล็ง  [R] บรรจุ  [1][2][3] เลือกอาวุธ"
 
 func armory_menu() -> void:
 	var opt: Array = []
 	for id in Weapons.ORDER:
-		if int(GameState.armory[id]) > 0:
+		if int(GameState.armory.get(id, 0)) > 0 and GameState.carried_like(id).get("id", "") != id:
 			opt.append(["พก %s (เหลือ %d)" % [Weapons.DEF[id]["name"], GameState.armory[id]], func():
-				if GameState.give_weapon(id, int(Weapons.DEF[id]["mag"])):
-					GameState.armory[id] -= 1
-					var a: String = Weapons.DEF[id]["ammo"]
-					GameState.add_ammo(a, int(Weapons.AMMO[a]["box"]))
-					GameState.notify("พก %s แล้ว! [คลิกซ้าย] ยิง  [R] บรรจุกระสุน  [Q] สลับปืน" % Weapons.DEF[id]["name"], "good")
+				var old := GameState.give_weapon(id, int(Weapons.DEF[id]["mag"]))
+				if not old.is_empty(): # the other one goes back on the rack
+					GameState.armory[old["id"]] += 1
+				GameState.armory[id] -= 1
+				var a: String = Weapons.DEF[id]["ammo"]
+				GameState.add_ammo(a, int(Weapons.AMMO[a]["box"]))
+				GameState.notify("พก %s แล้ว!%s" % [Weapons.DEF[id]["name"], _gun_keys()], "good")
 				armory_menu()])
-	if not GameState.loadout.is_empty():
+	if GameState.guns_carried() > 0:
 		opt.append(["เติมกระสุนให้เต็มกระเป๋า", func():
 			for w in GameState.loadout:
-				GameState.add_ammo(Weapons.DEF[w["id"]]["ammo"], 999)
-			AudioManager.play_sfx("reload")
+				if w["id"] != "knife":
+					GameState.add_ammo(Weapons.DEF[w["id"]]["ammo"], 999)
+			AudioManager.play_sfx("mag_in", -6.0)
 			armory_menu()])
 	opt.append(["ยกปืนหรือลังกระสุนไปไว้ในรถ", _armory_carry_menu])
 	opt.append(["ปิด", func(): pass])
-	GameState.panel_requested.emit("ห้องเก็บอาวุธ", "พกติดตัวได้ 2 กระบอก ที่เหลือยกไปเก็บในตู้ปืนของรถ เพื่อนจะหยิบไปใช้เองตอนลงจากรถ
+	GameState.panel_requested.emit("ห้องเก็บอาวุธ", "พกติดตัวได้ 3 ชิ้น: ปืนยาว 1 ปืนสั้น 1 มีด 1 ที่เหลือยกไปเก็บในตู้ปืนของรถ เพื่อนจะหยิบไปใช้เองตอนลงจากรถ
 " + _loadout_text(), opt)
 
 func _armory_carry_menu() -> void:
@@ -708,6 +837,9 @@ func _armory_carry_menu() -> void:
 func _loadout_text() -> String:
 	var bits: Array[String] = []
 	for w in GameState.loadout:
+		if w["id"] == "knife":
+			bits.append("มีด")
+			continue
 		var a: String = Weapons.DEF[w["id"]]["ammo"]
 		bits.append("%s %d+%d" % [Weapons.DEF[w["id"]]["short"], w["mag"], GameState.ammo_carried[a]])
 	return "ติดตัว: " + (", ".join(bits) if not bits.is_empty() else "ไม่มีปืน")
@@ -720,23 +852,26 @@ func locker_menu() -> void:
 			continue
 		shown[w["id"]] = true
 		opt.append(["หยิบ %s" % Weapons.DEF[w["id"]]["name"], func():
-			if GameState.give_weapon(w["id"], int(w["mag"])):
-				GameState.locker_weapons.erase(w)
-				_fill_from_locker()
+			GameState.locker_weapons.erase(w)
+			var old := GameState.give_weapon(w["id"], int(w["mag"]))
+			if not old.is_empty():
+				GameState.locker_weapons.append(old)
+			_fill_from_locker()
 			locker_menu()])
-	if not GameState.loadout.is_empty():
+	if GameState.guns_carried() > 0:
 		opt.append(["เติมกระสุนจากตู้", func():
 			_fill_from_locker()
 			locker_menu()])
 		for w in GameState.loadout:
+			if w["id"] == "knife":
+				continue
 			opt.append(["เก็บ %s เข้าตู้" % Weapons.DEF[w["id"]]["name"], func():
 				var a: String = Weapons.DEF[w["id"]]["ammo"]
 				GameState.loadout.erase(w)
-				GameState.weapon_slot = GameState.loadout.size() - 1
+				GameState.weapon_slot = -1
 				GameState.locker_weapons.append(w)
-				if not GameState.loadout.any(func(o): return Weapons.DEF[o["id"]]["ammo"] == a):
-					GameState.locker_ammo[a] = int(GameState.locker_ammo.get(a, 0)) + int(GameState.ammo_carried[a])
-					GameState.ammo_carried[a] = 0
+				GameState.locker_ammo[a] = int(GameState.locker_ammo.get(a, 0)) + int(GameState.ammo_carried[a])
+				GameState.ammo_carried[a] = 0
 				AudioManager.play_sfx("click")
 				locker_menu()])
 	opt.append(["ปิด", func(): pass])
@@ -751,9 +886,11 @@ func locker_menu() -> void:
 
 func _fill_from_locker() -> void:
 	for w in GameState.loadout:
+		if w["id"] == "knife":
+			continue
 		var a: String = Weapons.DEF[w["id"]]["ammo"]
 		GameState.locker_ammo[a] = GameState.add_ammo(a, int(GameState.locker_ammo.get(a, 0)))
-	AudioManager.play_sfx("reload")
+	AudioManager.play_sfx("mag_in", -6.0)
 
 func _get_walk_input() -> Vector2:
 	if GameState.ui_modal or GameState.down_for > 0.0:
@@ -825,8 +962,10 @@ func _process_outside_walk(delta: float) -> void:
 	GameState.player_world_pos = global_position
 
 	var is_moving := move.length() > 0.002
-	_steps(Vector2(next_pos.x - old_pos.x, next_pos.z - old_pos.z).length(), sprinting, false)
-	if _combat_time > 0.0:
+	var went := Vector2(next_pos.x - old_pos.x, next_pos.z - old_pos.z).length()
+	_steps(went, sprinting, false)
+	_pace = lerpf(_pace, went / maxf(delta, 0.001), minf(1.0, delta * 10.0))
+	if _combat_time > 0.0 or _aim > 0.1:
 		body_root.rotation.y = lerp_angle(body_root.rotation.y, yaw, delta * 16.0)
 	elif is_moving:
 		var target_body_yaw := atan2(-move.x, -move.z)
@@ -845,6 +984,8 @@ func _process_outside_walk(delta: float) -> void:
 		var cam_dir := Vector3(sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
 		var desired := head_pos + cam_dir * dist + Vector3(0.0, 0.30 if not indoors else 0.12, 0.0)
 		var look_at_pt := head_pos + Vector3(0, 0.05, 0)
+		dist = lerpf(dist, dist * 0.62, _aim)
+		desired = head_pos + cam_dir * dist + Vector3(0.0, 0.30 if not indoors else 0.12, 0.0)
 		if GameState.is_aiming: # over the right shoulder, so the sights are clear of the body
 			var shoulder := right_vec * 0.55
 			desired += shoulder

@@ -191,7 +191,7 @@ func setup(d: Dictionary, m: CrewManager) -> void:
 	_ap = Looks.add_animations(_model, g)
 	_pose = ArmPose.new()
 	Looks.skeleton(_model).add_child(_pose)
-	_pose.setup([["Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand"], ["Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand"]], _model)
+	_pose.setup()
 	_crate = MeshInstance3D.new()
 	_crate.position = Vector3(0, 0.95, 0.42)
 	_crate.visible = false
@@ -301,23 +301,11 @@ func _update_hands(aim_pitch: float) -> void:
 	var armed := _gun_node != null and carrying.is_empty() and not aboard
 	if _gun_node:
 		_gun_node.visible = armed
-	if _crate.visible:
-		_pose.want = 1.0
-		_pose.right = Vector3(-0.22, 1.0, 0.40)
-		_pose.left = Vector3(0.22, 1.0, 0.40)
-	elif armed:
-		_pose.want = 1.0
-		var two: bool = Weapons.DEF[weapon["id"]]["two"]
-		var aiming := _target != null or _net_aim
-		var grip := Vector3(-0.12, 1.40, 0.34) if aiming else Vector3(-0.20, 1.06, 0.26)
-		if not two and aiming:
-			grip = Vector3(-0.02, 1.42, 0.50)
-		var dir := Vector3(0, sin(aim_pitch), cos(aim_pitch)) if aiming else Vector3(0.62, -0.42, 0.66).normalized()
-		_pose.right = grip
-		_pose.left = grip + dir * (0.34 if two else 0.03) + (Vector3(0, -0.01, 0) if two else Vector3(0.05, -0.03, 0))
-		_gun_node.transform = Transform3D(Basis.looking_at(dir, Vector3.UP), grip)
-	else:
-		_pose.want = 0.0
+	_pose.gun = _gun_node
+	_pose.hold = ArmPose.BOX if _crate.visible else (str(weapon["id"]) if armed else "")
+	_pose.aiming = _target != null or _net_aim
+	_pose.pitch = aim_pitch
+	_pose.busy = 0.0 if _reload <= 0.0 or not armed else clampf(1.0 - _reload / (maxf(1.5, float(Weapons.DEF[weapon["id"]]["reload"])) * 1.25), 0.02, 0.98)
 
 func say(key: String, extra: Dictionary = {}) -> void:
 	var list: Array = CrewData.LINES[key]
@@ -443,14 +431,14 @@ func die() -> void:
 	speak(CrewData.LINES["die"][0])
 	set_armor(false)
 	drop_load()
-	_pose.want = 0.0
+	_pose.hold = ""
 	if order == "drive":
 		cruiser.stop_autopilot()
 	_fall()
 	mgr.on_death(self)
 
 func _fall() -> void:
-	_pose.want = 0.0
+	_pose.hold = ""
 	play("idle", 0.0)
 	var tw := create_tween()
 	tw.tween_property(_model, "rotation:x", -PI * 0.5, 0.9).set_ease(Tween.EASE_IN)
@@ -775,8 +763,8 @@ func _fight(delta: float) -> bool:
 		var take := mini(ammo, int(w["mag"]))
 		GameState.locker_ammo[w["ammo"]] = ammo - take
 		weapon["mag"] = take
-		_reload = float(w["reload"]) * 1.25
-		AudioManager.play_sfx("reload", -10.0)
+		_reload = maxf(1.5, float(w["reload"])) * 1.25
+		AudioManager.play_at("mag_in", global_position, -5.0, 25.0)
 	if not carrying.is_empty():
 		drop_load_here()
 	if d < 5.0 and float(data["brave"]) < 0.95:
@@ -808,7 +796,8 @@ func _fight(delta: float) -> bool:
 		weapon["mag"] = int(weapon["mag"]) - 1
 		var miss := deg_to_rad((1.0 - skill) * 5.0)
 		var dir := (at - eye).normalized() + Vector3(randf_range(-miss, miss), randf_range(-miss, miss), randf_range(-miss, miss))
-		Combat.I.fire(weapon["id"], eye, dir.normalized(), eye + dir.normalized() * 0.8, self)
+		_pose.kick = float(w["kick"])
+		Combat.I.fire(weapon["id"], eye, dir.normalized(), _gun_node.global_transform * (w["muzzle"] as Vector3) if _gun_node else eye + dir.normalized() * 0.8, self)
 	return true
 
 func drop_load_here() -> void:

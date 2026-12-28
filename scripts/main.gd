@@ -47,6 +47,7 @@ func _ready() -> void:
 	cruiser.reset_to_start(Vector3(0.0, world.get_terrain_height(0.0, 0.0), 0.0))
 	await _boot_stage(4)
 	governor = QualityGovernor.new()
+	governor.world = world
 	add_child(governor) # first: the shaders depend on whether the 3D view is scaled
 	get_viewport().disable_3d = false
 	# The first picture takes the longest: draw it while the loading page still covers the screen.
@@ -97,6 +98,7 @@ func _load_rest() -> void:
 	shared.wildlife = wildlife
 	shared.player = player
 	add_child(shared)
+	shared.shot_seen.connect(friend_shot)
 	wildlife.build()
 	await get_tree().process_frame
 	crew = CrewManager.new()
@@ -183,6 +185,23 @@ func _warm_up_rest() -> void:
 		for mi in d.find_children("*", "MeshInstance3D", true, false):
 			mi.visible = true # everyday clothes and suits alike
 		cast.add_child(d)
+	# The first-person arms and guns, and the smoke, flashes and cases of a shot
+	for id in Weapons.ORDER:
+		player.view.prepare(id)
+		await get_tree().process_frame
+	var hands: Node3D = player.view._models["pistol"].duplicate(0)
+	hands.visible = true
+	hands.position = Vector3(0, 1.2, 4.5)
+	cast.add_child(hands)
+	for k in Combat.POOL:
+		for f in Combat.I._fx:
+			if f["kind"] == k:
+				var d: MeshInstance3D = f["node"].duplicate(0)
+				d.visible = true
+				d.scale = Vector3.ONE * 0.4
+				cast.add_child(d)
+				d.position = Vector3(cast.get_child_count() % 5 - 2.0, 1.8, 3.0)
+				break
 	# Only the hidden camera sees the stand-ins, in case play has already begun.
 	const BACKSTAGE := 1 << 18
 	for r in [samples, cast]:
@@ -368,6 +387,9 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			mdl.rotation.y = PI
 			root.add_child(mdl)
 			var ap := Looks.add_animations(mdl, look["g"])
+			var pose := ArmPose.new()
+			Looks.skeleton(mdl).add_child(pose)
+			pose.setup()
 			var lb := Label3D.new()
 			lb.font = _ui_bold_font
 			lb.font_size = 26
@@ -385,7 +407,8 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 				"root": root, "ap": ap, "label": lb,
 				"in_cruiser": in_cruiser, "cur_anim": "",
 				"model": mdl, "g": look["g"], "look": worn,
-				"track": NetTrack.new(), "steps": {}, "mode": pmode
+				"track": NetTrack.new(), "steps": {}, "mode": pmode,
+				"pose": pose, "gun": ""
 			}
 
 		var av: Dictionary = _remote_avatars[pid]
@@ -421,6 +444,7 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			if suit != bool(av.get("suit", false)):
 				av["suit"] = suit
 				Armor.dress(av["model"], av["g"], suit)
+			_arm_friend(av, bits[3] if bits.size() > 3 and pmode == GameState.PlayerMode.ON_FOOT_OUTSIDE else "")
 			av["model"].transform = Transform3D(Basis(Vector3.UP, PI)) * (PlayerController.LYING if bits[0] == "lie" else (PlayerController.FALLEN if bits[0] == "down" else Transform3D.IDENTITY))
 			var want := "sit" if pmode == GameState.PlayerMode.DRIVING else str(p.get("anim", "idle")).get_slice("|", 0).to_lower()
 			if want in ["lie", "down"]:
@@ -441,6 +465,35 @@ func _on_coop_state_synced(_room: Dictionary, _players: Array) -> void:
 			if is_instance_valid(av["root"]):
 				av["root"].queue_free()
 			_remote_avatars.erase(pid)
+
+## The weapon a friend is holding: first letter of its name, aimed or low, height of the aim.
+func _arm_friend(av: Dictionary, code: String) -> void:
+	var pose: ArmPose = av["pose"]
+	var id := ""
+	if code.length() == 3:
+		for w in Weapons.ORDER:
+			if w[0] == code[0]:
+				id = w
+		pose.aiming = code[1] == "a" or id == "knife"
+		pose.pitch = int(code[2]) / 9.0 * 1.6 - 0.8
+	if id != av["gun"]:
+		av["gun"] = id
+		if pose.gun:
+			pose.gun.queue_free()
+			pose.gun = null
+		if id != "":
+			pose.gun = Weapons.make_model(id)
+			av["model"].add_child(pose.gun)
+	pose.hold = id
+
+func friend_shot(pid: String, id: String) -> void:
+	if _remote_avatars.has(pid):
+		var pose: ArmPose = _remote_avatars[pid]["pose"]
+		if id == "knife":
+			pose.swing = 1.0
+			AudioManager.play_at("knife_swing", _remote_avatars[pid]["root"].global_position, -6.0, 14.0)
+		else:
+			pose.kick = float(Weapons.DEF[id]["kick"])
 
 func _feed(av: Dictionary, p: Dictionary) -> void:
 	var pmode := int(p.get("mode", 1))

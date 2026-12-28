@@ -196,7 +196,7 @@ void fragment() {
 				float every = ln.x > ln.z ? 2.6 : (lp.z > 0.0 ? 3.3 : 2.5);
 				float d = abs(fract(at / every + 0.5) - 0.5) * every;
 				float aa = max(fwidth(u), 0.0005);
-				col = vec3(0.88, 0.335, 0.035) * (0.93 + 0.14 * g.b) * (1.0 - 0.35 * seam(at + 0.62, 1.25, 0.004)) * (1.0 - 0.25 * seam(h - 2.28, 40.0, 0.004));
+				col = vec3(0.76, 0.275, 0.045) * (0.93 + 0.14 * g.b) * (1.0 - 0.35 * seam(at + 0.62, 1.25, 0.004)) * (1.0 - 0.25 * seam(h - 2.28, 40.0, 0.004));
 				col = mix(col, vec3(0.62, 0.65, 0.68), 1.0 - smoothstep(0.125, 0.125 + aa, d));
 				col = mix(col, vec3(0.035, 0.12, 0.36), 1.0 - smoothstep(0.105, 0.105 + aa, d));
 				col = mix(col, vec3(0.55, 0.57, 0.58), step(h, 0.10));

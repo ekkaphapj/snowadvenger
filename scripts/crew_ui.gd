@@ -83,7 +83,7 @@ func open(title: String, text: String, options: Array) -> void:
 	var vs := size
 	var w := minf(vs.x - 28.0, 760.0 if mob else 700.0)
 	_grid.columns = 2 if options.size() > 3 and w > 520.0 else 1
-	var row_h := 54.0 if mob else 44.0
+	var row_h := (48.0 if options.size() > 10 else 54.0) if mob else 44.0
 	for i in range(options.size()):
 		var last := i == options.size() - 1
 		var b := host._make_button(("" if mob else "%d. " % (i + 1)) + str(options[i][0]), Color(0.30, 0.34, 0.40) if last else Color(0.12, 0.38, 0.58), 19 if mob else 16)
@@ -94,7 +94,7 @@ func open(title: String, text: String, options: Array) -> void:
 		b.pressed.connect(_pick.bind(i))
 		_grid.add_child(b)
 	var rows := ceili(float(options.size()) / _grid.columns)
-	var room := vs.y - 24.0 - 130.0
+	var room := vs.y - 24.0 - (90.0 if text == "" else 130.0)
 	_scroll.custom_minimum_size = Vector2(0, minf(rows * (row_h + 8.0), room))
 	_text.custom_minimum_size = Vector2(w - 40.0, 0) # a wrapped label needs to know its width
 	_panel.custom_minimum_size = Vector2(w, 0)
@@ -193,10 +193,12 @@ func _draw() -> void:
 	for i in range(team.size()):
 		_draw_member(team[i], i, mob)
 	_draw_mission(mob)
-	if GameState.is_aiming:
+	if GameState.through_scope:
+		_draw_scope()
+	elif GameState.is_aiming and not (GameState.camera_view == GameState.CameraView.FIRST_PERSON and player._aim > 0.4):
 		var m := size * 0.5
 		var col := Color(1.0, 0.25, 0.2) if player.aim_target else Color(1, 1, 1, 0.85)
-		var gap := 9.0 + player._kick * 260.0
+		var gap := 9.0 + player._kick * 18.0 + player._pace * 1.4
 		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
 			draw_line(m + d * gap, m + d * (gap + 11.0), col, 3.0)
 		if player.aim_target:
@@ -206,15 +208,32 @@ func _draw() -> void:
 			draw_string(_font, p + Vector2(0, -6), c.info["name"], HORIZONTAL_ALIGNMENT_CENTER, w, 17, Color(1, 0.9, 0.85))
 			draw_rect(Rect2(p, Vector2(w, 7)), Color(0, 0, 0, 0.6))
 			draw_rect(Rect2(p, Vector2(w * clampf(c.hp / float(c.info["hp"]), 0.0, 1.0), 7)), Color(0.95, 0.25, 0.2))
-	if not mob and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and not GameState.loadout.is_empty():
-		var o := Vector2(size.x - 362.0, size.y - 262.0)
-		for i in range(GameState.loadout.size()):
+	if not mob and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and (GameState.guns_carried() > 0 or GameState.weapon_slot >= 0) and not GameState.through_scope:
+		var n := GameState.loadout.size()
+		var o := Vector2(size.x - 14.0 - n * 122.0, size.y - (72.0 if GameState.weapon_slot >= 0 else 262.0))
+		for i in range(n):
 			var w: Dictionary = GameState.loadout[i]
 			var on := i == GameState.weapon_slot
-			var r := Rect2(o + Vector2(i * 174.0, 0), Vector2(170, 54))
+			var r := Rect2(o + Vector2(i * 122.0, 0), Vector2(118, 54))
 			draw_style_box(host._panel_style(Color(0.45, 0.25, 0.05, 0.88) if on else Color(0.05, 0.10, 0.17, 0.80), Color(1.0, 0.8, 0.3) if on else Color(0.35, 0.62, 0.85, 0.4), 10, 8), r)
-			draw_string(_font, r.position + Vector2(12, 21), "%d  %s" % [i + 1, Weapons.DEF[w["id"]]["short"]], HORIZONTAL_ALIGNMENT_LEFT, 150, 15, Color(1, 0.95, 0.8))
-			draw_string(_font, r.position + Vector2(12, 44), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]], HORIZONTAL_ALIGNMENT_LEFT, 150, 18)
+			draw_string(_font, r.position + Vector2(10, 21), "%d %s" % [Weapons.DEF[w["id"]]["slot"] + 1, Weapons.DEF[w["id"]]["short"]], HORIZONTAL_ALIGNMENT_LEFT, 102, 15, Color(1, 0.95, 0.8))
+			draw_string(_font, r.position + Vector2(10, 44), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]] if w["id"] != "knife" else "ระยะประชิด", HORIZONTAL_ALIGNMENT_LEFT, 102, 18 if w["id"] != "knife" else 13)
+
+func _draw_scope() -> void:
+	# The view through the rifle's telescope.
+	var c := size * 0.5
+	var r := minf(size.x, size.y) * 0.46
+	var dark := Color(0, 0, 0, 1)
+	draw_arc(c, r + size.length() * 0.5, 0.0, TAU, 96, dark, size.length(), true)
+	draw_arc(c, r - 3.0, 0.0, TAU, 96, Color(0, 0, 0, 0.55), 10.0, true)
+	var line := Color(0.02, 0.02, 0.03, 0.95)
+	for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]:
+		draw_line(c + d * r * 0.34, c + d * r, line, 5.0)
+		draw_line(c + d * 5.0, c + d * r * 0.34, line, 1.4)
+	for i in range(1, 5):
+		var y := c.y + r * 0.075 * i
+		draw_line(Vector2(c.x - 7.0, y), Vector2(c.x + 7.0, y), line, 1.4)
+	draw_circle(c, 2.2, Color(1.0, 0.15, 0.1) if player.aim_target else Color(0.8, 0.1, 0.05))
 
 func _draw_mission(mob: bool) -> void:
 	# What to do next, and a small marker on the spot.

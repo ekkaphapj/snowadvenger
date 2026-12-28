@@ -67,7 +67,7 @@ static func advice(m: CrewMember) -> String:
 	if gs.crew_hunger < 40.0 and gs.food > 0: return "กินข้าวก่อนดีไหม{q} ท้องว่างแล้วแรงจะหมดไว เรามีอาหาร %d ชุด" % gs.food
 	if gs.food < 4: return "อาหารเหลือ %d ชุดเอง{p} น่าจะไม่พอถึง Omega แวะ%s ก่อนเถอะ" % [gs.food, _next_place(c)]
 	if gs.crew_stamina < 35.0: return "คุณดูล้าแล้ว{p} นอนสักงีบ ระหว่างนั้นให้{i}หรืออีกคนขับแทนก็ได้"
-	if c.away_from_base() and gs.locker_weapons.is_empty() and gs.loadout.is_empty(): return "เราไม่มีปืนเลยนะ{p} อย่าเดินไกลจากรถ แล้วลองหาปืนในศูนย์วิจัยร้าง"
+	if c.away_from_base() and gs.locker_weapons.is_empty() and gs.guns_carried() == 0: return "เราไม่มีปืนเลยนะ{p} อย่าเดินไกลจากรถ แล้วลองหาปืนในศูนย์วิจัยร้าง"
 	if Missions.I:
 		var t := Missions.I.marker()
 		if not t.is_empty() and str(t["text"]) != "":

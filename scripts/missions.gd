@@ -266,7 +266,7 @@ func _main_line() -> void:
 		0:
 			if gs.expedition_elapsed_sec > 4.0 and _once("hello"):
 				radio("ยินดีต้อนรับสู่ภารกิจสำรวจขั้วโลก! ทีมที่ออกไปก่อนเงียบหายทุกทีม เตรียมอาหาร ปืน และเพื่อนร่วมทางให้พร้อม")
-			if (gs.food >= 8 and (gs.locker_weapons.size() + gs.loadout.size()) >= 2) or z < -140.0:
+			if (gs.food >= 8 and (gs.locker_weapons.size() + gs.guns_carried()) >= 2) or z < -140.0:
 				_next_step("เตรียมตัวก่อนออกเดินทาง", 100, "พร้อมแล้วก็ออกเดินทางได้ ขับไปให้ถึงสถานี Bravo ก่อนนะ")
 		1:
 			if z < -535.0:
@@ -371,7 +371,7 @@ func main_goal() -> Dictionary:
 	match main_step:
 		0:
 			var gs := GameState
-			var guns := gs.locker_weapons.size() + gs.loadout.size()
+			var guns := gs.locker_weapons.size() + gs.guns_carried()
 			g["title"] = "เตรียมของ: อาหาร %d/8  ปืน %d/2" % [mini(gs.food, 8), mini(guns, 2)]
 			g["text"] = "ขนอาหารขึ้นรถให้ครบ 8 ชุด และหาปืนเพิ่มจากห้องเก็บอาวุธในศูนย์วิจัย ชวนเพื่อนไปด้วยได้ 2 คน"
 			g["pos"] = world.hq.global_position + world.hq.gate_out if guns < 2 else world.warehouse_center

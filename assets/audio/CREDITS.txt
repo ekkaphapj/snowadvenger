@@ -1,0 +1,6 @@
+Gunshots, reloading, drawing and the knife (gun_*, mag_*, pistol_*, slide_home, bolt*, shell_*, pump, dry, draw*, knife_*): CC0 1.0
+Mixed by tools/life/guns_sfx.py from
+- The Free Firearm Sound Library by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney
+  (single takes from https://github.com/blkpanfa/sidekick-sounds)
+- the CC0 layers of https://github.com/JedBorseth/shooter (godot/assets/CREDITS.md)
+Footsteps: Impact Sounds by Kenney, CC0. Everything else was made for this game.

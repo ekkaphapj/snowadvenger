@@ -71,6 +71,7 @@ var _pending_actions: int = 0
 var vehicle_owner_id: String = ""
 var _drained: Dictionary = {"fuel": 0.0, "hull": 0.0, "engine": 0.0, "tires": 0.0}
 
+var held: String = "" # the weapon in the hands, aimed or not, and how high; see PlayerController
 var local_pose: Dictionary = {
 	"mode": 0, "lx": 0.65, "ly": 1.28, "lz": 0.10,
 	"wx": 7.4, "wy": 0.0, "wz": 1.0, "yaw": 0.0,
@@ -83,6 +84,8 @@ func _ready() -> void:
 	_recall_vehicle()
 	GameState.music_on = recall("music") != "0"
 	GameState.steps_on = recall("steps") != "0"
+	if recall("picture") in ["sharp", "fast"]:
+		GameState.picture = recall("picture")
 	_sync_http = HTTPRequest.new()
 	_sync_http.timeout = 8.0
 	add_child(_sync_http)
@@ -856,7 +859,7 @@ func _do_sync() -> void:
 	_sync_busy = true
 	local_pose["is_sleeping"] = is_local_sleeping
 	# The look travels with the animation name, so friends see it without any change on the server.
-	local_pose["anim"] = str(local_pose.get("anim", "idle")).get_slice("|", 0) + "|" + Looks.pack(look) + ("|%d" % GameState.armor if GameState.armor != 0 else "")
+	local_pose["anim"] = str(local_pose.get("anim", "idle")).get_slice("|", 0) + "|" + Looks.pack(look) + ("|%d" % GameState.armor if GameState.armor != 0 or held != "" else "") + ("|" + held if held != "" else "")
 	if vote != "":
 		local_pose["status_text"] = vote
 	elif _radio_text != "":

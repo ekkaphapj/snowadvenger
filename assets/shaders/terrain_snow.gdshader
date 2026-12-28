@@ -11,6 +11,7 @@ uniform sampler2D rock_albedo : source_color, filter_linear_mipmap, repeat_enabl
 uniform sampler2D rock_normal : filter_linear_mipmap, repeat_enable;
 uniform float day_factor : hint_range(0.0, 1.0) = 0.5;
 uniform float aurora_bounce : hint_range(0.0, 1.0) = 0.0;
+
 uniform vec3 sky_tint : source_color = vec3(0.4, 0.6, 0.85);
 
 varying vec3 world_pos;
@@ -37,13 +38,25 @@ void fragment() {
 	// Wind-carved ridges: the same normal map stretched along the wind, plus fine grain up close.
 	vec2 wind = vec2(p.x * 0.91 + p.y * 0.41, p.y * 0.91 - p.x * 0.41);
 	vec2 ridge = texture(snow_normal, wind * vec2(0.030, 0.095)).rg * 2.0 - 1.0;
-	vec2 grain = texture(snow_normal, p * 0.34).rg * 2.0 - 1.0;
 	vec3 ns = n;
-	ns.xz += ridge * (0.16 + 0.42 * fx.r) * (1.0 - smoothstep(60.0, 420.0, dist)) + grain * 0.20 * near;
+	ns.xz += ridge * (0.20 + 0.50 * fx.r) * (1.0 - smoothstep(90.0, 520.0, dist));
+	vec2 grain = vec2(0.0);
+	float close = 1.0 - smoothstep(6.0, 34.0, dist);
+	float crust = 0.5;
+	if (near > 0.0) {
+		grain = texture(snow_normal, p * 0.34).rg * 2.0 - 1.0;
+		ns.xz += grain * 0.26 * near;
+		if (close > 0.0) { // wind crust and loose grains around the feet
+			vec2 fine = texture(snow_normal, wind * vec2(0.62, 1.55)).rg * 2.0 - 1.0;
+			crust = texture(fx_noise, p * 0.55 + grain * 0.03).r;
+			ns.xz += fine * 0.24 * close * smoothstep(0.35, 0.65, crust);
+		}
+	}
 
 	// Snow: near white on crests, blue where light is scattered in hollows.
-	vec3 snow = mix(vec3(0.52, 0.67, 0.86), vec3(0.86, 0.90, 0.95), smoothstep(0.18, 0.72, open));
-	snow *= 0.93 + 0.10 * fx_fine.r;
+	vec3 snow = mix(vec3(0.55, 0.67, 0.82), vec3(0.85, 0.875, 0.905), smoothstep(0.18, 0.72, open));
+	snow *= 0.90 + 0.13 * fx_fine.r + 0.06 * (fx.r - 0.5);
+	snow *= 1.0 + (crust - 0.5) * 0.10 * close;
 	float trail = COLOR.g * (0.55 + 0.45 * fx_fine.b);
 	snow = mix(snow, vec3(0.70, 0.78, 0.88), trail * 0.45);
 
@@ -103,7 +116,7 @@ void fragment() {
 	float snowy = (1.0 - rock) * (1.0 - lake) * (1.0 - ice);
 	if (near > 0.3 && snowy > 0.5) {
 		float s = texture(fx_noise, p * 1.9 + VIEW.xy * 0.35).a;
-		glow += vec3(0.75, 0.88, 1.0) * smoothstep(0.93, 1.0, s) * near * snowy * mix(0.10, 0.42, day_factor);
+		glow += vec3(0.90, 0.94, 1.0) * smoothstep(0.90, 1.0, s) * near * snowy * mix(0.10, 0.60, day_factor);
 	}
 
 	ALBEDO = albedo;

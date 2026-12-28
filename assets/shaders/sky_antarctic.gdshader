@@ -28,7 +28,7 @@ void sky() {
 	float night = 1.0 - day_factor;
 	float sd = LIGHT0_ENABLED ? max(dot(dir, LIGHT0_DIRECTION), 0.0) : 0.0;
 
-	vec3 col = mix(sky_top_color, sky_horizon_color, exp(-up * mix(4.2, 5.2, day_factor)));
+	vec3 col = mix(sky_top_color, sky_horizon_color, exp(-up * mix(4.2, 3.7, day_factor)));
 	// Low sun: warm band on the sun side, pink-violet opposite.
 	float band = exp(-up * 7.0) * twilight_factor * clear_sky;
 	col += (vec3(1.0, 0.42, 0.14) * pow(sd, 3.0) * 0.95 + vec3(0.42, 0.20, 0.30) * (1.0 - sd) * 0.45) * band;
@@ -103,7 +103,7 @@ void sky() {
 		float n1 = texture(fx_noise, vec2(dir.x * 0.32 + dir.z * 0.27, dir.y * 1.5) + vec2(sky_time * 0.0004, 0.6)).r;
 		float n2 = texture(fx_noise, vec2(dir.z * 1.1 - dir.x * 0.4, dir.y * 3.6)).b;
 		float bank = smoothstep(0.34, 0.60, n1 * 0.75 + n2 * 0.30) * smoothstep(0.045, 0.10, dir.y) * (1.0 - smoothstep(0.16, 0.36, dir.y)) * smoothstep(0.10, -0.75, dir.x);
-		vec3 grey = mix(vec3(0.035, 0.05, 0.08), mix(vec3(0.44, 0.49, 0.56), vec3(0.84, 0.87, 0.90), smoothstep(0.35, 0.75, n2 + dir.y)), day_factor);
+		vec3 grey = mix(vec3(0.035, 0.05, 0.08), mix(vec3(0.66, 0.73, 0.82), vec3(0.90, 0.93, 0.96), smoothstep(0.35, 0.75, n2 + dir.y)), day_factor);
 		col = mix(col, mix(grey, lit, twilight_factor * 0.4), bank * 0.82 * (1.0 - storm_intensity));
 	} else {
 		col = mix(sky_horizon_color, sky_ground_color, clamp(-dir.y * 4.0, 0.0, 1.0));

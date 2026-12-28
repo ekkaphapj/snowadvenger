@@ -890,7 +890,7 @@ func _invite(m: CrewMember) -> void:
 	if not need.is_empty() and m.trust < 55.0: # friends come without conditions
 		var have := 0.0
 		match need[0]:
-			"guns": have = GameState.locker_weapons.size() + GameState.loadout.size()
+			"guns": have = GameState.locker_weapons.size() + GameState.guns_carried()
 			_: have = float(GameState.get(need[0]))
 		if have < float(need[1]):
 			_answer(m, need[2])

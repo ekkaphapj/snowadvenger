@@ -848,6 +848,7 @@ func open_menu() -> void:
 		["ความเร็วกล้อง: " + str(speeds[at][0]), again.call(func(): GameState.set_look_speed(speeds[(at + 1) % 3][1]))],
 		["ไฟ: " + ("เปิด" if GameState.headlights_on else "ปิด"), again.call(func(): GameState.touch_lights_pressed.emit())],
 		["เพลง: " + ("เปิด" if GameState.music_on else "ปิด"), again.call(func(): GameState.set_music(not GameState.music_on))],
+		["ภาพ: " + {"auto": "อัตโนมัติ", "sharp": "สวยสุด", "fast": "ลื่นสุด"}[GameState.picture], again.call(func(): GameState.set_picture({"auto": "sharp", "sharp": "fast", "fast": "auto"}[GameState.picture]))],
 		["เสียงเดิน: " + ("เปิด" if GameState.steps_on else "ปิด"), again.call(func(): GameState.set_steps(not GameState.steps_on))],
 		["ฮีตเตอร์รถ: ระดับ %d" % GameState.heater_level, again.call(GameState.cycle_heater)],
 		["ยิงพลุ (เหลือ %d)" % GameState.flares, func(): GameState.touch_flare_pressed.emit()],
@@ -1177,7 +1178,7 @@ func _process(delta: float) -> void:
 
 func _update_hud() -> void:
 	# Seen from behind, the dot would sit on the explorer's own head: only show it to aim a gun.
-	_crosshair.visible = GameState.player_mode != GameState.PlayerMode.DRIVING and (GameState.camera_view == GameState.CameraView.FIRST_PERSON or GameState.is_aiming)
+	_crosshair.visible = GameState.player_mode != GameState.PlayerMode.DRIVING and (GameState.camera_view == GameState.CameraView.FIRST_PERSON or GameState.is_aiming) and GameState.aim_amount < 0.4
 	if GameState.mobile_controls_enabled and get_viewport().get_visible_rect().size.x > get_viewport().get_visible_rect().size.y:
 		# Leave room for the companions above the small radar.
 		var crowded := crew_ui.crew != null and not crew_ui.crew.team().is_empty()
@@ -1219,7 +1220,7 @@ func _update_hud() -> void:
 	var driving := GameState.player_mode == GameState.PlayerMode.DRIVING
 	var at_wheel := driving and GameState.camera_view == GameState.CameraView.FIRST_PERSON
 	_hud_radar_panel.visible = driving and not at_wheel
-	_mode_panel.visible = not at_wheel and not GameState.mobile_controls_enabled
+	_mode_panel.visible = not at_wheel and not GameState.mobile_controls_enabled and not (GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and GameState.weapon_slot >= 0)
 	if not GameState.mobile_controls_enabled:
 		_vit_panel.pivot_offset = Vector2(0.0, _vit_panel.size.y)
 		_vit_panel.scale = Vector2.ONE * (0.72 if at_wheel else 1.0)
@@ -1249,7 +1250,7 @@ func _update_hud() -> void:
 	else:
 		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
 		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดิน | Shift: วิ่ง | E: โต้ตอบ/คุย/หยิบ | C: ประตูรถ | T: ทีม\nคลิกซ้าย: ยิง | Q: สลับปืน | R: บรรจุกระสุน | G: วางของ | X: เกราะ"
+		_lbl_controls_hint.text = "WASD: เดิน | Shift: วิ่ง | E: โต้ตอบ/คุย/หยิบ | C: ประตูรถ | T: ทีม\nคลิกซ้าย: ยิง | คลิกขวา: เล็ง | 1 2 3: ปืนยาว/ปืนสั้น/มีด | R: บรรจุ | G: วางของ | X: เกราะ"
 
 	if _avalanche_banner.visible:
 		_avalanche_banner.modulate.a = 0.7 + 0.3 * sin(Time.get_ticks_msec() * 0.015)

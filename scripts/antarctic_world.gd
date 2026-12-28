@@ -19,6 +19,18 @@ var is_world_ready: bool = false
 # Environment & Lighting
 var world_env: WorldEnvironment
 var env_res: Environment
+# Without the glow the renderer keeps no colours brighter than white, and sunlit snow would turn into one flat
+# patch. The light is then turned down a little and the picture developed brighter instead.
+var lean: bool = false:
+	set(v):
+		lean = v
+		if env_res:
+			env_res.tonemap_white = 1.0 if v else 4.0
+var shadow_reach: float = 1.0: # shorter on slow machines, see QualityGovernor
+	set(v):
+		shadow_reach = v
+		if sun_light:
+			sun_light.directional_shadow_max_distance = (95.0 if GameState.is_mobile else (130.0 if GameState.is_web else 240.0)) * v
 var sky_mat: ShaderMaterial
 var sun_light: DirectionalLight3D
 var aurora_fill_light: DirectionalLight3D
@@ -307,6 +319,11 @@ func _setup_environment() -> void:
 	env_res.glow_bloom = 0.0
 	env_res.glow_hdr_threshold = 1.0
 
+	# A little more depth in the picture. Phones skip it: there it would be an extra pass over the whole screen.
+	env_res.adjustment_enabled = not GameState.is_mobile
+	env_res.adjustment_contrast = 1.09
+	env_res.adjustment_saturation = 1.07
+
 	env_res.fog_enabled = true
 	env_res.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env_res.fog_sky_affect = 0.0
@@ -329,7 +346,7 @@ func _setup_environment() -> void:
 	sun_light.shadow_normal_bias = 2.0
 	sun_light.shadow_blur = 1.4
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if is_web else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 95.0 if GameState.is_mobile else (130.0 if is_web else 240.0)
+	shadow_reach = 1.0
 	add_child(sun_light)
 
 	# Subtle Opposite-Side Aurora Rim Fill Light (no shadows = zero perf cost, turns dark snow hollows rich polar teal-blue!)
@@ -2138,8 +2155,8 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	var twilight_f := exp(-pow(sun_elev / 0.22, 2.0))
 	var night_f := 1.0 - smoothstep(-0.20, 0.14, sun_elev)
 
-	var top_col := Color(0.008, 0.016, 0.050).lerp(Color(0.055, 0.20, 0.50), day_f)
-	var hor_col := Color(0.050, 0.105, 0.190).lerp(Color(0.58, 0.75, 0.92), day_f)
+	var top_col := Color(0.008, 0.016, 0.050).lerp(Color(0.070, 0.215, 0.510), day_f)
+	var hor_col := Color(0.050, 0.105, 0.190).lerp(Color(0.67, 0.80, 0.94), day_f)
 	hor_col = hor_col.lerp(Color(0.80, 0.50, 0.42), twilight_f * 0.55 * (1.0 - s))
 	var gnd_col := Color(0.03, 0.05, 0.09).lerp(Color(0.62, 0.72, 0.84), day_f)
 
@@ -2174,27 +2191,29 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	else:
 		sun_light.rotation_degrees = Vector3(-24.0, -38.0, 0.0)
 
-	var sun_col := Color(0.55, 0.72, 1.0).lerp(Color(1.0, 0.90, 0.76).lerp(Color(1.0, 0.55, 0.30), twilight_f * 0.8), day_f)
+	var sun_col := Color(0.64, 0.77, 1.0).lerp(Color(1.0, 0.89, 0.74).lerp(Color(1.0, 0.55, 0.30), twilight_f * 0.8), day_f)
 	sun_light.light_color = sun_col.lerp(Color(0.80, 0.86, 0.94), s)
-	sun_light.light_energy = lerpf(lerpf(0.42, 1.38, day_f), lerpf(0.10, 0.34, day_f), s)
+	sun_light.light_energy = lerpf(lerpf(0.42, 1.06 if lean else 1.50, day_f), lerpf(0.10, 0.34, day_f), s)
 
 	env_res.tonemap_exposure = lerpf(1.25, 1.0, day_f)
-	env_res.ambient_light_color = Color(0.16, 0.26, 0.46).lerp(Color(0.40, 0.60, 0.92), day_f)
-	env_res.ambient_light_energy = lerpf(0.50, 0.40, day_f) * lerpf(1.0, 1.4, s * day_f) * lerpf(1.0, 0.22, _dark)
+	env_res.ambient_light_color = Color(0.20, 0.28, 0.42).lerp(Color(0.46, 0.62, 0.90), day_f)
+	env_res.ambient_light_energy = lerpf(0.50, 0.42, day_f) * lerpf(1.0, 1.3, s * day_f) * lerpf(1.0, 0.22, _dark)
 	if _homely > 0.0:
 		env_res.ambient_light_color = env_res.ambient_light_color.lerp(Color(0.92, 0.86, 0.78), _homely)
-		env_res.ambient_light_energy = lerpf(env_res.ambient_light_energy, 0.42, _homely)
+		env_res.ambient_light_energy = lerpf(env_res.ambient_light_energy, 0.37, _homely)
+	if lean:
+		env_res.ambient_light_energy *= lerpf(0.94, 0.86, day_f)
 	Decor.set_level(lerpf(1.0, 0.10, _dark))
 	aurora_fill_light.light_color = Color(0.25, 1.0, 0.62)
-	aurora_fill_light.light_energy = 0.20 * a * night_f * (1.0 - s)
+	aurora_fill_light.light_energy = 0.11 * a * night_f * (1.0 - s)
 	# On the web it stays on at zero energy: hiding it by day would need a second set of shaders,
 	# which costs far more loading time than the light itself costs to draw.
 	aurora_fill_light.visible = GameState.is_web or aurora_fill_light.light_energy > 0.01
 
-	env_res.fog_density = lerpf(lerpf(0.0016, 0.00085, day_f), lerpf(0.020, 0.017, day_f), s * s)
+	env_res.fog_density = lerpf(lerpf(0.0016, 0.00125, day_f), lerpf(0.020, 0.017, day_f), s * s)
 	env_res.fog_light_color = hor_col.lerp(Color(0.045, 0.065, 0.10).lerp(Color(0.66, 0.73, 0.82), day_f), s)
 	# Never exactly zero: that switches every material to another shader and stalls the game at dusk.
-	env_res.fog_sun_scatter = maxf(0.002, 0.18 * day_f * (1.0 - s))
+	env_res.fog_sun_scatter = maxf(0.002, 0.20 * day_f * (1.0 - s))
 	env_res.volumetric_fog_density = lerpf(lerpf(0.004, 0.0006, day_f), lerpf(0.020, 0.014, day_f), s)
 	env_res.volumetric_fog_albedo = Color(0.20, 0.30, 0.45).lerp(Color(0.80, 0.86, 0.94), day_f)
 

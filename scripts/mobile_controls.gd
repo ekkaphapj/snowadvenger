@@ -117,14 +117,18 @@ func _layout() -> void:
 		_zone("drop", Rect2(Vector2(x - step, row), PILL), "วาง %d/%d" % [GameState.carried.size(), GameState.MAX_CARRY], C_BLUE)
 	elif outside and not GameState.loadout.is_empty():
 		var w := GameState.active_weapon()
-		_zone("weapon", Rect2(Vector2(x - step, row), PILL), "หยิบปืน" if w.is_empty() else str(Weapons.DEF[w["id"]]["short"]), C_BLUE if w.is_empty() else C_ORANGE)
+		_zone("weapon", Rect2(Vector2(x - step, row), PILL), "หยิบอาวุธ" if w.is_empty() else str(Weapons.DEF[w["id"]]["short"]), C_BLUE if w.is_empty() else C_ORANGE)
 		if not w.is_empty():
 			# One trigger for each hand: aim with the right thumb and shoot with the left, or slide on the trigger itself.
 			var top := _look_home.y - _look_radius
 			var f := 150.0 if tall else 112.0
 			_zone("fire", Rect2(Vector2(vs.x - M - f, top - 12.0 - f) if tall else Vector2(stick_left - 12.0 - f, at.y - 10.0 - f), Vector2(f, f)), "ยิง", C_RED)
 			_zone("fire2", Rect2(Vector2(M + 8.0, vs.y - M - JOY_RADIUS * 2.0 - 30.0 - 84.0), Vector2(118, 84)), "ยิง", C_RED)
-			_zone("reload", Rect2(Vector2(vs.x - M - f - 10.0 - PILL.x, top - 12.0 - PILL.y) if tall else Vector2(x, top - 10.0 - PILL.y), PILL), "บรรจุ", C_BLUE)
+			var blade: bool = w["id"] == "knife"
+			if not blade:
+				var rl := Rect2(Vector2(vs.x - M - f - 10.0 - PILL.x, top - 12.0 - PILL.y) if tall else Vector2(x, top - 10.0 - PILL.y), PILL)
+				_zone("aim", Rect2(rl.position - Vector2(0, PILL.y + 10.0), PILL), "เล็ง", C_ORANGE if GameState.aim_held else C_BLUE)
+			if not blade: _zone("reload", Rect2(Vector2(vs.x - M - f - 10.0 - PILL.x, top - 12.0 - PILL.y) if tall else Vector2(x, top - 10.0 - PILL.y), PILL), "บรรจุ", C_BLUE)
 
 func _zone(id: String, r: Rect2, label: String, col: Color) -> void:
 	_zones[id] = {"rect": r, "label": label, "col": col}
@@ -259,6 +263,7 @@ func _tap(id: String) -> void:
 		"armor": GameState.touch_armor_pressed.emit()
 		"weapon": GameState.touch_weapon_pressed.emit()
 		"reload": GameState.touch_reload_pressed.emit()
+		"aim": GameState.aim_held = not GameState.aim_held
 		"drop": GameState.touch_drop_pressed.emit()
 		"flare": GameState.touch_flare_pressed.emit()
 		"exit", "interact": GameState.touch_interact_pressed.emit()
@@ -318,11 +323,14 @@ func _draw() -> void:
 		if id == "interact":
 			_draw_interact(r)
 		elif id == "fire2":
-			_text(r.get_center(), "ยิง", 30, r.size.x - 12.0)
+			_text(r.get_center(), "แทง" if GameState.active_weapon().get("id", "") == "knife" else "ยิง", 30, r.size.x - 12.0)
 		elif id == "fire":
 			var w := GameState.active_weapon()
-			_text(r.get_center() - Vector2(0, 14), "ยิง", 40, r.size.x - 12.0)
-			_text(r.get_center() + Vector2(0, 30), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]], 23, r.size.x - 12.0, Color(1.0, 0.95, 0.75))
+			if w.get("id", "knife") == "knife":
+				_text(r.get_center(), "แทง", 40, r.size.x - 12.0)
+			else:
+				_text(r.get_center() - Vector2(0, 14), "ยิง", 40, r.size.x - 12.0)
+				_text(r.get_center() + Vector2(0, 30), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]], 23, r.size.x - 12.0, Color(1.0, 0.95, 0.75))
 		else:
 			_text(r.get_center(), z["label"], 21, r.size.x - 12.0)
 	_draw_status()

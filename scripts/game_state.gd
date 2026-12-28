@@ -66,8 +66,7 @@ var spare_tires: int = 1
 var medkits: int = 1
 var flares: int = 2
 
-# Weapons. The player carries up to two; the rest hang in the cruiser's gun locker.
-const MAX_LOADOUT := 2
+# Weapons. The player carries a long gun, a pistol and a knife; the rest hang in the cruiser's gun locker.
 var loadout: Array[Dictionary] = []      # {id, mag}
 var weapon_slot: int = -1                # -1 = holstered
 var ammo_carried: Dictionary = {}
@@ -76,6 +75,9 @@ var locker_ammo: Dictionary = {}
 var armory: Dictionary = {}             # what is left on the racks at the research centre
 var fire_held: bool = false              # touch fire button
 var is_aiming: bool = false
+var aim_held: bool = false               # touch: looking through the sights
+var aim_amount: float = 0.0
+var through_scope: bool = false
 var sights_on_target: bool = false
 var look_speed: float = 1.0              # camera speed chosen in the menu
 var objective: String = ""               # one line about the mission being followed
@@ -86,6 +88,8 @@ var crew_lost: int = 0
 var npc_driving: bool = false
 var in_hq: bool = false                  # warm and safe
 var in_ruin: bool = false                # out of the wind, but cold and dark
+signal picture_changed()
+var picture: String = "auto"             # auto, sharp or fast: see QualityGovernor
 var steps_on: bool = true              # footsteps can be turned off in the menu
 var riding: bool = false               # sitting beside the driver
 var at_desk: bool = false              # sitting in the control room
@@ -235,6 +239,12 @@ func set_phase(new_phase: int) -> void:
 func can_switch_mode() -> bool:
 	return Time.get_ticks_msec() >= mode_switch_lock_until_ms
 
+func set_picture(p: String) -> void:
+	if p in ["auto", "sharp", "fast"]:
+		picture = p
+		NetworkManager.remember("picture", p)
+		picture_changed.emit()
+
 func set_steps(on: bool) -> void:
 	steps_on = on
 	NetworkManager.remember("steps", "1" if on else "0")
@@ -280,6 +290,7 @@ func start_new_expedition() -> void:
 	_warn_warmth_cd = 0.0
 
 	loadout.clear()
+	loadout.append({"id": "knife", "mag": 1}) # always on the belt
 	weapon_slot = -1
 	ammo_carried = {"9mm": 0, "12g": 0, "308": 0, "556": 0}
 	locker_weapons.clear()
@@ -293,6 +304,7 @@ func start_new_expedition() -> void:
 	armor_changed.emit()
 	fire_held = false
 	is_aiming = false
+	aim_held = false
 	creatures_killed = 0
 	crew_lost = 0
 	in_hq = false
@@ -793,14 +805,32 @@ func hurt(amount: float, by: String) -> void:
 func active_weapon() -> Dictionary:
 	return loadout[weapon_slot] if weapon_slot >= 0 and weapon_slot < loadout.size() else {}
 
-func give_weapon(id: String, mag: int) -> bool:
-	if loadout.size() >= MAX_LOADOUT:
-		notify("พกปืนได้สูงสุด 2 กระบอก เก็บกระบอกเดิมที่ตู้ปืนก่อน", "warn")
-		return false
+## The weapon carried in the place where this one would go, or {}.
+func carried_like(id: String) -> Dictionary:
+	for w in loadout:
+		if Weapons.DEF[w["id"]]["slot"] == Weapons.DEF[id]["slot"]:
+			return w
+	return {}
+
+func guns_carried() -> int:
+	return loadout.filter(func(w): return w["id"] != "knife").size()
+
+## Takes a weapon and returns the one it replaces, or {}.
+func give_weapon(id: String, mag: int) -> Dictionary:
+	var old := carried_like(id)
+	loadout.erase(old)
 	loadout.append({"id": id, "mag": mag})
-	weapon_slot = loadout.size() - 1
-	AudioManager.play_sfx("reload")
-	return true
+	loadout.sort_custom(func(a, b): return Weapons.DEF[a["id"]]["slot"] < Weapons.DEF[b["id"]]["slot"])
+	draw_weapon(Weapons.DEF[id]["slot"])
+	return old
+
+## Long gun 0, pistol 1, knife 2; the same again puts it away.
+func draw_weapon(slot: int) -> void:
+	for i in range(loadout.size()):
+		if Weapons.DEF[loadout[i]["id"]]["slot"] == slot:
+			weapon_slot = i
+			return
+	notify("ยังไม่มี%s หยิบได้จากห้องเก็บอาวุธในศูนย์วิจัย หรือตู้ปืนในรถ" % Weapons.SLOTS[slot], "info")
 
 func add_ammo(id: String, amount: int) -> int:
 	# Returns what did not fit in the pouches.
@@ -814,7 +844,8 @@ func next_weapon() -> void:
 		notify("ยังไม่มีปืนติดตัว หยิบได้จากห้องเก็บอาวุธในศูนย์วิจัย หรือตู้ปืนท้ายรถ", "info")
 		return
 	weapon_slot = weapon_slot + 1 if weapon_slot + 1 < loadout.size() else -1
-	AudioManager.play_sfx("click")
+	if weapon_slot < 0:
+		AudioManager.play_sfx("draw_small", -10.0, 0.9)
 
 func cycle_heater() -> void:
 	heater_level = (heater_level + 1) % 4
