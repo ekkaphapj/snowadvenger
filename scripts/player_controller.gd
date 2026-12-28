@@ -15,6 +15,8 @@ var _anim_run: String = ""
 var _current_anim: String = ""
 
 var carried_root: Node3D
+var _carry_key: String = ""
+var _carry_nodes: Array[MeshInstance3D] = []
 var carried_props: Dictionary = {}
 
 # Walking & Look state
@@ -118,6 +120,44 @@ func _build_realistic_human() -> void:
 		_guns[id] = Weapons.make_model(id)
 		_guns[id].visible = false
 		body_root.add_child(_guns[id])
+
+func _show_carried() -> void:
+	# Two things in the arms and the third on the back; a tyre fills the arms by itself.
+	var key := ""
+	for c in GameState.carried:
+		key += str(c["type"]) + "|"
+	if key == _carry_key:
+		return
+	_carry_key = key
+	for n in _carry_nodes:
+		n.queue_free()
+	_carry_nodes.clear()
+	var kinds: Array = GameState.carried.map(func(c): return str(c["type"]).get_slice(":", 0))
+	kinds.sort_custom(func(a, b): return a == "tire" and b != "tire")
+	var front := 1 if "tire" in kinds else 2
+	_stack(kinds.slice(0, front), false)
+	_stack(kinds.slice(front), true)
+
+func _stack(kinds: Array, on_back: bool) -> void:
+	var top := 0.0
+	for i in range(kinds.size()):
+		var n := _carry_copy(kinds[i])
+		var box: AABB = n.transform * n.mesh.get_aabb()
+		if on_back: # flat against the shoulders
+			n.position += Vector3(-box.get_center().x, 0.02 - box.position.y, 0.45 + 0.19 - box.position.z)
+			box = n.transform * n.mesh.get_aabb()
+		if i > 0:
+			n.position.y += top - box.position.y + 0.01
+			top += box.size.y
+		else:
+			top = box.end.y
+
+func _carry_copy(kind: String) -> MeshInstance3D:
+	var n: MeshInstance3D = carried_props[kind].duplicate()
+	n.visible = true
+	carried_root.add_child(n)
+	_carry_nodes.append(n)
+	return n
 
 func _build_camera() -> void:
 	camera = Camera3D.new()
@@ -291,8 +331,7 @@ func _process(delta: float) -> void:
 			(need_headlamp or GameState.in_ruin)
 		)
 
-	for k in carried_props:
-		carried_props[k].visible = (k == GameState.carrying_type.get_slice(":", 0))
+	_show_carried()
 	_update_weapon(delta)
 
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
@@ -381,7 +420,8 @@ func _update_weapon(delta: float) -> void:
 			_pose.left = Vector3(-0.24, 1.08, -0.42)
 		if trigger and _trigger_ready and _can_fight() and not GameState.loadout.is_empty() and combat_near():
 			_trigger_ready = false
-			drop_carried()
+			while not GameState.carried.is_empty():
+				drop_carried()
 			if GameState.weapon_slot < 0:
 				GameState.weapon_slot = 0
 	if not ready:
@@ -466,13 +506,12 @@ func _find_target(eye: Vector3, fwd: Vector3, far: float) -> Creature:
 func drop_carried() -> void:
 	if GameState.carrying_type == "" or GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		return
-	var at := global_position + Vector3(-sin(yaw), 0, -cos(yaw)) * 0.7
+	var way := yaw + (GameState.carried.size() - 2) * 0.6 # side by side, not one inside the other
+	var at := global_position + Vector3(-sin(way), 0, -cos(way)) * 0.8
 	at = world_ref.resolve_people(global_position, at)
 	at.y = world_ref.get_floor_height_for_player(at)
-	world_ref.drop_item(GameState.carrying_type, GameState.carrying_label, GameState.carrying_amount, at)
-	GameState.carrying_type = ""
-	GameState.carrying_label = ""
-	GameState.carrying_amount = 0.0
+	var c: Dictionary = GameState.carried.pop_back()
+	world_ref.drop_item(c["type"], c["label"], c["amount"], at)
 	AudioManager.play_sfx("impact", -14.0)
 
 func _pick_loot(type: String, label: String, amount: float) -> bool:
@@ -484,7 +523,7 @@ func _pick_loot(type: String, label: String, amount: float) -> bool:
 		if left < int(amount):
 			AudioManager.play_sfx("reload", -4.0)
 			GameState.notify("เก็บ %s +%d" % [label, int(amount) - left], "good")
-			if left > 0 and GameState.carrying_type == "":
+			if left > 0 and not GameState.hands_full():
 				GameState.pickup_supply(type, label, left)
 			return true
 	elif kind == "weapon" and GameState.loadout.size() < GameState.MAX_LOADOUT:
@@ -775,7 +814,7 @@ func _scan_outside_interactables() -> void:
 						"kind": "wh_item",
 						"item": it,
 						"prompt": it["prompt"],
-						"sub": it["sub"]
+						"sub": it["sub"] if GameState.carried.is_empty() or it["type"] == "quickload" else "ถืออยู่ %d/%d ชิ้น%s" % [GameState.carried.size(), GameState.MAX_CARRY, "  •  เต็มมือแล้ว นำไปวางที่รถก่อน" if GameState.hands_full() else "  •  หยิบเพิ่มได้อีก"]
 					}
 
 		var cache := world_ref.get_nearest_cache_near(global_position, 6.5)

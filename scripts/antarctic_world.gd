@@ -58,6 +58,7 @@ var warehouse_interactables: Array[Dictionary] = []
 var hq: Building
 var ruins: Array[Building] = []
 var buildings: Array[Building] = []
+var furniture: Array[Dictionary] = []      # solid things in the stores and small stations: {r, node}
 var wall_boxes: Array[AABB] = []          # stores and small stations, for sight lines and bullets
 var dropped: Array[Dictionary] = []       # things put down on the way
 var _box_doors: Array[Dictionary] = []    # {aabb, open: Callable}
@@ -914,7 +915,7 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	_add_sign3d(wh, "ถังน้ำมันดีเซล (+40L)", Vector3(3.6, 2.15, -5.6), Vector3(0, 0, 0))
 	warehouse_interactables.append({
 		"id": "wh_fuel",
-		"pos": warehouse_center + Vector3(3.5, 1.2, -5.0),
+		"pos": warehouse_center + Vector3(3.5, 1.2, -4.5),
 		"prompt": "[E] หยิบถังน้ำมันดีเซล (+40 ลิตร)",
 		"sub": "นำกลับไปวางใน 'ห้องเก็บเสบียง' บนรถ Snow Cruiser",
 		"type": "fuel", "label": "ถังน้ำมันดีเซล (40L)", "amount": 40.0
@@ -984,6 +985,7 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 		"sub": "เติมน้ำมัน 260L, อาหาร 14, อะไหล่ 10, ยางอะไหล่ 2 เส้นขึ้นรถทันที",
 		"type": "quickload", "label": "ชุดเสบียงมาตรฐาน", "amount": 1.0
 	})
+	_furniture_solids(wh, wh.global_position, Vector2(6.4, 7.6), -1.0)
 	_merge_warehouse(wh)
 
 func _merge_warehouse(wh: Node3D) -> void:
@@ -1145,11 +1147,55 @@ func is_sheltered(p: Vector3) -> bool:
 			return true
 	return building_at(p, 0.4) != null
 
+func _furniture_solids(from: Node3D, c: Vector3, room: Vector2, door: float, owner_node: Node3D = null) -> void:
+	# Shelves, benches, drums and tyres in a store: measured before their meshes are merged. `c`: middle of the room.
+	for m: MeshInstance3D in from.find_children("*", "MeshInstance3D", true, false):
+		if m.mesh == null or m.has_meta("soft"):
+			continue
+		var b: AABB = m.global_transform * m.mesh.get_aabb()
+		b.position -= c
+		var mid := b.get_center()
+		if b.position.y > 1.3 or b.end.y < 0.5 or absf(mid.x) > room.x or absf(mid.z) > room.y:
+			continue # over the head, on the floor, or part of the walls
+		if maxf(b.size.x, b.size.z) > 5.0 or b.size.x * b.size.z < 0.015:
+			continue
+		if mid.x * door > room.x - 1.6 and b.position.z < 1.0 and b.end.z > -1.0:
+			continue # never in the doorway
+		var r := Rect2(b.position.x + c.x, b.position.z + c.z, b.size.x, b.size.z)
+		var i := furniture.size() - 1
+		while i >= 0: # things too close together to walk between count as one
+			if furniture[i]["node"] == owner_node and r.grow(0.6).intersects(furniture[i]["r"]):
+				r = r.merge(furniture[i]["r"])
+				furniture.remove_at(i)
+				i = furniture.size()
+			i -= 1
+		furniture.append({"r": r, "node": owner_node})
+
+func _clear_of_furniture(old_pos: Vector3, p: Vector3, radius: float) -> Vector3:
+	var hit := false
+	for i in range(3): # a corner between two things may take more than one push
+		hit = false
+		for f in furniture:
+			var r: Rect2 = f["r"].grow(radius)
+			if not r.has_point(Vector2(p.x, p.z)) or (f["node"] and not f["node"].visible):
+				continue
+			hit = true
+			var push := [p.x - r.position.x, r.end.x - p.x, p.z - r.position.y, r.end.y - p.z]
+			match push.find(push.min()):
+				0: p.x = r.position.x - 0.001
+				1: p.x = r.end.x + 0.001
+				2: p.z = r.position.y - 0.001
+				3: p.z = r.end.y + 0.001
+		if not hit:
+			return p
+	return Vector3(old_pos.x, p.y, old_pos.z) if hit else p
+
 func resolve_people(old_pos: Vector3, new_pos: Vector3, radius: float = 0.3) -> Vector3:
 	if lead_at(new_pos.x, new_pos.z) > -0.6 and lead_at(old_pos.x, old_pos.z) <= -0.6:
 		return old_pos # the edge of the open water
 	var p := resolve_warehouse_collision(old_pos, new_pos)
 	p = resolve_abandoned_stations_collision(old_pos, p)
+	p = _clear_of_furniture(old_pos, p, radius)
 	for b in buildings:
 		p = b.resolve(old_pos, p, radius)
 	return p
@@ -1344,6 +1390,9 @@ func _build_abandoned_stations() -> void:
 		root.add_child(inner)
 		Decor.dress_station(inner, door_side, half_w, half_d, abandoned_stations.size() + 1, center)
 		Scenery.merge_below(inner, [], "Inner", 60.0)
+		for prop: Node3D in [fuel_prop, food_prop, gear_prop]:
+			_furniture_solids(prop, center, Vector2(half_w - 0.5, half_d - 0.5), door_side, prop)
+		_furniture_solids(inner, center, Vector2(half_w - 0.5, half_d - 0.5), door_side)
 		for prop in [fuel_prop, food_prop, gear_prop]:
 			Scenery.merge_below(prop, [], "Props", 40.0)
 		Scenery.merge_below(root, [d_pivot, fuel_prop, food_prop, gear_prop, b_bulb, inner], "Shell")

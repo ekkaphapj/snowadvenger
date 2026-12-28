@@ -1134,7 +1134,7 @@ func _update_hud() -> void:
 	_door_btn.visible = GameState.cruiser_door_open and not GameState.mobile_controls_enabled and (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE or GameState.player_world_pos.distance_to(GameState.vehicle_pos) < 9.0)
 	_carry_banner.visible = (GameState.carrying_type != "")
 	if _carry_banner.visible:
-		_lbl_carry.text = "กำลังถือ: %s — เดินขึ้นรถไปวางที่ 'ห้องเก็บเสบียง' ท้ายรถ (G วางลงพื้น)" % GameState.carrying_label
+		_lbl_carry.text = "ถือ %d/%d: %s%s" % [GameState.carried.size(), GameState.MAX_CARRY, GameState.carrying_label, "" if GameState.mobile_controls_enabled else "  •  [G] วางลงพื้น"]
 
 	var cam_str := "มุมมองบุคคลที่ 1 (1st-Person)" if GameState.camera_view == GameState.CameraView.FIRST_PERSON else "มุมมองบุคคลที่ 3 (3rd-Person)"
 	if GameState.player_mode == GameState.PlayerMode.DRIVING:

@@ -110,7 +110,7 @@ func _layout() -> void:
 		else:
 			_zone("door", Rect2(Vector2(x, row), PILL), door[0], door[1])
 	if outside and GameState.carrying_type != "":
-		_zone("drop", Rect2(Vector2(x - step, row), PILL), "วางของ", C_BLUE)
+		_zone("drop", Rect2(Vector2(x - step, row), PILL), "วาง %d/%d" % [GameState.carried.size(), GameState.MAX_CARRY], C_BLUE)
 	elif outside and not GameState.loadout.is_empty():
 		var w := GameState.active_weapon()
 		_zone("weapon", Rect2(Vector2(x - step, row), PILL), "หยิบปืน" if w.is_empty() else str(Weapons.DEF[w["id"]]["short"]), C_BLUE if w.is_empty() else C_ORANGE)

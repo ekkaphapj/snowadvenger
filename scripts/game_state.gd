@@ -76,9 +76,12 @@ var hurt_by: String = ""
 var _hurt_recent: float = 0.0
 
 # Carried item in hands
-var carrying_type: String = ""
-var carrying_label: String = ""
-var carrying_amount: float = 0.0
+const MAX_CARRY := 3
+var carried: Array[Dictionary] = []  # what the player holds, up to MAX_CARRY of {type, label, amount}
+var carrying_type: String:           # the one picked up last; "" with empty hands
+	get: return "" if carried.is_empty() else str(carried[-1]["type"])
+var carrying_label: String:          # everything held, for the screen
+	get: return _carry_summary()
 
 # Vehicle Integrity (0..100)
 var hull_integrity: float = 100.0
@@ -224,9 +227,7 @@ func start_new_expedition() -> void:
 	spare_tires = 1
 	medkits = 1
 	flares = 2
-	carrying_type = ""
-	carrying_label = ""
-	carrying_amount = 0.0
+	carried.clear()
 	npc_driving = false
 	ui_modal = false
 
@@ -308,15 +309,27 @@ func trigger_victory() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	set_phase(Phase.VICTORY)
 
+func _carry_summary() -> String:
+	var count := {}
+	for c in carried:
+		var what: String = str(c["label"]).get_slice(" (", 0)
+		count[what] = int(count.get(what, 0)) + 1
+	var bits: Array[String] = []
+	for k in count:
+		bits.append(str(k) + (" x%d" % count[k] if count[k] > 1 else ""))
+	return ", ".join(bits)
+
+func hands_full() -> bool:
+	return carried.size() >= MAX_CARRY
+
 func pickup_supply(item_type: String, label: String, amount: float) -> bool:
-	if carrying_type != "":
-		notify("มือไม่ว่าง! กำลังถือ '%s' อยู่ — นำไปวางที่ห้องเก็บเสบียงในรถก่อน" % carrying_label, "warn")
+	if hands_full():
+		notify("ถือครบ %d ชิ้นแล้ว นำไปวางที่ห้องเก็บเสบียงในรถก่อน" % MAX_CARRY, "warn")
 		return false
-	carrying_type = item_type
-	carrying_label = label
-	carrying_amount = amount
+	carried.append({"type": item_type, "label": label, "amount": amount})
 	AudioManager.play_sfx("scavenge")
-	notify("หยิบ %s แล้ว! เดินเปิดประตูขึ้นรถ Snow Cruiser แล้ววางที่ 'ห้องเก็บเสบียง'" % label, "good")
+	var more := "หยิบเพิ่มได้อีก %d ชิ้น" % (MAX_CARRY - carried.size()) if not hands_full() else "ครบแล้ว นำไปวางที่ 'ห้องเก็บเสบียง' ในรถ"
+	notify("หยิบ %s แล้ว (%d/%d) %s" % [label, carried.size(), MAX_CARRY, more], "good")
 	return true
 
 func store_supply(type: String, amount: float) -> bool:
@@ -347,24 +360,27 @@ func store_supply(type: String, amount: float) -> bool:
 	return true
 
 func deposit_carried_supply() -> bool:
-	if carrying_type == "" or not store_supply(carrying_type, carrying_amount):
+	# Everything in hand goes into the hold; what does not fit stays in the hands.
+	var stored: Array[Dictionary] = []
+	var kept: Array[Dictionary] = []
+	for c in carried:
+		if store_supply(c["type"], c["amount"]):
+			stored.append(c)
+		else:
+			kept.append(c)
+	if stored.is_empty():
 		return false
+	carried = stored
 	var deposited := carrying_label
-	var dep_type := carrying_type
-	var dep_amt := carrying_amount
-	carrying_type = ""
-	carrying_label = ""
-	carrying_amount = 0.0
+	carried = kept
 	if NetworkManager.is_multiplayer:
 		NetworkManager.mark_local_override("supplies")
 		var pl: Dictionary = {"label": deposited}
-		match dep_type:
-			"fuel": pl["fuel"] = dep_amt
-			"food": pl["food"] = int(dep_amt)
-			"parts": pl["parts"] = int(dep_amt)
-			"tire": pl["tires"] = 1
-			"medkit": pl["medkits"] = int(dep_amt)
-			"flare": pl["flares"] = int(dep_amt)
+		var key := {"fuel": "fuel", "food": "food", "parts": "parts", "tire": "tires", "medkit": "medkits", "flare": "flares"}
+		for c in stored:
+			if key.has(c["type"]):
+				var k: String = key[c["type"]]
+				pl[k] = pl.get(k, 0) + (float(c["amount"]) if k == "fuel" else int(c["amount"]))
 		NetworkManager.send_action("add_supplies", pl)
 	interior_action_performed.emit("deposit")
 	notify("จัดเก็บ %s เข้าห้องเก็บเสบียงของรถเรียบร้อย!" % deposited, "good")

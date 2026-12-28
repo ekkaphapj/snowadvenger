@@ -664,6 +664,11 @@ func _fight(delta: float) -> bool:
 func drop_load_here() -> void:
 	# Keep it for later: the loot goes back on the list where it was found.
 	for l in _sack:
+		if not l.has("node"): # from our own stores
+			var kind: PackedStringArray = str(l["type"]).split(":")
+			if kind[0] == "weapon":
+				GameState.armory[kind[1]] += 1
+			continue
 		l["taken"] = false
 		l["claimed"] = false
 		l["node"].visible = true
@@ -940,23 +945,27 @@ func _guard(delta: float) -> void:
 		_turn(cruiser.heading_rad + PI * 0.5 + sin(Time.get_ticks_msec() * 0.00035) * 1.1, delta * 1.5)
 
 func _load(delta: float) -> void:
-	# Warehouse -> cruiser hold, one load at a time.
-	if carrying.is_empty():
-		if aboard:
-			_go_out(delta, true)
-			return
-		if _job.is_empty():
-			_job = mgr.next_warehouse_load()
-			if _job.is_empty():
-				say("loaded")
-				order = "follow"
-				return
-		if go(_job["pos"], true, delta, 0.9):
-			face(_job["pos"], 1.0)
-			pick_up(_job["type"], _job["amount"], _job["label"])
-			_job = {}
-	else:
+	# Warehouse -> cruiser hold, up to three things at a time.
+	if _sack.size() >= GameState.MAX_CARRY or (aboard and not _sack.is_empty()):
 		_bring_home(delta)
+		return
+	if aboard:
+		_go_out(delta, true)
+		return
+	if _job.is_empty():
+		_job = mgr.next_warehouse_load(_sack)
+		if _job.is_empty():
+			if not _sack.is_empty():
+				_bring_home(delta)
+				return
+			say("loaded")
+			order = "follow"
+			return
+	if go(_job["pos"], true, delta, 0.9):
+		face(_job["pos"], 1.0)
+		pick_up(_job["type"], _job["amount"], _job["label"])
+		_sack.append({"type": _job["type"], "amount": _job["amount"], "label": _job["label"]})
+		_job = {}
 
 func _bring_home(delta: float) -> void:
 	if not aboard:

@@ -318,7 +318,7 @@ func clear_walk(a: Vector3, b: Vector3) -> bool:
 func _hut_at(p: Vector3) -> Dictionary:
 	# Warehouse and small stations: one room, one door.
 	if world.is_point_inside_warehouse(p):
-		return {"c": world.warehouse_center, "side": -1.0, "hw": world.warehouse_half.x}
+		return {"c": world.warehouse_center, "side": -1.0, "hw": world.warehouse_half.x, "aisle": world.warehouse_center + Vector3(1.4, 0, 0)}
 	for st in world.abandoned_stations:
 		if world.is_point_inside_abandoned_station(p, st):
 			return {"c": st["center"], "side": st["door_side"], "hw": st["half_w"]}
@@ -369,6 +369,8 @@ func plan(from: Vector3, to: Vector3) -> PackedVector3Array:
 		cur = a.global_position + a.gate_out
 	elif not ha.is_empty():
 		var door: Vector3 = ha["c"] + Vector3(float(ha["side"]) * float(ha["hw"]), 0, 0)
+		if ha.has("aisle") and from.x > ha["aisle"].x - 3.5:
+			out.append(ha["aisle"])
 		out.append(door - Vector3(float(ha["side"]) * 1.2, 0, 0))
 		cur = door + Vector3(float(ha["side"]) * 1.4, 0, 0)
 		out.append(cur)
@@ -381,6 +383,8 @@ func plan(from: Vector3, to: Vector3) -> PackedVector3Array:
 		var door: Vector3 = hb["c"] + Vector3(float(hb["side"]) * float(hb["hw"]), 0, 0)
 		entry = door + Vector3(float(hb["side"]) * 1.4, 0, 0)
 		tail = PackedVector3Array([door - Vector3(float(hb["side"]) * 1.2, 0, 0), to])
+		if hb.has("aisle"):
+			tail.insert(1, hb["aisle"])
 	out.append_array(_around(cur, entry))
 	out.append_array(tail)
 	return out
@@ -437,15 +441,19 @@ func open_cabin_doors(p: Vector3, to: Vector3) -> void:
 			d["open"] = true
 
 # ------------------------------------------------------------------ jobs
-func next_warehouse_load() -> Dictionary:
+func next_warehouse_load(held: Array = []) -> Dictionary:
+	# `held`: what the asker already has in the arms.
 	var gs := GameState
+	var have := {}
+	for l in held:
+		have[l["type"]] = float(have.get(l["type"], 0.0)) + float(l["amount"])
 	if gs.get_current_weight_kg() > gs.MAX_CARGO_KG - 160.0:
 		return {}
 	var want := ""
-	if gs.food < 14: want = "food"
-	elif gs.fuel + gs.reserve_fuel < 255.0: want = "fuel"
-	elif gs.medkits < 3: want = "medkit"
-	elif gs.spare_parts < 8: want = "parts"
+	if gs.food + have.get("food", 0.0) < 14: want = "food"
+	elif gs.fuel + gs.reserve_fuel + have.get("fuel", 0.0) < 255.0: want = "fuel"
+	elif gs.medkits + have.get("medkit", 0.0) < 3: want = "medkit"
+	elif gs.spare_parts + have.get("parts", 0.0) < 8: want = "parts"
 	if want != "":
 		for it in world.warehouse_interactables:
 			if it["type"] == want:
@@ -453,11 +461,11 @@ func next_warehouse_load() -> Dictionary:
 	# Then guns and ammunition from the armoury.
 	var at := world.hq.global_position + Vector3(-2.4, 0.3, 6.6)
 	for id in ["rifle", "shotgun"]:
-		if gs.armory[id] > 0 and not gs.locker_weapons.any(func(w): return w["id"] == id) and not team().any(func(m): return m.weapon.get("id", "") == id):
+		if gs.armory[id] > 0 and not have.has("weapon:" + id) and not gs.locker_weapons.any(func(w): return w["id"] == id) and not team().any(func(m): return m.weapon.get("id", "") == id):
 			gs.armory[id] -= 1
 			return {"type": "weapon:" + id, "label": Weapons.DEF[id]["name"], "amount": 1.0, "pos": at}
 	for a in ["308", "12g"]:
-		if int(gs.locker_ammo.get(a, 0)) < int(Weapons.AMMO[a]["box"]) * 2:
+		if int(gs.locker_ammo.get(a, 0)) + int(have.get("ammo:" + a, 0.0)) < int(Weapons.AMMO[a]["box"]) * 2:
 			return {"type": "ammo:" + a, "label": Weapons.AMMO[a]["name"], "amount": float(Weapons.AMMO[a]["box"]) * 2.0, "pos": at}
 	return {}
 
