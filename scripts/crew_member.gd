@@ -84,7 +84,7 @@ func row(i: int) -> Array:
 	var p := position if aboard else global_position
 	var bits := (1 if recruited else 0) + (2 if aboard else 0) + (4 if armored else 0) + (8 if not carrying.is_empty() else 0) + (16 if _model.rotation.x < -0.8 and alive else 0) + (32 if alive else 0) + (64 if _target else 0)
 	return [i, bits, snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01), snappedf(yaw, 0.01), maxi(0, MOVES.find(_anim)), snappedf(_ap.speed_scale, 0.01),
-		snappedf(_model.position.y, 0.01), snappedf(_model.position.z, 0.01), maxi(0, GUNS.find(str(weapon.get("id", "")))), int(health), int(warmth), int(hunger), int(stamina), maxi(0, ORDERS.find(order))]
+		snappedf(_model.position.y, 0.01), snappedf(_model.position.z, 0.01), maxi(0, GUNS.find(str(weapon.get("id", "")))), int(health), int(warmth), int(hunger), int(stamina), maxi(0, ORDERS.find(order)), int(suit_power)]
 
 func follow_row(from: String, r: Array, ts: float) -> void:
 	var bits := int(r[1])
@@ -123,6 +123,8 @@ func follow_row(from: String, r: Array, ts: float) -> void:
 	hunger = r[13]
 	stamina = r[14]
 	order = ORDERS[int(r[15])]
+	if r.size() > 16:
+		suit_power = r[16]
 	if bits & 32 == 0:
 		if alive:
 			alive = false
@@ -273,6 +275,8 @@ func reset() -> void:
 
 # ------------------------------------------------------------------ looks
 func _dress() -> void:
+	if armored and Engine.get_process_frames() % 30 == 0:
+		Armor.show_power(_model, suit_power)
 	if _suit == null:
 		return
 	var out := aboard or armored or not world.hq.covers(global_position, 0.2)

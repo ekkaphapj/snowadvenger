@@ -235,6 +235,11 @@ func show_suits() -> void:
 	var free := GameState.suits_free()
 	for i in range(suits.size()):
 		suits[i].visible = i < free
+	_show_charge()
+
+func _show_charge() -> void:
+	for i in range(mini(suits.size(), GameState.rack_power.size())):
+		(suits[i].material_override as ShaderMaterial).set_shader_parameter("charge", GameState.rack_power[i] * 0.01)
 
 func floor_y(deck: int) -> float:
 	return Vehicles.F if kind == "rover" else (DECK1_Y if deck == 1 else DECK2_Y)
@@ -1091,6 +1096,8 @@ func _process(delta: float) -> void:
 			}
 
 	_turn_wheel()
+	if _interior_root.visible and Engine.get_process_frames() % 20 == 0:
+		_show_charge()
 	_update_camera(delta)
 	GameState.vehicle_pos = global_position
 	GameState.vehicle_heading_rad = heading_rad

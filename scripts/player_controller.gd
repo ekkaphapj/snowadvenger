@@ -97,7 +97,7 @@ func rebuild_look() -> void:
 		_paint_arms()
 
 func _paint_arms() -> void:
-	view.paint(Color(0.26, 0.29, 0.33) if GameState.armor == 1 else Looks.SUIT_COLORS[NetworkManager.look["suit"]])
+	view.paint(Color(0.155, 0.168, 0.185) if GameState.armor == 1 else Looks.SUIT_COLORS[NetworkManager.look["suit"]])
 
 # Where a weapon hangs while it is not in the hands: bone, way the barrel points, way the sights point, grip.
 const SLING := [
@@ -903,6 +903,8 @@ func _get_walk_input() -> Vector2:
 	return v
 
 func _update_human_animation(moving: bool, sprinting: bool) -> void:
+	if GameState.armor == 1 and Engine.get_process_frames() % 20 == 0:
+		Armor.show_power(human_model, GameState.armor_power)
 	if not anim_player:
 		return
 	var target := _anim_idle
