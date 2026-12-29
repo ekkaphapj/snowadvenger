@@ -96,6 +96,9 @@ static func reply(m: CrewMember, raw: String) -> String:
 	var has := func(words: Array) -> bool:
 		return words.any(func(w): return w in t)
 	if t == "": return "อยู่ ๆ ก็เงียบไป คิดอะไรอยู่เหรอ{q}"
+	if m.recruited and has.call(["แผงควบคุม", "ห้องควบคุม", "เรดาร์", "เรด้า", "ปืนรถ", "ป้อมปืน", "เฝ้ารถ", "ดูแลรถ"]):
+		m.mgr.give_order(m, "operate", "-")
+		return CrewData.LINES["operate"].pick_random()
 	if has.call(["ช่วยด้วย", "ทำไง", "ทำอะไรดี", "ควร", "แนะนำ", "ยังไงดี"]): return advice(m)
 	if has.call(["ข้างหน้า", "ไปไหน", "ที่ไหน", "แวะ", "ทาง", "ไกล"]): return about_ahead(m)
 	if has.call(["ขอบคุณ", "ขอบใจ", "thank"]):

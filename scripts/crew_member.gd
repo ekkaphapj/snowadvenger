@@ -372,12 +372,12 @@ func activity() -> String:
 	match order:
 		"wait": return "รออยู่"
 		"return": return "กำลังกลับไปที่รถ"
-		"guard": return "ซ่อมรถ" if task == "repair" else "ดูแลรถ"
+		"guard": return "ซ่อมรถ" if task == "repair" else "นั่งแผงควบคุม"
 		"load": return "ขนเสบียงขึ้นรถ"
 		"scavenge": return "ค้นหาเสบียง"
 		"drive": return "ขับรถ"
 		"dine": return "นั่งรอที่โต๊ะกินข้าว"
-		"operate": return "ซ่อมรถ" if task == "repair" else "ดูแลห้องควบคุม"
+		"operate": return "ซ่อมรถ" if task == "repair" else ("นั่งแผงควบคุม" if aboard else "กำลังไปที่แผงควบคุม")
 	if task == "repair": return "ซ่อมรถ"
 	if task == "cook": return "ทำอาหาร"
 	if aboard:
@@ -799,8 +799,9 @@ func _fight(delta: float) -> bool:
 		_target = null
 		return false
 	if aboard:
-		# The guard goes out to defend the cruiser; everybody else stays behind steel walls.
-		if order == "guard" and _target.state == "raid" and warmth > 25.0 and mgr.can_arm():
+		# Whoever is at the desk fires the gun on the roof (see Turret). Only with that empty does the guard
+		# go out, and never against the horrors.
+		if order in ["guard", "operate"] and cruiser.turret and not cruiser.turret.loaded() and not _target is Horror and _target.state == "raid" and warmth > 25.0 and mgr.can_arm():
 			leave(delta)
 			return true
 		_target = null
@@ -1218,16 +1219,14 @@ func _operate(delta: float) -> void:
 		elif gs.fuel < 60.0 and mgr.may_say(self, "no_reserve", 150.0):
 			say("no_reserve")
 	var c: Dictionary = cruiser.control.fresh_contact()
-	if not c.is_empty() and cruiser.control.radar:
+	if not c.is_empty():
 		var out := gs.player_mode == gs.PlayerMode.ON_FOOT_OUTSIDE
 		var at: Vector3 = c["c"].global_position
 		var away := at.distance_to(mgr.player.global_position)
 		if out and away < 90.0:
-			say("radar_out", {"what": c["name"], "dir": mgr._dir_word(at), "far": "%.0f" % away})
+			say("radar_out" if cruiser.control.radar else "camera_out", {"what": c["name"], "dir": mgr._dir_word(at), "far": "%.0f" % away})
 		else:
-			say("radar", {"cam": c["dir"], "what": c["name"], "far": "%.0f" % c["far"]})
-	elif not c.is_empty():
-		say("camera", {"cam": c["dir"], "what": c["name"], "far": "%.0f" % c["far"]})
+			say("radar" if cruiser.control.radar else "camera", {"cam": c["dir"], "what": c["name"], "far": "%.0f" % c["far"]})
 
 func _wait(delta: float) -> void:
 	if aboard:

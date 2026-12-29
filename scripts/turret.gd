@@ -74,7 +74,12 @@ func friend_name() -> String:
 			return str(p.get("name", "เพื่อน"))
 	return ""
 
-func friend_aims(from: String, y: float, p: float) -> void:
+func friend_aims(from: String, y: float, p: float, companion: bool = false) -> void:
+	if companion: # a friend's companion: any player may take over
+		if not GameState.gunning:
+			aim_yaw = y
+			aim_pitch = p
+		return
 	_friend = from
 	_friend_at = Time.get_ticks_msec()
 	aim_yaw = y
@@ -204,6 +209,10 @@ func gunner() -> CrewMember:
 	var op := cruiser.control.operator() if cruiser.control else null
 	return op if op and not op.puppet and op.position.distance_to(cruiser.plan["console"]) < 0.5 else null
 
+## Is there something to fire, and may the operator use it?
+func loaded() -> bool:
+	return auto_on and int(GameState.rounds.get("mg", 0)) + int(GameState.rounds.get("shell", 0)) > 0
+
 func _auto(delta: float) -> void:
 	_look_in -= delta
 	if _look_in <= 0.0:
@@ -232,6 +241,10 @@ func _auto(delta: float) -> void:
 	var p := asin(clampf(l.y, -1.0, 1.0))
 	aim_yaw = wrapf(rotate_toward(aim_yaw, y, delta * 2.6), -PI, PI)
 	aim_pitch = clampf(move_toward(aim_pitch, p, delta * 1.8), LOW, HIGH)
+	_tell_in -= delta
+	if _tell_in <= 0.0:
+		_tell_in = 0.25
+		NetworkManager.tell({"e": "gun", "y": snappedf(aim_yaw, 0.01), "p": snappedf(aim_pitch, 0.01), "n": 1})
 	if absf(angle_difference(aim_yaw, y)) > 0.05 or absf(aim_pitch - p) > 0.05:
 		return
 	if _in_the_way(from, want, from.distance_to(_mark.centre())):

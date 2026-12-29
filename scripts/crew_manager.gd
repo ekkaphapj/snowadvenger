@@ -308,8 +308,8 @@ func _on_player_mode(mode: int) -> void:
 	_was_outside = outside
 
 func _man_the_console() -> void:
-	# Someone who is good with engines goes to the control room without being asked.
-	var t := team().filter(func(m): return m.order == "follow" and m._need == "" and m.task == "" and (cruiser.kind == "rover" or int(m.data["levels"][CrewData.FIX]) >= 4) and not _own_choice.has(m))
+	# Whoever is best with engines goes to the control desk without being asked.
+	var t := team().filter(func(m): return m.order == "follow" and m._need == "" and m.task == "" and m.escort == CrewMember.STAYS and not _own_choice.has(m))
 	if t.is_empty() or team().any(func(m): return m.order in ["operate", "guard"]):
 		return
 	t.sort_custom(func(a, b): return a.data["levels"][CrewData.FIX] > b.data["levels"][CrewData.FIX])
@@ -318,13 +318,15 @@ func _man_the_console() -> void:
 
 func _all_out() -> void:
 	# Everybody waits aboard, except those who were told to come along.
+	if away_from_base():
+		_man_the_console()
 	var t := team()
 	for m in t:
 		if m.order == "operate" and m.escort != CrewMember.STAYS:
 			m.order = "follow"
 	if away_from_base() and not _told_guard and not t.is_empty() and t.all(func(m): return m.order == "follow" and m.escort != CrewMember.STAYS):
 		_told_guard = true
-		GameState.notify("ทุกคนลงไปด้วย ไม่มีใครเฝ้ารถ (กดทีม แล้วเลือก \"อยู่ดูแลรถ\" ได้)", "info")
+		GameState.notify("ทุกคนลงไปด้วย ไม่มีใครเฝ้ารถ (กดทีม แล้วเลือก \"นั่งแผงควบคุม\" ได้)", "info")
 
 var _told_guard: bool = false
 
@@ -578,6 +580,11 @@ func wants_repair(m: CrewMember) -> bool:
 		return false
 	if minf(minf(gs.engine_integrity, gs.hull_integrity), gs.tire_integrity) > (78.0 if m.order == "operate" else (68.0 if float(m.data["fix"]) > 1.2 else 50.0)):
 		return false
+	if m.order in ["operate", "guard"]: # the desk stays manned while somebody else has time
+		for o in team():
+			if o != m and o.aboard and o.order == "follow" and o._need == "" and o.task == "" and o.stamina > 30.0 and o.carrying.is_empty():
+				m = o
+				break
 	m.task = "repair"
 	m._job = {}
 	m.say("repair")
@@ -992,8 +999,10 @@ func give_order(m: CrewMember, o: String, words: String = "") -> void:
 		m.drop_load_here()
 	m._job = {}
 	m.task = ""
+	if o == "operate":
+		_relieve(m)
 	if o == "repair" or o == "cook":
-		if m.order != "guard": # whoever looks after the truck goes on doing so afterwards
+		if not m.order in ["guard", "operate"]: # whoever looks after the truck goes on doing so afterwards
 			m.order = "follow"
 		if o == "repair":
 			if minf(minf(GameState.engine_integrity, GameState.hull_integrity), GameState.tire_integrity) > 97.0:
@@ -1004,7 +1013,7 @@ func give_order(m: CrewMember, o: String, words: String = "") -> void:
 				return
 		m.task = o
 	elif o == "rest":
-		if m.order != "guard":
+		if not m.order in ["guard", "operate"]:
 			m.order = "follow"
 		m._need = "sleep"
 		m._timer = INF
@@ -1014,7 +1023,29 @@ func give_order(m: CrewMember, o: String, words: String = "") -> void:
 		m.order = o
 		if o == "scavenge":
 			found_something = false
-	m.say(words if words != "" else o)
+	if words != "-": # "-": the answer is given elsewhere
+		m.say(words if words != "" else o)
+
+## One chair, one operator: whoever had it gets up, and a sleeper is woken.
+func _relieve(m: CrewMember) -> void:
+	for o in team():
+		if o != m and o.order in ["operate", "guard"]:
+			o.order = "follow"
+			o._stand_up()
+			_own_choice[o] = true
+	if m._need == "sleep" and m.stamina > 25.0:
+		m._need = ""
+		if m.aboard and m._model.rotation.x != 0.0:
+			m._stand_up()
+			m.lp = cruiser.plan["beside_bed"]
+			m.position = m.lp
+			m._path.clear()
+	var friend := NetworkManager.friend_near(cruiser.plan["console"])
+	if GameState.at_desk or friend != "":
+		GameState.notify("%sนั่งแผงควบคุมอยู่ พอลุกแล้ว %s จะเข้าไปนั่งแทน" % ["คุณ" if GameState.at_desk else friend + " ", m.data["name"]], "info")
+
+func desk_words() -> String:
+	return "ดูเรดาร์ วิทยุ ยิงปืนรถ" if cruiser.kind == "rover" else "ดูกล้อง วิทยุ ยิงปืนรถ"
 
 func order_menu(m: CrewMember) -> void:
 	_hold(m, 1.0)
@@ -1022,6 +1053,16 @@ func order_menu(m: CrewMember) -> void:
 	var inside := gs.player_mode != gs.PlayerMode.ON_FOOT_OUTSIDE
 	var opt: Array = []
 	var beside: bool = not m.aboard and m.global_position.distance_to(player.global_position) < 12.0
+	var on_duty: bool = m.order in ["operate", "guard"]
+	if on_duty:
+		opt.append(["ปืนรถ: %s" % ("ให้หยุดยิงเอง" if cruiser.turret.auto_on else "ให้ยิงคุ้มกันเอง"), func():
+			cruiser.turret.auto_on = not cruiser.turret.auto_on
+			m.speak("ได้{p} เห็นตัวไหนเข้ามาจะยิงทันที" if cruiser.turret.auto_on else "ได้{p} จะไม่ยิงจนกว่าจะสั่ง")])
+		opt.append(["ลุกจากแผงควบคุม มาพัก", func():
+			give_order(m, "follow", "stay_in")
+			_own_choice[m] = true])
+	else:
+		opt.append([("ไปนั่งแผงควบคุม" if m.aboard else "ขึ้นรถไปนั่งแผงควบคุม") + " (%s)" % desk_words(), func(): give_order(m, "operate")])
 	if inside or beside:
 		opt.append(["ไปกับฉัน คอยคุ้มกัน" + (" (ตอนนี้)" if m.escort == CrewMember.ALWAYS else ""), func(): take_along(m)])
 	else:
@@ -1032,7 +1073,6 @@ func order_menu(m: CrewMember) -> void:
 			give_order(m, "follow", "stay_in")])
 	elif not inside and not m.aboard:
 		opt.append(["กลับไปรอในรถ", func(): send_back(m)])
-	opt.append([("อยู่ดูแลรถ" if inside or m.aboard else "กลับไปดูแลรถ") + (" (ตอนนี้)" if m.order == "guard" else ""), func(): give_order(m, "guard")])
 	if not inside:
 		if not m.aboard:
 			opt.append(["รอตรงนี้", func(): give_order(m, "wait")])
@@ -1044,7 +1084,7 @@ func order_menu(m: CrewMember) -> void:
 		opt.append(["ไปนอนพัก", func(): give_order(m, "rest")])
 		if m.aboard and (m.armored or gs.suits_free() > 0):
 			opt.append(["ถอดชุดเกราะไปชาร์จ (แบต %d%%)" % int(m.suit_power) if m.armored else "ใส่ชุดเกราะ (ว่าง %d ชุด)" % gs.suits_free(), func(): suit_up(m, not m.armored)])
-	if not inside and m.aboard and cruiser.kind == "rover":
+	if not inside and m.aboard and on_duty:
 		opt.push_front(["วิทยุถาม: รอบตัวฉันมีอะไรบ้าง", func(): Radio.ask_radar(self, m)])
 	opt.append(["ไปนั่งรอที่โต๊ะกินข้าว", func(): give_order(m, "dine")])
 	if inside and m.order == "dine":
@@ -1151,6 +1191,9 @@ func team_menu() -> void:
 	for m in t:
 		txt.append("%s (%s): %s" % [m.data["name"], CrewData.best_at(m.data), _status(m)])
 		opt.append(["สั่งงาน " + str(m.data["name"]), func(): order_menu(m)])
+	if not t.any(func(m): return m.order in ["operate", "guard"]):
+		for m in t:
+			opt.append(["ให้ %s ไปนั่งแผงควบคุมรถ" % m.data["name"], func(): give_order(m, "operate")])
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		for m in t:
 			if m.order != "follow" or m.aboard or m.global_position.distance_to(player.global_position) > 20.0:

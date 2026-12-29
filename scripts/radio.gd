@@ -75,7 +75,8 @@ static func call_friends(txt: String) -> void:
 ## Asked over the radio from outside: what does the radar show around the player?
 static func ask_radar(crew: CrewManager, m: CrewMember) -> void:
 	var p := crew.player.global_position
-	var near := crew.wildlife.alive().filter(func(c): return c.kind != "mammoth" and c.global_position.distance_to(p) < 120.0)
+	var far_seen: float = 1000.0 if crew.cruiser.kind == "rover" else 90.0 # cameras do not reach as far as the radar
+	var near := crew.wildlife.alive().filter(func(c): return c.kind != "mammoth" and c.global_position.distance_to(p) < 120.0 and c.global_position.distance_to(crew.cruiser.global_position) < far_seen)
 	if near.is_empty():
 		m.speak("รอบตัวคุณไม่มีอะไรเลย{p} ปลอดภัย")
 		return

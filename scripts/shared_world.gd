@@ -190,7 +190,7 @@ func _event(from: String, d: Dictionary) -> void:
 				GameState.rounds["mg"] = maxi(0, int(GameState.rounds["mg"]) + int(d.get("mg", 0)))
 				GameState.rounds["shell"] = maxi(0, int(GameState.rounds["shell"]) + int(d.get("shell", 0)))
 		"gun":
-			crew.cruiser.turret.friend_aims(from, float(d["y"]), float(d["p"]))
+			crew.cruiser.turret.friend_aims(from, float(d["y"]), float(d["p"]), d.has("n"))
 		"alarm":
 			if not following:
 				Missions.I.sound_alarm(friend(from))
