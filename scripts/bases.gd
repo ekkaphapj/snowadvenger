@@ -108,9 +108,9 @@ static func _rack(b: Building, m: Dictionary, p: Vector3, face: float, guns: Arr
 	g.position = p
 	g.rotation_degrees.y = face
 	b.add_child(g)
-	b.box(g, Vector3(2.6, 1.7, 0.08), Vector3(0, 1.35, -0.06), m["paper"])
+	b.box(g, Vector3(2.6, 1.7, 0.08), Vector3(0, 1.35, -0.06), m["paper"] if m.has("frost") else Decor.mat("birch"))
 	for y in [0.75, 1.95]:
-		b.box(g, Vector3(2.6, 0.06, 0.2), Vector3(0, y, 0.04), m["wood"])
+		b.box(g, Vector3(2.6, 0.06, 0.2), Vector3(0, y, 0.04), m["wood"] if m.has("frost") else Decor.mat("dark"))
 	Scenery.merge_below(g)
 	for i in range(guns.size()):
 		var w := _gun(guns[i])
@@ -130,6 +130,11 @@ static func _band(b: Building, half: Vector2, y: float, h: float, mat: Material)
 static func _window(b: Building, m: Dictionary, axis: int, at: float, c: float, y: float, out: float, w: float = 1.5, h: float = 1.15) -> void:
 	# Lit glass outside, frosted pane inside.
 	for side in [out, -out]:
+		if side != out and not m.has("frost"):
+			var at_in: float = at + side * (Building.WALL * 0.5 + 0.047)
+			var plain: bool = y > 4.0 and ((axis == 1 and at > 0.0 and c > 0.0) or (axis == 0 and at > 0.0 and c > -4.0 and c != 2.5)) # the bedrooms have frames of their own
+			Station.window(b, Vector3(c, y, at_in) if axis == 0 else Vector3(at_in, y, c), Vector3(0, 0, side) if axis == 0 else Vector3(side, 0, 0), w, h, not plain)
+			continue
 		var par: Node3D = b.shell if side == out else b.interior
 		var off: float = at + side * (Building.WALL * 0.5 + 0.02)
 		b.box(par, Vector3(w + 0.16, h + 0.16, 0.06) if axis == 0 else Vector3(0.06, h + 0.16, w + 0.16), Vector3(c, y, off) if axis == 0 else Vector3(off, y, c), m["dark"])
@@ -174,7 +179,7 @@ static func materials(world: AntarcticWorld, ruined: bool, o: Vector3) -> Dictio
 			m[k].set_shader_parameter("station", true)
 		m["white"] = _std(Color(0.88, 0.89, 0.88), "", 1, 0.5)
 		m["lamp"] = _glow(Color(1.0, 0.96, 0.88), 1.8)
-		m["frost"] = _glow(Color(0.62, 0.76, 0.90), 0.35)
+		m["steel"] = Decor.mat("steel")
 	return m
 
 # ------------------------------------------------------------------ research centre, two storeys
@@ -189,6 +194,7 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 	var u := 3.7
 	var h := 3.16
 	b.outer = Rect2(-10, -12, 20, 24)
+	b.storeys = u
 	var hole := Rect2(-9.9, 3.0, 2.3, 6.0)
 	b.floor_slab(Rect2(-10, -12, 20, 24), g, m["floor"], [], 0.4)
 	b.floor_slab(Rect2(-10, -12, 20, 24), u, m["wood"], [hole], 0.24)
@@ -264,29 +270,32 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 		{"rect": Rect2(-4, c, 7, 10.5), "y": u, "name": "ศูนย์วิจัย Alpha • ห้องนอนหญิง"},
 	])
 	# the corridors and bedrooms upstairs have vinyl on the floor, like downstairs
-	for q: Rect2 in [Rect2(-9.86, -1.4, 19.72, 2.8), Rect2(-7.5, 1.4, 3.4, 10.45), Rect2(-9.86, 1.4, 2.36, 1.55), Rect2(-9.86, 9.05, 2.36, 2.8), Rect2(-3.9, 1.6, 6.8, 10.25), Rect2(3.1, 1.6, 6.76, 10.25)]:
+	for q: Rect2 in [Rect2(-9.86, -1.4, 19.72, 2.8), Rect2(-7.5, 1.4, 3.4, 10.45), Rect2(-9.86, 1.4, 2.36, 1.55), Rect2(-9.86, 9.05, 2.36, 2.8), Rect2(-3.9, 1.6, 6.8, 10.25), Rect2(3.1, 1.6, 6.76, 10.25), Rect2(-9.86, -11.85, 19.72, 10.25)]:
 		b.box(b.interior, Vector3(q.size.x, 0.006, q.size.y), Vector3(q.get_center().x, u + 0.001, q.get_center().y), m["floor"])
 
 	# dining hall: two long tables, serving counter, stove
 	for tz in [-5.0, -8.4]:
-		b.box(b.interior, Vector3(4.6, 0.07, 1.0), Vector3(5.0, g + 0.75, tz), m["wood"])
-		b.solid(Vector3(4.6, 0.9, 1.0), Vector3(5.0, g + 0.45, tz))
-		for lx in [-2.0, 2.0]:
-			b.box(b.interior, Vector3(0.1, 0.72, 0.8), Vector3(5.0 + lx, g + 0.36, tz), m["steel"])
+		Station.table(b, Vector3(5.0, g, tz), 4.6, 1.0)
+		for lx in [-1.25, 1.25]:
+			Station.pendant(b, Vector3(5.0 + lx, g + 1.92, tz), "orange")
 		for i in range(4):
 			var cx := 3.3 + i * 1.13
 			Decor.chair(b.interior, Vector3(cx, g, tz - 0.70), 0.0, ["ember", "fjord"][i % 2])
 			Decor.chair(b.interior, Vector3(cx, g, tz + 0.70), 180.0, ["fjord", "ember"][i % 2])
-	b.box(b.interior, Vector3(7.0, 0.95, 0.7), Vector3(5.6, g + 0.48, -11.2), m["steel"], true)
-	b.box(b.interior, Vector3(7.0, 0.05, 0.8), Vector3(5.6, g + 0.98, -11.2), m["white"])
+	Station.cupboards(b, Vector3(5.6, g, -11.2), 0.0, 7.0, 0.98, 0.72, "steel", "birch")
+	Decor.gear(b.interior, "coffee", Vector3(2.45, g + 1.0, -11.30), Vector3.ZERO)
+	Decor.gear(b.interior, "kettle", Vector3(2.92, g + 1.0, -11.12), Vector3(0, 35, 0), {"seat": "ember"})
+	Station.pennants(b, Vector3(0.15, g + 2.92, -2.9), Vector3(9.8, g + 2.92, -10.2), 24)
+	Station.skis(b, Vector3(0.13, g + 1.02, -9.25), 90.0, "ember", 0.0)
+	Station.skis(b, Vector3(0.13, g + 1.02, -9.95), 90.0, "fjord", 0.0)
 	for i in range(5):
-		b.cyl(b.interior, 0.17, 0.2 + 0.05 * (i % 3), Vector3(3.0 + i * 1.2, g + 1.12, -11.25), m["dark"])
+		b.cyl(b.interior, 0.17, 0.2 + 0.05 * (i % 3), Vector3(3.5 + i * 1.1, g + 1.12, -11.25), Decor.mat(["steel", "ember", "dark"][i % 3]))
 	b.prop(b.interior, "boombox", Vector3(8.6, g + 1.0, -11.2), 20.0)
 	b.prop(b.interior, "modern_wooden_cabinet", Vector3(0.45, g, -9.6), 90.0, 0.9)
 	b.solid(Vector3(0.6, 1.0, 1.8), Vector3(0.45, g + 0.5, -9.6))
 	for x in [3.0, 7.0]:
 		for z in [-4.5, -8.6]:
-			_ceiling_light(b, m, Vector3(x, g + h - 0.05, z))
+			Station.ceiling_light(b, Vector3(x, g + h - 0.05, z))
 	b.stations.append({"id": "canteen", "pos": Vector3(5.2, g, -10.4), "r": 2.0})
 	for tz in [-5.0, -8.4]: # every chair has a plate in front of it
 		for i in range(4):
@@ -295,46 +304,45 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 				b.stations.append({"id": "seat", "kind": "sit", "pos": Vector3(cx, g, tz + s * 1.25), "r": 1.05, "place": Vector3(cx, g, tz + s * 0.65), "yaw": 180.0 if s > 0.0 else 0.0})
 
 	# food and equipment store
-	_shelf(b, m, Vector3(-4.6, g, -7.0), false, 8.0, 3)
-	_shelf(b, m, Vector3(-0.42, g, -7.6), false, 6.6, 9)
-	b.prop(b.interior, "barrel_03", Vector3(-2.9, g, -11.2), 10.0, 1.2)
-	b.prop(b.interior, "barrel_03", Vector3(-2.0, g, -11.2), 80.0, 1.2)
-	b.solid(Vector3(1.9, 1.1, 0.9), Vector3(-2.45, g + 0.5, -11.2))
-	_ceiling_light(b, m, Vector3(-2.5, g + h - 0.05, -6.5), false)
+	Station.rack(b, Vector3(-4.6, g, -7.0), 90.0, 8.0, 3)
+	Station.rack(b, Vector3(-0.42, g, -7.6), -90.0, 6.6, 9)
+	Station.climbing(b, Vector3(-0.12, g + 1.75, -3.1), -90.0)
+	Station.pulk(b, Vector3(-3.95, g, -11.05), 90.0)
+	b.prop(b.interior, "barrel_03", Vector3(-1.9, g, -11.35), 10.0, 1.2)
+	b.prop(b.interior, "barrel_03", Vector3(-1.1, g, -11.35), 80.0, 1.2)
+	b.solid(Vector3(1.75, 1.1, 0.9), Vector3(-1.5, g + 0.5, -11.35))
+	Station.ceiling_light(b, Vector3(-2.5, g + h - 0.05, -6.5), false)
 	b.stations.append({"id": "supply", "pos": Vector3(-2.5, g, -8.0), "r": 2.2})
 
 	# medical room
-	_bed(b, m, Vector3(-9.2, g, -4.2), false, m["white"])
-	_bed(b, m, Vector3(-9.2, g, -7.2), false, m["white"])
+	Station.ward_bed(b, Vector3(-9.2, g, -4.2), "ember")
+	Station.ward_bed(b, Vector3(-9.2, g, -7.2), "fjord")
 	for z in [-4.2, -7.2]:
 		b.stations.append({"id": "hq_bed", "kind": "lie", "pos": Vector3(-8.7, g, z), "r": 1.6, "place": Vector3(-9.2, g, z), "yaw": 0.0})
-	_bench(b, m, Vector3(-7.4, g, -11.3), true, 4.2, 5)
+	Station.bench(b, Vector3(-7.4, g, -11.3), 0.0, 4.2, 5, "clinic")
 	b.prop(b.interior, "medical_box", Vector3(-5.7, g + 0.95, -11.3), 0.0, 1.3)
-	b.box(b.interior, Vector3(0.04, 0.7, 0.22), Vector3(-5.13, g + 1.8, -6.0), m["red_cloth"])
-	b.box(b.interior, Vector3(0.05, 0.22, 0.7), Vector3(-5.13, g + 1.8, -6.0), m["red_cloth"])
-	_ceiling_light(b, m, Vector3(-7.5, g + h - 0.05, -6.5), false)
+	Decor.box(b.interior, Vector3(0.03, 0.98, 0.98), Vector3(-5.12, g + 1.8, -6.0), "white")
+	Decor.box(b.interior, Vector3(0.04, 0.70, 0.22), Vector3(-5.13, g + 1.8, -6.0), "red")
+	Decor.box(b.interior, Vector3(0.04, 0.22, 0.70), Vector3(-5.13, g + 1.8, -6.0), "red")
+	Station.ceiling_light(b, Vector3(-7.5, g + h - 0.05, -6.5), false)
 	b.stations.append({"id": "clinic", "pos": Vector3(-7.4, g, -10.2), "r": 2.0})
 
 	# laboratory
-	_bench(b, m, Vector3(5.5, g, 11.2), true, 8.2, 21)
-	_bench(b, m, Vector3(5.5, g, 7.0), true, 4.6, 34)
-	_bench(b, m, Vector3(1.55, g, 7.4), false, 5.4, 41)
-	for i in range(3): # ice cores in tubes
-		b.cyl(b.interior, 0.28, 2.0, Vector3(9.35, g + 1.05, 4.6 + i * 1.5), m["liquid_blue"], Vector3.ZERO, 14)
-		for yy in [0.05, 2.1]:
-			b.cyl(b.interior, 0.34, 0.12, Vector3(9.35, g + yy, 4.6 + i * 1.5), m["steel"], Vector3.ZERO, 14)
-	b.solid(Vector3(0.7, 2.0, 3.8), Vector3(9.35, g + 1.0, 6.1))
+	Station.bench(b, Vector3(5.5, g, 11.2), 180.0, 8.2, 21, "lab")
+	Station.bench(b, Vector3(5.5, g, 7.0), 0.0, 4.6, 34, "lab")
+	Station.bench(b, Vector3(1.55, g, 7.4), 90.0, 5.4, 41, "lab")
+	Station.ice_store(b, Vector3(9.35, g, 6.1), 3.8)
 	for z in [4.4, 9.0]:
-		_ceiling_light(b, m, Vector3(5.5, g + h - 0.05, z))
+		Station.ceiling_light(b, Vector3(5.5, g + h - 0.05, z))
 
 	# armoury
 	_rack(b, m, Vector3(-3.84, g, 6.2), 90.0, ["rifle", "rifle", "shotgun", "carbine"])
 	_rack(b, m, Vector3(-3.84, g, 9.4), 90.0, ["shotgun", "carbine", "pistol", "pistol"])
-	_shelf(b, m, Vector3(0.6, g, 7.5), false, 6.0, 77)
+	Station.rack(b, Vector3(0.6, g, 7.5), -90.0, 6.0, 77, true)
 	b.prop(b.interior, "ammo_box", Vector3(-1.9, g, 11.3), 10.0, 2.6)
 	b.prop(b.interior, "ammo_box", Vector3(-0.9, g, 11.3), -8.0, 2.6)
 	b.solid(Vector3(2.2, 0.7, 0.8), Vector3(-1.4, g + 0.35, 11.3))
-	_ceiling_light(b, m, Vector3(-1.5, g + h - 0.05, 6.5), false)
+	Station.ceiling_light(b, Vector3(-1.5, g + h - 0.05, 6.5), false)
 	b.stations.append({"id": "armory", "pos": Vector3(-2.6, g, 7.6), "r": 2.6})
 
 	# stairs to the upper floor
@@ -359,28 +367,43 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 		b.door(d[0], d[1], 0, d[2], d[3], u, 1.05, 2.15, m["white"], trim)
 		b.sign3d(d[1], Vector3(d[3], u + 2.5, d[2] + (0.13 if d[2] < 0.0 else -0.13)), 0.0 if d[2] < 0.0 else 180.0)
 	for ox in [7.5, 2.5]:
-		_desk(b, m, Vector3(ox - 1.2, u, -9.6), 0.0)
-		_desk(b, m, Vector3(ox + 1.3, u, -9.6), 0.0)
-		_desk(b, m, Vector3(ox + 1.3, u, -5.6), 0.0)
+		Station.desk(b, Vector3(ox - 1.2, u, -9.6), 0.0, "scr1" if ox > 5.0 else "scr2")
+		Station.desk(b, Vector3(ox + 1.3, u, -9.6), 0.0, "scr2" if ox > 5.0 else "scr1")
+		Station.desk(b, Vector3(ox + 1.3, u, -5.6), 0.0, "scr3")
 		for cx in [ox - 1.35, ox + 1.15]:
 			Decor.gear(b.interior, "office", Vector3(cx, u, -8.80), Vector3(0, 180, 0), {"seat": "fjord"})
 		Decor.gear(b.interior, "office", Vector3(ox + 1.15, u, -4.80), Vector3(0, 180, 0), {"seat": "fjord"})
-		_shelf(b, m, Vector3(ox - 0.2, u, -11.55), true, 3.6, int(ox * 10))
-		_ceiling_light(b, m, Vector3(ox, u + h - 0.05, -7.0), false)
-	b.box(b.interior, Vector3(1.5, 0.07, 4.4), Vector3(-2.5, u + 0.75, -7.0), m["wood"])
+		Station.still_life(Station.cupboards(b, Vector3(ox - 0.2, u, -11.55), 0.0, 3.6), 3.6, 0.86, 1 if ox > 5.0 else 3)
+		Station.ceiling_light(b, Vector3(ox, u + h - 0.05, -7.0), false)
 	b.solid(Vector3(1.15, 0.9, 4.4), Vector3(-2.5, u + 0.45, -7.0))
-	b.box(b.interior, Vector3(0.6, 0.72, 3.0), Vector3(-2.5, u + 0.36, -7.0), m["steel"])
+	Decor.box(b.interior, Vector3(1.42, 0.045, 3.1), Vector3(-2.5, u + 0.755, -7.0), "birch")
+	Decor.box(b.interior, Vector3(0.34, 0.004, 3.3), Vector3(-2.5, u + 0.779, -7.0), "fjord")
+	for s: float in [-1.0, 1.0]:
+		Decor.cyl(b.interior, 0.71, 0.0445, Vector3(-2.5, u + 0.755, -7.0 + s * 1.55), "birch", Vector3.ZERO, 36)
+		Decor.cyl(b.interior, 0.055, 0.70, Vector3(-2.5, u + 0.38, -7.0 + s * 1.2), "steel", Vector3.ZERO, 16)
+		Decor.cyl(b.interior, 0.36, 0.03, Vector3(-2.5, u + 0.02, -7.0 + s * 1.2), "steel", Vector3.ZERO, 24)
+		Station.pendant(b, Vector3(-2.5, u + 1.90, -7.0 + s * 0.95), "orange")
+	Station.raft(b, Vector3(-2.5, u + h - 0.10, -7.0), 2.1, 5.2)
+	Station.still_life(Station.cupboards(b, Vector3(-2.5, u, -11.58), 0.0, 3.0), 3.0, 0.86, 2)
+	Decor.gear(b.interior, "coffee", Vector3(-1.42, u + 0.88, -11.60), Vector3.ZERO, {}, 0.9)
 	for i in range(3):
 		Decor.gear(b.interior, "office", Vector3(-3.46, u, -8.4 + i * 1.4), Vector3(0, 90, 0), {"seat": "ember"})
 		Decor.gear(b.interior, "office", Vector3(-1.54, u, -8.4 + i * 1.4), Vector3(0, -90, 0), {"seat": "ember"})
-	Decor.screen(b.interior, "scr2", Vector3(-2.5, u + 1.75, -11.70), 2.2, "z+")
-	_ceiling_light(b, m, Vector3(-2.5, u + h - 0.05, -7.0), false)
-	_desk(b, m, Vector3(-7.5, u, -9.4), 180.0)
+	Decor.screen(b.interior, "scr2", Vector3(-0.14, u + 1.75, -8.3), 2.1, "x-")
+	for x in [-4.2, -0.8]:
+		Station.ceiling_light(b, Vector3(x, u + h - 0.05, -7.0), false)
+	Station.desk(b, Vector3(-7.5, u, -9.4), 180.0, "", 1.9, "wood")
+	for x in [-8.05, -6.95]: # for whoever has been sent for
+		Decor.chair(b.interior, Vector3(x, u, -8.25), 180.0, "fjord")
+	Station.sofa(b, Vector3(-9.42, u, -4.25), 90.0, 1.9, "fjord")
+	b.prop(b.interior, "coffee_table_round_01", Vector3(-8.35, u, -4.25), 0.0, 0.7)
+	Station.climbing(b, Vector3(-5.12, u + 1.75, -4.2), -90.0)
+	Station.raft(b, Vector3(-7.5, u + h - 0.10, -9.6), 2.4, 2.6)
 	b.prop(b.interior, "mid_century_lounge_chair", Vector3(-7.5, u, -10.6), 0.0)
 	b.prop(b.interior, "modern_wooden_cabinet", Vector3(-9.6, u, -6.5), 90.0, 0.9)
 	b.solid(Vector3(0.6, 1.0, 1.8), Vector3(-9.6, u + 0.5, -6.5))
 	b.prop(b.interior, "desk_lamp_arm_01", Vector3(-8.0, u + 0.77, -9.4), 0.0)
-	_ceiling_light(b, m, Vector3(-7.5, u + h - 0.05, -6.5), false)
+	Station.ceiling_light(b, Vector3(-7.5, u + h - 0.05, -6.5), false)
 	for i in range(4):
 		b.box(b.interior, Vector3(0.5, 1.9, 0.6), Vector3(3.4, u + 0.95, 8.8 + i * 0.68), Decor.mat("birch"), true)
 		b.box(b.interior, Vector3(0.5, 1.9, 0.6), Vector3(-3.6, u + 0.95, 8.8 + i * 0.68), Decor.mat("birch"), true)

@@ -107,6 +107,15 @@ static func mat(id: String) -> Material:
 			m.albedo_color = Color(0.62, 0.50, 0.40)
 			m.albedo_texture = load("res://assets/pbr/brown_planks_05/diff.jpg")
 			m.roughness = 0.9
+		"outside":
+			var v := ShaderMaterial.new()
+			v.shader = load("res://scripts/outside.gdshader")
+			v.set_shader_parameter("land", load("res://assets/life/outside.webp"))
+			v.set_shader_parameter("grime", load("res://assets/life/grime.webp"))
+			_m[id] = v
+			return v
+		"core": m.albedo_color = Color(0.66, 0.85, 0.95); m.roughness = 0.08; m.emission_enabled = true; m.emission = Color(0.16, 0.38, 0.52); m.emission_energy_multiplier = 0.45
+		"led": m.albedo_color = Color(0.92, 0.96, 1.0); m.emission_enabled = true; m.emission = Color(0.90, 0.95, 1.0); m.emission_energy_multiplier = 1.7
 		"glass":
 			m.albedo_color = Color(0.80, 0.92, 0.96, 0.30)
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -135,6 +144,7 @@ static func surface(part: int, origin: Vector3, levels: Vector2, tall: float, ru
 	m.set_shader_parameter("cell", cell)
 	m.set_shader_parameter("gloss", gloss)
 	m.set_shader_parameter("grime", load("res://assets/life/grime.webp"))
+	m.set_shader_parameter("grain", load("res://assets/life/detail_wood.webp"))
 	return m
 
 ## Vehicle cabin interior surfaces (dedicated lean shader without building branches).
@@ -380,7 +390,10 @@ static func dress_hq(b: Building, g: float, u: float) -> void:
 	_corridor(p, u, [[7.5, -1], [2.5, -1], [-2.5, -1], [-7.5, -1], [6.5, 1], [-0.5, 1]])
 	for i in range(4):
 		suit_on_hook(p, Vector3(1.6 + i * 0.58, g + 1.98, 1.4), "z-", ["orange", "orange", "red", "orange"][i])
-	box(p, Vector3(2.5, 0.09, 0.04), Vector3(2.47, g + 2.03, 1.375), "wood")
+	box(p, Vector3(2.5, 0.09, 0.04), Vector3(2.47, g + 2.03, 1.375), "birch")
+	Station.boot_bench(b, Vector3(2.47, g, 1.20), 2.5, 4)
+	Station.skis(b, Vector3(2.72, g + 0.06, -1.36), 0.0, "ember")
+	Station.skis(b, Vector3(-4.02, g + 0.06, -1.36), 0.0, "fjord")
 	box(p, Vector3(1.5, 0.012, 1.7), Vector3(8.95, g + 0.006, 0), "dark") # door mat
 	plant(p, Vector3(-9.4, g, -1.0), 1.15)
 	# dining hall
@@ -539,7 +552,7 @@ static func dress_hq(b: Building, g: float, u: float) -> void:
 		plant(p, Vector3(x - 0.9, u, -2.0), 1.0)
 	# meeting room and the chief's office
 	pic(p, "white", Vector3(-4.9, u + 1.7, -7.0), 2.6, "x+", "pic", 0, 0, "steel")
-	pic(p, "map", Vector3(-0.1, u + 1.7, -6.0), 2.0, "x-", "pic", 0, 0, "wood")
+	pic(p, "map", Vector3(-0.1, u + 1.7, -4.5), 1.7, "x-", "pic", 0, 0, "birch")
 	for i in range(5):
 		cyl(p, 0.035, 0.09, Vector3(-2.9 + (i % 2) * 0.8, u + 0.83, -8.6 + i * 0.8), ["white", "clay", "navy"][i % 3], Vector3.ZERO, 8)
 		pic(p, "label", Vector3(-2.75 + (i % 2) * 0.5, u + 0.79, -8.3 + i * 0.75), 0.24, "y+", "pic", 90.0 * (i % 2) + 8.0)

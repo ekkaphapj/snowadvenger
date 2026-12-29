@@ -27,6 +27,9 @@ var nav := AStar3D.new()
 var shell: Node3D
 var interior: Node3D
 var lamps: Array[OmniLight3D] = []
+var storeys: float = INF               # height of an upper floor; its rooms and those below are then drawn one or the other
+var _rooms_low: Node3D
+var _rooms_high: Node3D
 var visitors: Array[Vector3] = []      # world positions near automatic doors, refilled every frame
 
 func _init() -> void:
@@ -253,7 +256,25 @@ func finish(points: Array) -> void:
 	for c in interior.get_children():
 		if c is Label3D or c.has_meta("keep"):
 			labels.append(c)
+	if storeys != INF:
+		var all: Array[MeshInstance3D] = []
+		Scenery.collect_meshes(interior, labels, all)
+		var low: Array[MeshInstance3D] = []
+		var high: Array[MeshInstance3D] = []
+		for mi in all:
+			var box_ := (interior.global_transform.affine_inverse() * mi.global_transform) * mi.get_aabb()
+			var e := box_.end
+			if e.z < -1.3 or (box_.position.z > 1.3 and box_.position.x > -4.12): # not in the halls, which are seen from both
+				if box_.position.y > storeys - 0.01:
+					high.append(mi)
+				elif e.y < storeys - 0.2:
+					low.append(mi)
+		_rooms_low = Scenery.merge(interior, low, "RoomsLow", 0.0, false)
+		_rooms_high = Scenery.merge(interior, high, "RoomsHigh", 0.0, false)
+		labels.append_array([_rooms_low, _rooms_high])
 	Scenery.merge_below(interior, labels, "Merged", 0.0, false)
+	labels.erase(_rooms_low)
+	labels.erase(_rooms_high)
 	for c in labels:
 		if c is GeometryInstance3D:
 			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -281,6 +302,12 @@ func _walkable(a: Vector3, b: Vector3) -> bool:
 			if s.grow(0.24).intersects_segment(a + lift, b + lift) != null:
 				return false
 	return true
+
+func show_storey(y: float) -> void:
+	# `y`: height of the viewer above the building's origin; INF shows everything.
+	if _rooms_low:
+		_rooms_low.visible = y == INF or y < storeys - 1.0
+		_rooms_high.visible = y == INF or y >= storeys - 1.0
 
 # ------------------------------------------------------------------ queries (world space)
 func covers(p: Vector3, margin: float = 0.0) -> bool:

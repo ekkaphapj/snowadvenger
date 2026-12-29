@@ -1344,6 +1344,7 @@ func _update_buildings(delta: float) -> void:
 			b.visitors.append(p)
 		b.tick(delta)
 		if active:
+			b.show_storey(INF if b == warm_up_building else p.y - b.global_position.y)
 			# Only the lamps of this floor and the rooms around: a mesh can take eight lights at most.
 			var l := (p if b != warm_up_building else b.global_position + Vector3(0, 1, 0)) - b.global_position
 			var last_l: Vector3 = b.get_meta("_lamp_pos", Vector3(INF, INF, INF))
