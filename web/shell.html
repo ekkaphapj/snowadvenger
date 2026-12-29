@@ -67,7 +67,76 @@ body { background: #06101f; color: #e8f4fb; overflow: hidden; touch-action: none
 #forms .status.bad { color: #ffb09c; }
 #forms .status.good { color: #8cf0b8; }
 #forms details { font-size: 14px; color: #a9c6d8; }
+#lost {
+	position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+	padding: 24px; text-align: center; background: rgba(6, 16, 31, .94);
+	font-family: "Leelawadee UI", "Noto Sans Thai", "Thonburi", system-ui, sans-serif; font-size: 22px; line-height: 1.5;
+}
+#lost p { margin: 0; max-width: 30em; }
+#lost button { font: inherit; font-weight: 700; min-height: 56px; padding: 0 32px; color: #fff; border: 0; border-radius: 10px; background: #1b8a5a; }
 </style>
+<script>
+// The browser takes the picture away ("WebGL context lost") when graphics memory runs out, which happens first
+// on iPads: a very sharp screen, and every open tab with 3D shares the same memory. So the game draws no more
+// pixels than such a device can hold, and if it still happens it opens again by itself with a lighter picture.
+(function () {
+	const KEY = 'snowcruiser_lost', DAY = 864e5;
+	const touch = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+	let past = { lite: 0, times: [] };
+	try { past = Object.assign(past, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* private mode */ }
+	past.times = (Array.isArray(past.times) ? past.times : []).filter((t) => Date.now() - t < 14 * DAY);
+	if (!past.times.length) past.lite = 0;
+	const lite = window.snowLite = Math.max(0, Math.min(2, Number(past.lite) || 0));
+	const most = (touch ? [2.6e6, 1.7e6, 1.1e6] : [Infinity, 2.4e6, 1.4e6])[lite];
+	// The engine sizes its canvas by this number, and touches are measured against the canvas.
+	const own = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+	const real = () => (own && own.get ? own.get.call(window) : own && own.value) || 1;
+	if (most < Infinity) {
+		try {
+			Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => {
+				const r = real();
+				return Math.min(r, Math.max(Math.min(1, r), Math.sqrt(most / Math.max(1, window.innerWidth * window.innerHeight))));
+			} });
+		} catch (e) { /* keeps the full sharpness */ }
+	}
+	let hiddenAt = document.hidden ? Date.now() : 0, lost = false;
+	const again = () => location.reload();
+	document.addEventListener('visibilitychange', () => {
+		if (document.hidden) hiddenAt = Date.now();
+		else if (lost && !document.querySelector('#lost button')) setTimeout(again, 300);
+		else hiddenAt = -Date.now(); // just came back
+	});
+	window.addEventListener('webglcontextlost', (ev) => {
+		ev.preventDefault();
+		ev.stopImmediatePropagation(); // the engine would only show an alert
+		if (lost) return;
+		lost = true;
+		// Lost while the player was in another app: the system wanted the memory, the picture is not to blame.
+		const away = document.hidden || (hiddenAt < 0 && Date.now() + hiddenAt < 4000);
+		const now = Date.now();
+		past.times = past.times.concat(now).slice(-6);
+		if (!away) past.lite = Math.min(2, lite + 1);
+		try { localStorage.setItem(KEY, JSON.stringify(past)); } catch (e) { /* private mode */ }
+		const stuck = !away && past.times.filter((t) => now - t < 3 * 60e3).length >= 3;
+		const box = document.createElement('div');
+		box.id = 'lost';
+		box.setAttribute('role', 'alert');
+		const p = document.createElement('p');
+		p.textContent = stuck
+			? 'เครื่องมีหน่วยความจำภาพไม่พอ ลองปิดแท็บหรือแอปอื่นที่เปิดค้างไว้ โดยเฉพาะเกม แล้วกดเปิดใหม่'
+			: 'หน่วยความจำภาพของเครื่องเต็ม กำลังเปิดเกมใหม่ให้';
+		box.append(p);
+		if (stuck) {
+			const b = document.createElement('button');
+			b.textContent = 'เปิดเกมใหม่';
+			b.onclick = again;
+			box.append(b);
+		}
+		document.body.append(box);
+		if (!stuck && !document.hidden) setTimeout(again, 1800);
+	}, true);
+})();
+</script>
 <link rel="preload" href="$GODOT_URL" as="script">
 $GODOT_HEAD_INCLUDE
 </head>
@@ -141,18 +210,21 @@ $GODOT_HEAD_INCLUDE
 			const res = await get('rest.pck');
 			if (!res.ok) throw new Error('HTTP ' + res.status);
 			const size = Number(res.headers.get('content-length')) || 11e6;
-			const reader = res.body.getReader(), chunks = [];
-			let have = 0;
+			const reader = res.body.getReader();
+			let have = 0, room = new Uint8Array(size); // filled in place: a second copy would cost a tablet 26 MB
 			for (;;) {
 				const { done, value } = await reader.read();
 				if (done) break;
-				chunks.push(value);
+				if (have + value.length > room.length) {
+					const more = new Uint8Array(Math.max(have + value.length, room.length * 1.5 | 0));
+					more.set(room);
+					room = more;
+				}
+				room.set(value, have);
 				have += value.length;
 				part = Math.min(0.99, have / size);
 			}
-			bytes = new Uint8Array(have);
-			let at = 0;
-			for (const c of chunks) { bytes.set(c, at); at += c.length; }
+			bytes = have === room.length ? room : room.slice(0, have);
 		} catch (e) {
 			if (tries > 0) setTimeout(() => later(tries - 1), 1500);
 			else console.error('rest.pck', e);

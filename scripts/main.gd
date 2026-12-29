@@ -71,11 +71,13 @@ func _load_rest() -> void:
 		if not ProjectSettings.load_resource_pack("/tmp/rest.pck"):
 			push_error("rest.pck could not be opened")
 			return
+	await TextureDiet.animals(get_tree())
 	await AudioManager.load_rest_async()
 	await get_tree().process_frame
 	world.world_load_progress.connect(func(p, _r): ui.set_world_load_progress(0.6 + 0.3 * p, false))
 	await world.build_rest()
 	await cruiser.build_interior()
+	await TextureDiet.everything(get_tree())
 
 	player = PlayerController.new()
 	player.name = "ExplorerPlayer"
@@ -98,6 +100,7 @@ func _load_rest() -> void:
 	add_child(shared)
 	shared.shot_seen.connect(friend_shot)
 	await wildlife.build()
+	await TextureDiet.everything(get_tree())
 	await get_tree().process_frame
 	crew = CrewManager.new()
 	crew.name = "Crew"
@@ -108,6 +111,7 @@ func _load_rest() -> void:
 	shared.crew = crew
 	add_child(crew)
 	await crew.build()
+	await TextureDiet.everything(get_tree())
 	player.crew = crew
 	cruiser.crew = crew
 	var combat := Combat.new()
@@ -132,6 +136,7 @@ func _load_rest() -> void:
 	ui.crew_ui.crew = crew
 	ui.crew_ui.player = player
 
+	await TextureDiet.everything(get_tree())
 	_reset_entities_to_alpha()
 
 	GameState.request_restart.connect(_on_restart)

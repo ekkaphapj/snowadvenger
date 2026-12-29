@@ -42,7 +42,12 @@ func _ready() -> void:
 
 func _first() -> int:
 	# Phones begin with two samples and without the glow; "fast" begins low for everybody.
+	if GameState.lite > 0: # this device already ran out of graphics memory once
+		return LADDER.size() - 1 if GameState.lite > 1 else 6
 	return 4 if GameState.picture == "fast" else (2 if GameState.is_mobile else 0)
+
+func _last() -> int:
+	return maxi(int(LAST[GameState.picture]), _first())
 
 func _fit_screen() -> void:
 	# Phone screens have three device pixels per point: far more than the 3D view needs.
@@ -134,13 +139,13 @@ func _judge(ms: float) -> void:
 		if _raised: # that was too much after all
 			_retry *= 3.0
 		_raised = false
-		if _locked or level >= int(LAST[GameState.picture]):
+		if _locked or level >= _last():
 			return
 		if not _chain:
 			_trial_ms = ms
 			_undo = level
 		_chain = false
-		_go(mini(level + (3 if ms > 45.0 else 2 if ms > 28.0 else 1), int(LAST[GameState.picture])))
+		_go(mini(level + (3 if ms > 45.0 else 2 if ms > 28.0 else 1), _last()))
 	elif ms < FAST_MS and level > _first():
 		_smooth += WINDOW_SEC
 		if _smooth >= _retry:

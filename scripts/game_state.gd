@@ -154,11 +154,21 @@ var current_interact_text: String = ""
 var is_web: bool = OS.has_feature("web") or "--web-profile" in OS.get_cmdline_user_args()
 var is_mobile: bool = OS.has_feature("web_android") or OS.has_feature("web_ios") or OS.has_feature("mobile") or "--mobile-profile" in OS.get_cmdline_user_args()
 
+# Set by web/shell.html after the browser ran out of graphics memory: 1 or 2 = draw less from the start.
+var lite: int = 0
+
 func _ready() -> void:
 	# Auto-enable touch controls on phones, tablets, or touchscreens!
 	# iPads report themselves as a Mac, so ask for touch points.
 	if OS.has_feature("web") and bool(JavaScriptBridge.eval("/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1")):
 		is_mobile = true
+	if OS.has_feature("web"):
+		lite = int(JavaScriptBridge.eval("window.snowLite|0"))
+	if is_mobile:
+		# The first pictures are drawn while everything is being uploaded: the worst moment for a tablet to
+		# also hold a full size multisampled view. QualityGovernor sets the real values once the menu is up.
+		get_viewport().scaling_3d_scale = 0.5
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	mobile_controls_enabled = (
 		is_mobile or
 		DisplayServer.is_touchscreen_available() or
