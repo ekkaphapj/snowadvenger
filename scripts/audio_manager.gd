@@ -68,7 +68,9 @@ func _rest_sfx_map() -> Dictionary:
 	for n in ["bear_growl", "bear_huff", "mutant_growl", "mutant_scream", "mutant_click", "seal_moan", "mammoth_rumble", "howl_far", "claw_metal",
 			"step_giant", "step_snow0", "step_snow1", "step_snow2", "step_snow3", "step_snow4", "step_floor0", "step_floor1", "step_floor2", "step_floor3", "step_floor4", "step_metal0", "step_metal1", "step_metal2", "step_metal3", "step_metal4", "radar_ping", "radio_in", "armor_on", "armor_off",
 			"gun_pistol0", "gun_pistol1", "gun_pistol2", "gun_shotgun0", "gun_shotgun1", "gun_shotgun2", "gun_rifle0", "gun_rifle1", "gun_rifle2", "gun_carbine0", "gun_carbine1", "gun_carbine2",
-			"mag_out", "mag_in", "bolt_home", "pistol_out", "pistol_in", "slide_home", "shell_in", "shell_in2", "pump", "bolt", "draw", "draw_small", "knife_swing", "knife_swing2", "knife_hit"]:
+			"mag_out", "mag_in", "bolt_home", "pistol_out", "pistol_in", "slide_home", "shell_in", "shell_in2", "pump", "bolt", "draw", "draw_small", "knife_swing", "knife_swing2", "knife_hit",
+			"stalk_click", "stalk_shriek", "wraith_wail", "wraith_hiss", "burrow_rumble", "burrow_screech", "hollow_roar", "levi_song", "levi_roar", "king_roar", "king_voice", "ice_crack", "ice_spikes",
+			"gun_mg0", "gun_mg1", "gun_mg2", "gun_cannon0", "blast", "shell_load", "gun_fifty0", "gun_fifty1", "gun_launcher0", "gun_launcher1", "gun_lmg0", "gun_lmg1"]:
 		sfx_map[n] = "res://assets/audio/%s.wav" % n
 	return sfx_map
 
@@ -194,15 +196,18 @@ func _process(delta: float) -> void:
 var _echo_at: int = 0
 var _take: int = 0
 
+const TAKES := {"gun_cannon": 1, "gun_fifty": 2, "gun_launcher": 2, "gun_lmg": 2}
+
 func play_shot(sound: String, dist: float) -> void:
 	# Up close the gun itself; further away only the boom. The mountains or the walls answer.
-	var heavy := sound in ["gun_rifle", "gun_shotgun"]
+	var heavy := sound in ["gun_rifle", "gun_shotgun", "gun_fifty", "gun_cannon"]
 	var inside := GameState.in_ruin or GameState.in_hq or GameState.is_in_warehouse
-	var muffled := -9.0 if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE else 0.0
+	var muffled := -9.0 if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE and not GameState.gunning else 0.0
 	var near := 1.0 - clampf((dist - 12.0) / 55.0, 0.0, 1.0)
 	if near > 0.05 and muffled == 0.0:
+		var n: int = TAKES.get(sound, 3)
 		_take = (_take + 1 + randi() % 2) % 3 # never the same recording twice in a row
-		play_sfx(sound + str(_take), linear_to_db(near) + (1.0 if heavy else -1.5) - dist * 0.10, randf_range(0.955, 1.045))
+		play_sfx(sound + str(_take % n), linear_to_db(near) + (1.0 if heavy else -1.5) - dist * 0.10, randf_range(0.955, 1.045))
 	if near < 0.75 or muffled < 0.0:
 		play_sfx("gun_far", -4.0 + muffled - dist * 0.07, randf_range(0.92, 1.08) * (0.95 if heavy else 1.15))
 	var now := Time.get_ticks_msec()

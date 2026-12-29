@@ -155,7 +155,7 @@ func _build_realistic_human() -> void:
 		inst.visible = false
 		carried_root.add_child(inst)
 		carried_props[k] = inst
-	for k in [["flare", "ammo_box", 1.2], ["ammo", "ammo_box", 1.5], ["weapon", "ammo_box", 1.9]]:
+	for k in [["flare", "ammo_box", 1.2], ["ammo", "ammo_box", 1.5], ["cannon", "ammo_box", 1.7], ["weapon", "ammo_box", 1.9]]:
 		var mi := MeshInstance3D.new()
 		mi.mesh = load("res://assets/props/%s.res" % k[1])
 		mi.scale = Vector3.ONE * float(k[2])
@@ -571,6 +571,9 @@ const BEATS := {
 	"rifle": [[0.02, "bolt"], [0.18, "mag_out"], [0.54, "mag_in"], [0.76, "bolt"]],
 	"carbine": [[0.12, "mag_out"], [0.50, "mag_in"], [0.76, "bolt_home"]],
 	"pistol": [[0.08, "pistol_out"], [0.48, "pistol_in"], [0.76, "slide_home"]],
+	"hmg": [[0.10, "mag_out"], [0.46, "mag_in"], [0.60, "shell_in"], [0.80, "bolt_home"]],
+	"fifty": [[0.12, "mag_out"], [0.52, "mag_in"], [0.78, "bolt_home"]],
+	"launcher": [[0.08, "pistol_out"], [0.26, "shell_in"], [0.38, "shell_in2"], [0.50, "shell_in"], [0.62, "shell_in2"], [0.82, "shell_load"]],
 	"shotgun": [[0.30, "shell_in"]],
 }
 
@@ -661,7 +664,7 @@ func _update_weapon(delta: float) -> void:
 	var zoom: float = float(Weapons.DEF[id]["zoom"]) if id != "" else 64.0
 	if not first:
 		zoom = maxf(zoom, 44.0)
-	elif id == "rifle" and not view.scoped():
+	elif id in ["rifle", "fifty"] and not view.scoped():
 		zoom = 50.0
 	camera.fov = lerpf(64.0, zoom, smoothstep(0.0, 1.0, _aim)) if GameState.player_mode != GameState.PlayerMode.DRIVING else 64.0
 	if _climb > 0.0: # the muzzle settles again
@@ -738,6 +741,8 @@ func _update_weapon(delta: float) -> void:
 		"rifle":
 			_later(0.36, id, func(): AudioManager.play_sfx("bolt", -5.0, randf_range(0.97, 1.03)))
 			_later(0.60, id, port)
+		"launcher":
+			pass # the cases stay in the drum
 		_:
 			port.call()
 	if int(w["mag"]) <= 0:
@@ -823,7 +828,7 @@ func armory_menu() -> void:
 
 func _armory_carry_menu() -> void:
 	var opt: Array = []
-	for id in ["shotgun", "rifle", "carbine"]:
+	for id in ["shotgun", "rifle", "carbine", "hmg", "fifty", "launcher"]:
 		if int(GameState.armory[id]) > 0:
 			opt.append(["ยก %s" % Weapons.DEF[id]["name"], func():
 				if GameState.pickup_supply("weapon:" + id, Weapons.DEF[id]["name"], 1.0):
@@ -831,6 +836,9 @@ func _armory_carry_menu() -> void:
 	for a in Weapons.AMMO:
 		opt.append(["ยกลัง%s (%d นัด)" % [Weapons.AMMO[a]["name"], int(Weapons.AMMO[a]["box"]) * 2], func():
 			GameState.pickup_supply("ammo:" + a, "ลัง" + Weapons.AMMO[a]["name"], float(Weapons.AMMO[a]["box"]) * 2.0)])
+	for k in Weapons.ROUNDS:
+		opt.append(["ยกลัง%s (%d นัด)" % [Weapons.ROUNDS[k]["name"], Weapons.ROUNDS[k]["box"]], func():
+			GameState.pickup_supply("cannon:" + k, "ลัง" + Weapons.ROUNDS[k]["name"], float(Weapons.ROUNDS[k]["box"]))])
 	opt.append(["กลับ", armory_menu])
 	GameState.panel_requested.emit("ยกของไปไว้ในรถ", "วางได้ที่ห้องเก็บเสบียงหรือตู้ปืนในรถ", opt)
 
@@ -918,7 +926,7 @@ func _update_human_animation(moving: bool, sprinting: bool) -> void:
 	anim_player.speed_scale = 1.0 if not moving else (1.8 if sprinting else (1.12 if jog else 2.1)) * (1.18 if GameState.suit_live() else 1.0)
 
 func _process_outside_walk(delta: float) -> void:
-	camera.current = true
+	if not GameState.gunning: camera.current = true
 	var inp := _get_walk_input()
 	var sprinting := (Input.is_action_pressed("low_gear") or GameState.touch_sprint_or_low_gear) and GameState.carrying_type == "" and GameState.crew_stamina > 12.0
 	var fatigue_mul := 0.58 if GameState.crew_stamina < 18.0 else 1.0
@@ -1117,7 +1125,7 @@ func _process_riding(delta: float) -> void:
 func _process_cruiser_interior_walk(delta: float) -> void:
 	if not cruiser_ref:
 		return
-	camera.current = true
+	if not GameState.gunning: camera.current = true
 	if GameState.at_desk:
 		_process_desk()
 		return
@@ -1589,7 +1597,7 @@ func _trigger_current_interact() -> void:
 				"armor":
 					crew.armor_menu(self)
 				"gun_locker":
-					if GameState.carrying_type.get_slice(":", 0) in ["weapon", "ammo"]:
+					if GameState.carrying_type.get_slice(":", 0) in ["weapon", "ammo", "cannon"]:
 						GameState.deposit_carried_supply()
 					else:
 						locker_menu()

@@ -100,6 +100,7 @@ func _layout() -> void:
 		var cx := x if tall else _look_home.x - _look_radius - 14.0 - PILL.x
 		_zone("low", Rect2(Vector2(cx, y), PILL), "เกียร์ต่ำ", C_ORANGE if GameState.touch_sprint_or_low_gear else C_BLUE)
 		_zone("exit", Rect2(Vector2(cx - step, y), PILL), "ลุกจากที่", C_BLUE)
+		_zone("gun", Rect2(Vector2(cx, y + 66.0) if tall else Vector2(cx - step, y + 66.0), PILL), "ปืนรถ", C_RED)
 		var under := Vector2(cx - step * 2.0, y) if tall else Vector2(cx, y + 66.0)
 		if absf(GameState.current_speed_kmh) < 6.0:
 			_zone("door", Rect2(under, PILL), door[0], door[1])
@@ -298,6 +299,7 @@ func _tap(id: String) -> void:
 		"reload": GameState.touch_reload_pressed.emit()
 		"aim": GameState.aim_held = not GameState.aim_held
 		"drop": GameState.touch_drop_pressed.emit()
+		"gun": GameState.gun_wanted.emit()
 		"flare": GameState.touch_flare_pressed.emit()
 		"exit", "interact": GameState.touch_interact_pressed.emit()
 		"low":

@@ -57,6 +57,7 @@ var _lbl_interact_sub: Label
 var _js_ui: JavaScriptObject   # HTML forms in web/shell.html (real inputs, so phone keyboards open)
 var _js_action: JavaScriptObject
 var control_panel: ControlPanel
+var gun_view: GunView
 var crew_ui: CrewUI
 var look_editor: LookEditor
 var _btn_look: Button
@@ -780,6 +781,10 @@ func _build_hud() -> void:
 	control_panel = ControlPanel.new()
 	control_panel.host = self
 	add_child(control_panel)
+	gun_view = GunView.new()
+	gun_view.host = self
+	add_child(gun_view)
+	GameState.gun_wanted.connect(func(): gun_view.open(crew_ui.crew.cruiser.turret, false))
 	GameState.desk_lost.connect(func(): control_panel.close())
 	GameState.control_requested.connect(func():
 		if GameState.phase == GameState.Phase.PLAYING and crew_ui.crew and crew_ui.player.sit_at_desk():
@@ -1291,7 +1296,7 @@ func _update_hud(delta: float = 0.0) -> void:
 			_set_lbl(_lbl_mode_title, "ขับรถ: %.0f กม./ชม.%s" % [absf(GameState.current_speed_kmh), " [เกียร์ต่ำ]" if GameState.low_gear else ""])
 			_set_lbl(_lbl_speed_or_cam, cam_str + "  ([V] สลับ)")
 			var ht_names: Array[String] = ["ปิด", "ต่ำ", "กลาง", "สูง"]
-			_set_lbl(_lbl_controls_hint, "WASD: ขับ | Shift: เกียร์ต่ำ | Space: เบรก | E: ลุกเดินในรถ\n[H] ฮีตเตอร์: %s | [L] ไฟ: %s | [F] ยิงพลุ (%d)" % [
+			_set_lbl(_lbl_controls_hint, "WASD: ขับ | Shift: เกียร์ต่ำ | Space: เบรก | E: ลุกเดินในรถ\n[H] ฮีตเตอร์: %s | [L] ไฟ: %s | [F] ยิงพลุ (%d) | [G] ปืนรถ" % [
 				ht_names[GameState.heater_level], "เปิด" if GameState.headlights_on else "ปิด", GameState.flares
 			])
 		elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:

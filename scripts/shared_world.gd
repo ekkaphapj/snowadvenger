@@ -25,6 +25,7 @@ var _news_at: int = -100000
 var _send_in: float = 0.0
 var _quiet: float = 0.0
 var _shot_at: int = 0
+var _company: int = 0
 
 func _ready() -> void:
 	I = self
@@ -70,6 +71,10 @@ func _process(delta: float) -> void:
 	if _send_in > 0.0:
 		return
 	_send_in = EVERY
+	if nm.remote_players.size() != _company: # somebody new hears how much ammunition is left
+		_company = nm.remote_players.size()
+		if nm.lead() == nm.player_id:
+			nm.tell({"e": "rounds", "all": GameState.rounds})
 	var d := {}
 	if nm.lead() == nm.player_id and not follow:
 		var rows := wildlife.rows()
@@ -175,6 +180,17 @@ func _event(from: String, d: Dictionary) -> void:
 		"attack":
 			if not following:
 				Missions.I.attack(d["k"], Vector3(d["p"][0], d["p"][1], d["p"][2]), float(d["f"]), friend(from))
+		"spikes":
+			Combat.I.raise_spikes(d["p"].map(func(q): return Vector3(q[0], 0, q[1])), false)
+		"rounds":
+			if d.has("all"):
+				if nm.rank(from) < nm.rank(nm.player_id):
+					GameState.rounds = {"mg": int(d["all"]["mg"]), "shell": int(d["all"]["shell"])}
+			else:
+				GameState.rounds["mg"] = maxi(0, int(GameState.rounds["mg"]) + int(d.get("mg", 0)))
+				GameState.rounds["shell"] = maxi(0, int(GameState.rounds["shell"]) + int(d.get("shell", 0)))
+		"gun":
+			crew.cruiser.turret.friend_aims(from, float(d["y"]), float(d["p"]))
 		"alarm":
 			if not following:
 				Missions.I.sound_alarm(friend(from))

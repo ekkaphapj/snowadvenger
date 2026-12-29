@@ -90,11 +90,14 @@ var crew_lost: int = 0
 var npc_driving: bool = false
 var in_hq: bool = false                  # warm and safe
 var in_ruin: bool = false                # out of the wind, but cold and dark
+signal gun_wanted()                      # the driver reaches for the gun on the roof
 signal picture_changed()
 var picture: String = "auto"             # auto, sharp or fast: see QualityGovernor
 var steps_on: bool = true              # footsteps can be turned off in the menu
 var riding: bool = false               # sitting beside the driver
 var at_desk: bool = false              # sitting in the control room
+var gunning: bool = false              # looking through the sights of the gun on the roof
+var rounds: Dictionary = {}            # ammunition for that gun: {"mg", "shell"}
 var ui_modal: bool = false               # a dialogue or menu is open
 var hurt_by: String = ""
 var _hurt_recent: float = 0.0
@@ -294,14 +297,16 @@ func start_new_expedition() -> void:
 	loadout.clear()
 	loadout.append({"id": "knife", "mag": 1}) # always on the belt
 	weapon_slot = -1
-	ammo_carried = {"9mm": 0, "12g": 0, "308": 0, "556": 0}
+	ammo_carried = {"9mm": 0, "12g": 0, "308": 0, "556": 0, "762": 0, "50": 0, "40mm": 0}
 	locker_weapons.clear()
-	locker_ammo = {"9mm": 24, "12g": 0, "308": 0, "556": 0}
+	locker_ammo = {"9mm": 24, "12g": 0, "308": 0, "556": 0, "762": 0, "50": 0, "40mm": 0}
 	locker_weapons.append({"id": "pistol", "mag": 12})
-	armory = {"pistol": 3, "shotgun": 2, "rifle": 2, "carbine": 2}
+	armory = {"pistol": 3, "shotgun": 2, "rifle": 2, "carbine": 2, "hmg": 1, "fifty": 1, "launcher": 1}
 	armor = 0
 	riding = false
 	at_desk = false
+	gunning = false
+	rounds = {"mg": 150, "shell": 6}
 	armor_others = 0
 	armor_power = 100.0
 	rack_power = [100.0, 100.0, 100.0]
@@ -476,7 +481,7 @@ func pickup_supply(item_type: String, label: String, amount: float) -> bool:
 
 func store_supply(type: String, amount: float) -> bool:
 	# Puts something into the cruiser's hold. Also used by the crew.
-	var per_kg := {"fuel": 3.5, "food": 22.0, "parts": 30.0, "tire": 190.0, "medkit": 25.0, "flare": 15.0, "weapon": 5.0, "ammo": 0.0}
+	var per_kg := {"fuel": 3.5, "food": 22.0, "parts": 30.0, "tire": 190.0, "medkit": 25.0, "flare": 15.0, "weapon": 5.0, "ammo": 0.0, "cannon": 0.0}
 	var kind := type.get_slice(":", 0)
 	var id := type.get_slice(":", 1)
 	if get_current_weight_kg() + amount * float(per_kg[kind]) > MAX_CARGO_KG:
@@ -492,6 +497,7 @@ func store_supply(type: String, amount: float) -> bool:
 		"medkit": medkits += int(amount)
 		"flare": flares += int(amount)
 		"weapon": locker_weapons.append({"id": id, "mag": int(Weapons.DEF[id]["mag"])})
+		"cannon": add_rounds(id, int(amount))
 		"ammo": locker_ammo[id] = int(locker_ammo.get(id, 0)) + int(amount)
 		"tire":
 			if spare_tires >= 2:
@@ -526,6 +532,11 @@ func share_supplies(stored: Array, label: String) -> void:
 			pl[k] = pl.get(k, 0) + (float(c["amount"]) if k == "fuel" else int(c["amount"]))
 	NetworkManager.send_action("add_supplies", pl)
 
+## Rounds for the gun on the roof, for everybody aboard.
+func add_rounds(k: String, n: int) -> void:
+	rounds[k] = int(rounds.get(k, 0)) + n
+	NetworkManager.tell({"e": "rounds", k: n})
+
 func deposit_carried_supply() -> bool:
 	# Everything in hand goes into the hold; what does not fit stays in the hands.
 	var stored: Array[Dictionary] = []
@@ -553,6 +564,8 @@ func quick_load_standard_kit() -> void:
 	spare_tires = 2
 	medkits = max(medkits, 3)
 	flares = max(flares, 4)
+	if int(rounds["mg"]) < 600: add_rounds("mg", 600 - int(rounds["mg"]))
+	if int(rounds["shell"]) < 20: add_rounds("shell", 20 - int(rounds["shell"]))
 	AudioManager.play_sfx("scavenge")
 	if NetworkManager.is_multiplayer:
 		NetworkManager.mark_local_override("supplies")

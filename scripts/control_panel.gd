@@ -84,6 +84,7 @@ func _build() -> void:
 		t.add_child(over)
 	if room.radar:
 		_build_pages()
+	_build_tabs()
 	_side = VBoxContainer.new()
 	_side.add_theme_constant_override("separation", 7)
 	add_child(_side)
@@ -142,13 +143,24 @@ func _build_pages() -> void:
 	_radio_grid.add_theme_constant_override("h_separation", 8)
 	_radio_grid.add_theme_constant_override("v_separation", 8)
 	_radio.add_child(_radio_grid)
+
+func _build_tabs() -> void:
 	_tabs = HBoxContainer.new()
 	_tabs.add_theme_constant_override("separation", 8)
 	add_child(_tabs)
-	for t in [["cams", "กล้อง"], ["radar", "เรดาร์"], ["scan", "สแกนตึก"], ["radio", "วิทยุ"]]:
-		var b := _button(_tabs, Color(0.14, 0.26, 0.30), _show_page.bind(t[0]))
+	for t in ([["cams", "กล้อง"], ["radar", "เรดาร์"], ["scan", "สแกนตึก"], ["radio", "วิทยุ"]] if room.radar else []) + [["guns", "ปืนรถ"]]:
+		var b := _button(_tabs, Color(0.14, 0.26, 0.30) if t[0] != "guns" else Color(0.60, 0.20, 0.10), _show_page.bind(t[0]) if t[0] != "guns" else _to_guns)
 		b.text = t[1]
 		b.set_meta("page", t[0])
+
+## Up to the gun on the roof, and back to this desk afterwards.
+func _to_guns() -> void:
+	if room.cruiser.turret == null or room.cruiser.turret.friend_name() != "":
+		GameState.notify("เพื่อนกำลังใช้ปืนรถอยู่", "warn")
+		return
+	visible = false
+	room.panel_open = false
+	host.gun_view.open(room.cruiser.turret, true)
 
 func _show_page(id: String) -> void:
 	_page = id
@@ -160,7 +172,7 @@ func _show_page(id: String) -> void:
 		_scope.visible = id in ["radar", "scan"]
 		_scope.mode = id
 		_radio.visible = id == "radio"
-		for b in _tabs.get_children():
+		for b in _tabs.get_children().filter(func(o): return o.get_meta("page") != "guns"):
 			b.modulate = Color(1.35, 1.25, 0.75) if b.get_meta("page") == id else Color(0.80, 0.85, 0.88)
 	_radio_keys = ""
 
@@ -214,14 +226,15 @@ func _arrange() -> void:
 	for r in _bars:
 		r[1].custom_minimum_size.y = (16.0 if tall else 8.0) if touch else 10.0
 	var area := Rect2(m, m, size.x - m * 2.0, size.y * 0.40) if tall else Rect2(m, m, size.x - minf(400.0, size.x * 0.40) - m * 3.0, size.y - m * 2.0)
-	if room.radar:
-		var th := (72.0 if tall else 46.0) if touch else 46.0
-		_tabs.position = area.position
-		_tabs.size = Vector2(area.size.x, th)
-		var btns := _tabs.get_children() + _radio_grid.get_children()
-		for b in btns:
-			b.custom_minimum_size.y = th
-			b.add_theme_font_size_override("font_size", (25 if tall else 18) if touch else 17)
+	var th := (72.0 if tall else 46.0) if touch else 46.0
+	_tabs.position = area.position
+	_tabs.size = Vector2(area.size.x, th)
+	for b in _tabs.get_children() + (_radio_grid.get_children() if room.radar else []):
+		b.custom_minimum_size.y = th
+		b.add_theme_font_size_override("font_size", (25 if tall else 18) if touch else 17)
+	if not room.radar:
+		area = Rect2(area.position + Vector2(0, th + 8.0), area.size - Vector2(0, th + 8.0))
+	else:
 		_radio_log.add_theme_font_size_override("font_size", (23 if tall else 16) if touch else 17)
 		area = Rect2(area.position + Vector2(0, th + 8.0), area.size - Vector2(0, th + 8.0))
 		if tall:
@@ -255,7 +268,7 @@ func _process(_delta: float) -> void:
 		_bars[i][1].value = clampf(rows[i][1], 0.0, 1.0) * 100.0
 		_bars[i][2].bg_color = ControlRoom.colour(rows[i][1])
 	var who := room.operator_name()
-	_info.text = "%s\nอะไหล่ %d ชุด • ในรถ %+.0f° • ข้างนอก %.0f°" % ["ผู้ดูแลรถ: " + who if who != "" else "ยังไม่มีผู้ดูแลประจำ", gs.spare_parts, gs.cabin_temp, gs.outside_temp] + "\nอาหาร %d • ยา %d • ยาง %d • พลุ %d • หนัก %.0f กก." % [gs.food, gs.medkits, gs.spare_tires, gs.flares, gs.get_current_weight_kg()]
+	_info.text = "%s\nอะไหล่ %d ชุด • ในรถ %+.0f° • ข้างนอก %.0f°" % ["ผู้ดูแลรถ: " + who if who != "" else "ยังไม่มีผู้ดูแลประจำ", gs.spare_parts, gs.cabin_temp, gs.outside_temp] + "\nปืนรถ: ยิงรัว %d นัด • ปืนใหญ่ %d นัด" % [gs.rounds["mg"], gs.rounds["shell"]] + "\nอาหาร %d • ยา %d • ยาง %d • พลุ %d • หนัก %.0f กก." % [gs.food, gs.medkits, gs.spare_tires, gs.flares, gs.get_current_weight_kg()]
 	_fuel.text = "เติมน้ำมัน"
 	_fuel.disabled = gs.reserve_fuel <= 0.5 or gs.fuel >= gs.MAX_FUEL_TANK - 1.0
 	_fix.text = "ซ่อม (%d)" % gs.spare_parts

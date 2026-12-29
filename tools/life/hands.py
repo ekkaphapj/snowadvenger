@@ -109,6 +109,9 @@ GUN={
  'shotgun':dict(src='m870',grip=(0,-.1601,-.1147),static=['Body','Trigger'],slide=['Pump','BoltCarrier'],mag=[],ratio=.30,muzzle=(0,.6333,-.0147),eject=(.0148,.0385,-.0313)),
  'rifle':dict(src='m40',grip=(0,-.05,-.13),static=['Body','BoltStop','Safety','Trigger','Scope'],slide=['Bolt'],mag=['Magazine'],ratio=.38,muzzle=(0,.7373,-.0494),eject=(.014,.125,-.045)),
  'carbine':dict(src='m4',grip=(0,-.0275,-.1445),static=['Body','DustCover','RearSight','Selector','Trigger','ChargingHandle'],slide=['BoltCarrier'],mag=['Magazine'],ratio=.38,muzzle=(0,.5899,-.0628),eject=(.0164,.0728,-.0511)),
+ 'fifty':dict(src='fifty',grip=(0,0,0),static=['Body','Trigger'],slide=['Slide'],mag=['Magazine'],ratio=1.0,muzzle=(0,1.27,.088),eject=(.03,.13,.10)),
+ 'launcher':dict(src='launcher',grip=(0,0,0),static=['Body','Trigger'],slide=[],mag=['Magazine'],ratio=1.0,muzzle=(0,.565,.076),eject=(.03,.12,.08)),
+ 'hmg':dict(src='hmg',grip=(0,0,0),static=['Body','Trigger'],slide=['Slide'],mag=['Magazine'],ratio=1.0,muzzle=(0,.945,.094),eject=(.03,.13,.09)),
  'knife':dict(src='knife',grip=(0,0,0),static=['Blade','Grip','Guard','Pommel'],slide=[],mag=[],ratio=.22,muzzle=(0,0,0),eject=(0,0,0)),
 }
 OPEN={f:[8,8,5] for f in FING}; LIM=[88,100,70]
@@ -131,6 +134,9 @@ HOLD={
  'shotgun':dict(tilt=.60,palm=(.029,.074,.034),trig=(10,40,34),th=(-34,-12),elR=(.38,-.72,-.58),left=dict(fin=(.80,.58,.10),palm=(-.12,.0,1),at=(.0,.4353,.030),th=(20,10,0),el=(-.42,-.72,-.55))),
  'rifle':dict(tilt=.55,palm=(.029,.014,.020),trig=(10,40,34),th=(-34,-12),elR=(.36,-.76,-.54),left=dict(fin=(.80,.58,.10),palm=(-.12,.0,1),at=(.0,.38,.030),th=(20,10,0),el=(-.42,-.72,-.55))),
  'carbine':dict(st=(44,48,30),tilt=.36,palm=(.026,-.010,.014),trig=(12,36,26),th=(-36,-8),elR=(.34,-.76,-.56),left=dict(fin=(.80,.58,.10),palm=(-.12,.0,1),at=(.0,.29,.040),th=(20,10,0),el=(-.42,-.72,-.55))),
+ 'fifty':dict(st=(44,48,30),tilt=.36,palm=(.026,-.010,.014),trig=(12,36,26),th=(-36,-8),elR=(.34,-.76,-.56),left=dict(fin=(.80,.58,.10),palm=(-.12,.0,1),at=(.0,0.4,0.04),th=(20,10,0),el=(-.42,-.72,-.55))),
+ 'launcher':dict(st=(44,48,30),tilt=.36,palm=(.026,-.010,.014),trig=(12,36,26),th=(-36,-8),elR=(.34,-.76,-.56),left=dict(fin=(.80,.58,.10),palm=(-.12,.0,1),at=(.0,0.395,0.036),th=(20,10,0),el=(-.42,-.72,-.55))),
+ 'hmg':dict(st=(44,48,30),tilt=.36,palm=(.026,-.010,.014),trig=(12,36,26),th=(-36,-8),elR=(.34,-.76,-.56),left=dict(fin=(.80,.58,.10),palm=(-.12,.0,1),at=(.0,0.365,0.04),th=(20,10,0),el=(-.42,-.72,-.55))),
  'knife':dict(tilt=math.pi/2+.0,palm=(.022,-.050,-.002),trig=(50,60,40),th=(-20,-10),elR=(.30,-.80,-.52)),
 }
 def mat(n,c):

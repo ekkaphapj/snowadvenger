@@ -514,6 +514,9 @@ func next_warehouse_load(held: Array = []) -> Dictionary:
 		if gs.armory[id] > 0 and not have.has("weapon:" + id) and not gs.locker_weapons.any(func(w): return w["id"] == id) and not team().any(func(m): return m.weapon.get("id", "") == id):
 			gs.armory[id] -= 1
 			return {"type": "weapon:" + id, "label": Weapons.DEF[id]["name"], "amount": 1.0, "pos": at}
+	for k in Weapons.ROUNDS:
+		if int(gs.rounds[k]) + int(have.get("cannon:" + k, 0.0)) < int(Weapons.ROUNDS[k]["box"]) * 3:
+			return {"type": "cannon:" + k, "label": "ลัง" + Weapons.ROUNDS[k]["name"], "amount": float(Weapons.ROUNDS[k]["box"]), "pos": at}
 	for a in ["308", "12g"]:
 		if int(gs.locker_ammo.get(a, 0)) + int(have.get("ammo:" + a, 0.0)) < int(Weapons.AMMO[a]["box"]) * 2:
 			return {"type": "ammo:" + a, "label": Weapons.AMMO[a]["name"], "amount": float(Weapons.AMMO[a]["box"]) * 2.0, "pos": at}
@@ -563,6 +566,8 @@ func next_loot(who: CrewMember) -> Dictionary:
 
 func wants_repair(m: CrewMember) -> bool:
 	var gs := GameState
+	if cruiser.turret and cruiser.turret._mark != null: # not while the gun is needed
+		return false
 	if gs.spare_parts <= 0 or m.stamina < 30.0 or team().any(func(o): return o.task == "repair"):
 		return false
 	if minf(minf(gs.engine_integrity, gs.hull_integrity), gs.tire_integrity) > (78.0 if m.order == "operate" else (68.0 if float(m.data["fix"]) > 1.2 else 50.0)):

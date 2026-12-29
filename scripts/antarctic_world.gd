@@ -37,6 +37,7 @@ var sky_mat: ShaderMaterial
 var sun_light: DirectionalLight3D
 var aurora_fill_light: DirectionalLight3D
 var snow_particles: GPUParticles3D
+var king_storm: float = 0.0 # the White King calls the wind, see Horror
 var snow_pm: ParticleProcessMaterial
 var ground_drift_particles: GPUParticles3D
 
@@ -1045,6 +1046,22 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 		"type": "tire", "label": "ยางอะไหล่ยักษ์ (1 เส้น)", "amount": 1.0
 	})
 
+	# Rounds for the gun on the roof of the truck
+	for i in range(2):
+		var cx := 0.75 + i * 1.75
+		for k in range(3):
+			_add_box(wh, Vector3(1.15 - k * 0.12, 0.42, 0.62), Vector3(cx + (k % 2) * 0.05, 0.47 + k * 0.43, 6.95), _mat_station if i == 0 else _mat_dark_steel, Vector3(0, k * 4.0 - 3.0, 0))
+			_add_box(wh, Vector3(1.17 - k * 0.12, 0.07, 0.10), Vector3(cx + (k % 2) * 0.05, 0.47 + k * 0.43, 6.62), _mat_module_orange, Vector3(0, k * 4.0 - 3.0, 0))
+		var id: String = ["mg", "shell"][i]
+		var r: Dictionary = Weapons.ROUNDS[id]
+		_add_sign3d(wh, "%s (+%d)" % [r["name"], r["box"]], Vector3(cx, 2.15 + i * 0.35, 6.6), Vector3(0, 180, 0), Color(1.0, 0.82, 0.5), 0.0065)
+		warehouse_interactables.append({
+			"id": "wh_" + id, "pos": warehouse_center + Vector3(cx, 1.2, 6.0),
+			"prompt": "[E] หยิบลัง%s (+%d นัด)" % [r["name"], r["box"]],
+			"sub": "สำหรับปืนบนหลังคารถ วางที่ห้องเก็บเสบียงในรถ",
+			"type": "cannon:" + id, "label": "ลัง" + str(r["name"]), "amount": float(r["box"])
+		})
+
 	# 5. Real Poly Haven Medical Box Station
 	_add_box(wh, Vector3(2.2, 0.95, 1.0), Vector3(-1.8, 0.74, -6.8), mat_wood)
 	_spawn_prop(wh, "medical_box", Vector3(-1.8, 1.22, -6.7), Vector3(0, 0, 0), Vector3(1.6, 1.6, 1.6))
@@ -1162,10 +1179,10 @@ func _build_ruins() -> void:
 	var defs := [
 		{"id": "ruin_a", "z": -680.0, "dx": 54.0, "name": "ศูนย์วิจัยร้าง K-7", "seed": 7, "stock": [
 			["ammo:9mm", "กระสุน 9 มม.", 24.0], ["medkit", "ชุดปฐมพยาบาล", 1.0], ["food", "ลังอาหารแห้ง", 4.0], ["medkit", "ชุดปฐมพยาบาล", 1.0], ["fuel", "ถังน้ำมันดีเซล", 45.0], ["fuel", "ถังน้ำมันดีเซล", 45.0], ["parts", "กล่องอะไหล่", 3.0],
-			["food", "ลังอาหารแห้ง", 5.0], ["food", "ลังอาหารแห้ง", 4.0], ["flare", "กล่องพลุ", 2.0], ["weapon:shotgun", "ปืนลูกซอง", 1.0], ["ammo:12g", "ลูกซอง 12 เกจ", 18.0], ["ammo:308", "กระสุน .308", 10.0], ["medkit", "ชุดยาทดลอง", 1.0]]},
+			["food", "ลังอาหารแห้ง", 5.0], ["food", "ลังอาหารแห้ง", 4.0], ["flare", "กล่องพลุ", 2.0], ["weapon:hmg", "ปืนกลเบา 7.62", 1.0], ["ammo:12g", "ลูกซอง 12 เกจ", 18.0], ["ammo:762", "กระสุน 7.62", 100.0], ["medkit", "ชุดยาทดลอง", 1.0]]},
 		{"id": "ruin_b", "z": -1960.0, "dx": 54.0, "name": "ศูนย์วิจัยร้าง ZERO", "seed": 23, "stock": [
 			["ammo:556", "กระสุน 5.56", 60.0], ["medkit", "ชุดปฐมพยาบาล", 2.0], ["food", "ลังอาหารแห้ง", 5.0], ["medkit", "ชุดปฐมพยาบาล", 1.0], ["fuel", "ถังน้ำมันดีเซล", 50.0], ["fuel", "ถังน้ำมันดีเซล", 50.0], ["parts", "กล่องอะไหล่", 4.0],
-			["food", "ลังอาหารแห้ง", 5.0], ["food", "ลังอาหารแห้ง", 5.0], ["flare", "กล่องพลุ", 2.0], ["weapon:carbine", "ปืนไรเฟิลอัตโนมัติ", 1.0], ["ammo:556", "กระสุน 5.56", 90.0], ["ammo:12g", "ลูกซอง 12 เกจ", 18.0], ["parts", "กล่องอะไหล่", 3.0]]},
+			["food", "ลังอาหารแห้ง", 5.0], ["food", "ลังอาหารแห้ง", 5.0], ["flare", "กล่องพลุ", 2.0], ["weapon:fifty", "ไรเฟิลหนัก .50", 1.0], ["ammo:50", "กระสุน .50", 15.0], ["ammo:40mm", "ลูกระเบิด 40 มม.", 6.0], ["parts", "กล่องอะไหล่", 3.0]]},
 	]
 	for d in defs:
 		var z: float = d["z"]
@@ -1584,6 +1601,14 @@ func resolve_abandoned_stations_collision(old_pos: Vector3, new_pos: Vector3) ->
 				else: cur.z = max_z
 	return cur
 
+## Every store along the way holds something for the gun on the roof, more of it further in.
+func _find_rounds(z: float) -> void:
+	var mg := 100 + int(-z / 600.0) * 40
+	var shells := 3 + int(-z / 800.0)
+	GameState.add_rounds("mg", mg)
+	GameState.add_rounds("shell", shells)
+	GameState.notify("เจอกระสุนปืนรถด้วย! ยิงรัว +%d ปืนใหญ่ +%d" % [mg, shells], "good")
+
 func loot_abandoned_station_item(st: Dictionary, slot: String) -> void:
 	var loot_id := "%s:%s" % [str(st["id"]), slot]
 	match slot:
@@ -1618,6 +1643,7 @@ func loot_abandoned_station_item(st: Dictionary, slot: String) -> void:
 			GameState.spare_parts += int(st["parts_amt"])
 			GameState.medkits += int(st["med_amt"])
 			GameState.flares += int(st["flares_amt"])
+			_find_rounds(float(st["center"].z))
 			AudioManager.play_sfx("scavenge")
 			if NetworkManager.is_multiplayer:
 				NetworkManager.mark_local_override("supplies")
@@ -1975,6 +2001,7 @@ func _loot_cache(idx: int) -> void:
 	GameState.medkits += int(c["med"])
 	GameState.flares += int(c["flares"])
 	GameState.caches_scavenged += 1
+	_find_rounds(float(c["pos"].z))
 	AudioManager.play_sfx("scavenge")
 	if NetworkManager.is_multiplayer:
 		NetworkManager.mark_local_override("supplies")
@@ -2218,7 +2245,7 @@ func _update_weather(delta: float) -> void:
 					_weather_timer = randf_range(44.0, 56.0)
 					GameState.notify("หิมะหยุดตกแล้ว เข้าสู่ช่วงอากาศสงบและทัศนวิสัยแจ่มใส", "good")
 
-		GameState.storm_intensity = lerpf(GameState.storm_intensity, _target_storm, delta * 0.28)
+		GameState.storm_intensity = lerpf(GameState.storm_intensity, maxf(_target_storm, king_storm), delta * 0.28)
 		GameState.aurora_intensity = lerpf(GameState.aurora_intensity, _target_aurora, delta * 0.32)
 
 	# Dynamic temperature based on Day/Night AND Calm/Storm state!

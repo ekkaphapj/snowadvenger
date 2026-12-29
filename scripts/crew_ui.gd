@@ -185,6 +185,8 @@ func _process(delta: float) -> void:
 			pos.y = size.y * 0.46
 		elif mob and size.x < 1150.0: # a phone on its side: between the sticks, clear of every button
 			pos = Vector2(258.0, size.y * 0.43)
+		if GameState.gunning: # clear of the sights
+			pos = Vector2((size.x - w) * 0.5, 74.0 if size.x > size.y else 130.0)
 		_sub.position = pos
 	if _panel.visible:
 		_place_panel()

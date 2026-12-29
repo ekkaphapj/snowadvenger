@@ -11,6 +11,19 @@ const KIND := {
 		"hits": [[Vector3(0, 1.0, -0.6), 0.5, 1.0], [Vector3(0, 1.05, 0.25), 0.55, 1.0], [Vector3(0, 1.2, 1.0), 0.3, 1.4], [Vector3(0, 1.22, 1.42), 0.27, 2.6]]},
 	"zombie_seal": {"name": "แมวน้ำซอมบี้กลายพันธุ์", "hp": 130.0, "walk": 0.8, "run": 3.1, "nwalk": 0.8, "nrun": 2.4, "dmg": 11.0, "every": 1.3, "reach": 1.9, "sight": 13.0, "r": 0.5, "sfx": "mutant_roar", "flee": 0.0, "mutant": true,
 		"hits": [[Vector3(0, 0.45, -0.6), 0.45, 0.9], [Vector3(0, 0.55, 0.15), 0.5, 1.0], [Vector3(0, 0.85, 0.9), 0.34, 2.2]]},
+	# The horrors of the deep ice, run by Horror. truck: what one blow takes from the hull, the engine and the wheels.
+	"stalker": {"name": "Frost Stalker", "hp": 190.0, "walk": 1.7, "run": 8.2, "nwalk": 1.6, "nrun": 7.0, "dmg": 15.0, "every": 1.35, "reach": 2.8, "sight": 62.0, "r": 0.8, "sfx": "stalk_shriek", "flee": 0.0, "mutant": true, "horror": true, "base": 1.12, "hit": 0.42, "truck": [0.9, 0.0, 1.3],
+		"hits": [[Vector3(0, 1.45, -0.8), 0.36, 0.9], [Vector3(0, 1.52, 0.25), 0.42, 1.0], [Vector3(0, 1.35, 1.25), 0.27, 2.3], [Vector3(0, 0.7, 0.1), 0.42, 0.6]]},
+	"wraith": {"name": "Blizzard Wraith", "hp": 260.0, "walk": 2.2, "run": 6.2, "nwalk": 2.2, "nrun": 5.4, "dmg": 20.0, "every": 1.7, "reach": 2.7, "sight": 66.0, "r": 0.6, "sfx": "wraith_wail", "flee": 0.0, "mutant": true, "horror": true, "base": 1.1, "hit": 0.45, "truck": [],
+		"hits": [[Vector3(0, 1.0, -0.1), 0.34, 0.7], [Vector3(0, 1.95, 0), 0.42, 1.0], [Vector3(0, 2.6, 0.02), 0.25, 2.2]]},
+	"burrower": {"name": "Ice Burrower", "hp": 620.0, "walk": 3.0, "run": 9.0, "nwalk": 2.4, "nrun": 5.0, "dmg": 28.0, "every": 1.7, "reach": 4.6, "sight": 74.0, "r": 1.5, "sfx": "burrow_screech", "flee": 0.0, "mutant": true, "horror": true, "base": 1.25, "hit": 0.55, "truck": [1.4, 1.8, 2.3],
+		"hits": [[Vector3(0, 0.6, -1.4), 0.74, 0.7], [Vector3(0, 1.9, -0.4), 0.74, 1.0], [Vector3(0, 2.3, 0.7), 0.62, 1.0], [Vector3(0, 2.1, 1.5), 0.52, 2.0]]},
+	"hollow_bear": {"name": "Hollow Bear", "hp": 980.0, "walk": 1.8, "run": 7.4, "nwalk": 2.2, "nrun": 9.0, "dmg": 34.0, "every": 1.75, "reach": 3.9, "sight": 70.0, "r": 1.4, "sfx": "hollow_roar", "flee": 0.0, "mutant": true, "horror": true, "base": 1.72, "hit": 0.45, "truck": [2.8, 1.2, 0.0],
+		"hits": [[Vector3(0, 1.0, -0.6), 0.5, 1.0], [Vector3(0, 1.2, 0.3), 0.6, 1.0], [Vector3(0, 1.25, 1.0), 0.34, 1.3], [Vector3(0, 1.18, 1.44), 0.25, 2.2]]},
+	"leviathan": {"name": "Glacier Leviathan", "hp": 3400.0, "walk": 3.0, "run": 8.0, "nwalk": 2.2, "nrun": 4.0, "dmg": 46.0, "every": 2.6, "reach": 6.6, "sight": 95.0, "r": 2.6, "sfx": "levi_roar", "flee": 0.0, "mutant": true, "horror": true, "base": 1.18, "hit": 0.80, "truck": [6.0, 2.0, 2.0],
+		"hits": [[Vector3(0, 1.0, -2.6), 1.15, 0.8], [Vector3(0, 1.7, 0.3), 1.3, 1.0], [Vector3(0, 2.6, 2.4), 1.0, 1.2], [Vector3(0, 1.95, 3.3), 0.48, 2.4]]},
+	"white_king": {"name": "The White King", "hp": 5200.0, "walk": 2.6, "run": 6.4, "nwalk": 2.8, "nrun": 5.4, "dmg": 42.0, "every": 2.3, "reach": 5.2, "sight": 130.0, "r": 1.4, "sfx": "king_roar", "flee": 0.0, "mutant": true, "horror": true, "base": 1.55, "hit": 0.65, "truck": [5.0, 2.0, 1.0],
+		"hits": [[Vector3(0, 1.1, 0), 0.46, 0.7], [Vector3(0, 2.8, 0), 0.62, 1.0], [Vector3(0, 3.68, 0.15), 0.28, 2.4]]},
 }
 
 static var _materials: Dictionary = {}
@@ -51,7 +64,7 @@ func setup(k: String, w: AntarcticWorld) -> void:
 	var mi: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
 	for i in range(mi.mesh.get_surface_count()):
 		mi.set_surface_override_material(i, _material(k, mi.mesh.surface_get_material(i).resource_name))
-	mi.visibility_range_end = 190.0
+	mi.visibility_range_end = 190.0 if not k in ["leviathan", "white_king"] else 420.0
 	ap = scene.find_children("*", "AnimationPlayer", true, false)[0]
 	for a in ["idle", "walk", "run"]:
 		ap.get_animation(a).loop_mode = Animation.LOOP_LINEAR
@@ -70,6 +83,13 @@ static func _material(k: String, part: String) -> StandardMaterial3D:
 		m.roughness = 0.9
 		if k == "mammoth":
 			m.albedo_color = Color(1.9, 1.75, 1.6)
+		elif KIND[k].has("horror"):
+			m.albedo_color = {"stalker": Color(0.84, 0.86, 0.92), "wraith": Color(0.50, 0.58, 0.68), "burrower": Color(0.56, 0.56, 0.60), "hollow_bear": Color(0.80, 0.82, 0.88), "leviathan": Color(0.60, 0.68, 0.78), "white_king": Color(0.62, 0.70, 0.80)}[k]
+			m.roughness = 0.75
+			if ResourceLoader.exists("res://assets/life/%s_glow.webp" % k):
+				m.emission_enabled = true
+				m.emission_texture = load("res://assets/life/%s_glow.webp" % k)
+				m.emission_energy_multiplier = 2.4
 		elif k == "zombie_bear" or k == "zombie_seal":
 			m.albedo_color = Color(1.35, 1.35, 1.35)
 			m.roughness = 0.6
@@ -77,8 +97,17 @@ static func _material(k: String, part: String) -> StandardMaterial3D:
 			m.emission_texture = load("res://assets/life/%s_glow.webp" % k)
 			m.emission_energy_multiplier = 3.0
 	else:
-		m.albedo_color = {"gloss_black": Color(0.02, 0.02, 0.02), "claw": Color(0.08, 0.07, 0.06), "bone": Color(0.78, 0.72, 0.58), "ivory": Color(0.88, 0.80, 0.64), "glow_eye": Color(1.0, 0.22, 0.04)}[part]
+		m.albedo_color = {"gloss_black": Color(0.02, 0.02, 0.02), "claw": Color(0.08, 0.07, 0.06), "bone": Color(0.78, 0.72, 0.58), "ivory": Color(0.88, 0.80, 0.64), "glow_eye": Color(1.0, 0.22, 0.04), "claw2": Color(0.16, 0.15, 0.15), "ice": Color(0.34, 0.56, 0.70), "eye_blue": Color(0.45, 0.85, 1.0)}[part]
 		m.roughness = 0.35
+		if part == "ice":
+			m.roughness = 0.12
+			m.metallic_specular = 0.9
+			m.rim_enabled = true
+			m.rim = 0.8
+		if part == "eye_blue":
+			m.emission_enabled = true
+			m.emission = Color(0.25, 0.75, 1.0)
+			m.emission_energy_multiplier = 7.0
 		if part == "glow_eye":
 			m.emission_enabled = true
 			m.emission = Color(1.0, 0.2, 0.02)
@@ -109,7 +138,7 @@ func provoke(who: Node) -> void:
 	_set_state("hunt")
 
 # ------------------------------------------------------------------ run by another player's game, see SharedWorld
-const STATES := ["wander", "warn", "hunt", "raid", "flee", "dead"]
+const STATES := ["wander", "warn", "hunt", "raid", "flee", "dead", "stalk", "dive"]
 const MOVES := ["idle", "walk", "run", "attack", "roar", "die"]
 var remote: bool = false
 var _track := NetTrack.new()
@@ -119,7 +148,10 @@ var _net_speed: float = 1.0
 
 func row(i: int) -> Array:
 	var p := global_position
-	return [i, snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01), snappedf(yaw, 0.01), STATES.find(state), MOVES.find(_anim), snappedf(ap.speed_scale, 0.01), int(ceilf(hp)), _strikes, (1 if boss else 0) + (2 if keep else 0)]
+	return [i, snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01), snappedf(yaw, 0.01), STATES.find(state), MOVES.find(_anim), snappedf(ap.speed_scale, 0.01), int(ceilf(hp)), _strikes, (1 if boss else 0) + (2 if keep else 0)] + _more()
+
+func _more() -> Array: # what only some kinds have to tell
+	return []
 
 func follow_row(r: Array, ts: float) -> void:
 	var at := Vector3(r[1], r[2], r[3])
@@ -186,7 +218,7 @@ func spawn(at: Vector3, facing: float) -> void:
 	info = KIND[kind]
 	keep = false
 	boss = false
-	scale = Vector3.ONE
+	scale = Vector3.ONE * float(info.get("base", 1.0))
 	hp = info["hp"]
 	alive = true
 	state = "wander"
@@ -252,10 +284,17 @@ func take_hit(amount: float, from: Node) -> void:
 	if float(info["flee"]) > 0.0 and hp < float(info["hp"]) * float(info["flee"]) and state != "flee":
 		_set_state("flee")
 		return
-	if from is Node3D and state != "flee" and (from is PlayerController or not from.aboard):
+	if from is PlayerController and GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE or (from is CrewMember or from is FriendBody) and from.aboard:
+		_shot_from_truck()
+		return
+	if from is Node3D and state != "flee":
 		target = from
 		if state != "hunt":
 			_set_state("hunt")
+
+func _shot_from_truck() -> void:
+	if state != "raid" and state != "flee":
+		_set_state("flee" if not info["mutant"] else "hunt")
 
 func _die(from: Node) -> void:
 	alive = false
@@ -266,7 +305,7 @@ func _die(from: Node) -> void:
 		NetworkManager.tell({"e": "kill", "c": get_index(), "by": from.pid if from is FriendBody else from.owner_id, "n": Combat.I.crew.members.find(from) if from is CrewMember else -1})
 		return
 	GameState.creatures_killed += 1
-	AudioManager.play_sfx(info["sfx"], -8.0, 0.72)
+	AudioManager.play_sfx(info["sfx"], -8.0 if not info.has("horror") else -3.0, 0.72)
 	Combat.I.crew.on_creature_killed(self, from)
 
 func alert(at: Vector3) -> void:
@@ -296,6 +335,8 @@ func _set_state(s: String) -> void:
 const VOICE := {
 	"polar_bear": [["bear_huff"], ["bear_growl", "bear_huff"]], "mammoth": [["mammoth_rumble"], ["mammoth_rumble"]],
 	"zombie_bear": [["mutant_click", "mutant_growl"], ["mutant_growl", "mutant_scream"]], "zombie_seal": [["mutant_click", "seal_moan"], ["seal_moan", "mutant_growl"]],
+	"stalker": [["stalk_click"], ["stalk_click", "stalk_shriek"]], "wraith": [["wraith_wail"], ["wraith_hiss", "wraith_wail"]], "burrower": [["burrow_rumble"], ["burrow_screech", "burrow_rumble"]],
+	"hollow_bear": [["bear_growl"], ["hollow_roar", "bear_growl"]], "leviathan": [["levi_song"], ["levi_roar", "levi_song"]], "white_king": [["king_voice"], ["king_roar", "king_voice"]],
 }
 var _voice_in: float = 4.0
 var _stride: float = 0.0
@@ -305,11 +346,13 @@ func _sounds(delta: float, moved: float) -> void:
 	if _voice_in <= 0.0:
 		var angry := state in ["hunt", "raid", "warn"]
 		_voice_in = randf_range(2.2, 4.5) if angry else randf_range(6.0, 14.0)
-		AudioManager.play_at((VOICE[kind][1 if angry else 0] as Array).pick_random(), global_position, -3.0 if angry else -7.0, 60.0 if kind == "mammoth" else 42.0, 1.8 if kind == "mammoth" else 1.0)
+		AudioManager.play_at((VOICE[kind][1 if angry else 0] as Array).pick_random(), global_position, -3.0 if angry else -7.0, 60.0 if kind == "mammoth" else (85.0 if info.has("horror") else 42.0), 1.8 if kind == "mammoth" else 1.0)
 	_stride += moved
-	if _stride > (1.9 if kind == "mammoth" else 1.1):
+	if _stride > (1.9 if kind in ["mammoth", "white_king", "hollow_bear"] else 1.1):
 		_stride = 0.0
-		if kind == "mammoth":
+		if kind in ["wraith", "burrower", "leviathan"]:
+			return
+		if kind in ["mammoth", "white_king", "hollow_bear"]:
 			AudioManager.play_at("step_giant", global_position, -3.0, 45.0)
 		elif kind != "zombie_seal":
 			AudioManager.play_at("step_floor%d" % (randi() % 3) if home or not home_station.is_empty() else "step_snow%d" % (randi() % 4), global_position, -7.0, 24.0, 0.68)
@@ -505,8 +548,8 @@ func _step(to: Vector3, delta: float) -> void:
 			if state != "hunt":
 				_set_state("wander")
 			return
-	p = world.resolve_people(old, p, minf(float(info["r"]), 0.55 if info["mutant"] else 1.6))
-	p = Combat.I.cruiser.push_outside_hull(p)
+	p = world.resolve_people(old, p, minf(float(info["r"]), 0.55 if info["mutant"] and not info.has("horror") else 1.6))
+	p = Combat.I.cruiser.push_outside_hull(p, float(info["r"]) if info.has("horror") else 0.0)
 	p.y = world.get_floor_height_for_player(p)
 	p.y = lerpf(old.y, p.y, minf(1.0, delta * 12.0))
 	global_position = p
@@ -525,7 +568,7 @@ func _strike(delta: float) -> void:
 			_anim = ""
 			_play("attack", 1.0)
 			_strikes = (_strikes + 1) % 16
-			_hit_at = 0.42 if kind != "mammoth" else 0.65
+			_hit_at = info.get("hit", 0.42 if kind != "mammoth" else 0.65)
 			_next_hit = info["every"]
 		elif not (ap.is_playing() and ap.current_animation == "attack"):
 			_play("idle", 1.4)

@@ -2,7 +2,22 @@ extends Node3D
 class_name Wildlife
 ## Decides which animals are about. A fixed pool is reused, so nothing is loaded in the middle of play.
 
-const POOL := {"polar_bear": 3, "mammoth": 3, "zombie_bear": 3, "zombie_seal": 3}
+const POOL := {"polar_bear": 3, "mammoth": 3, "zombie_bear": 3, "zombie_seal": 3, "stalker": 4, "wraith": 2, "burrower": 2, "hollow_bear": 2, "leviathan": 1, "white_king": 1}
+# Where each horror begins to roam (metres from the centre), how often it is chosen, and when it comes out:
+# "storm" only in a blizzard, "night" only in the dark, "dark" in either, "" at any hour.
+const ROAM := {"stalker": [500.0, 1.2, "dark"], "wraith": [900.0, 1.6, "storm"], "burrower": [1230.0, 0.9, ""], "hollow_bear": [1450.0, 1.5, "night"]}
+
+## Is this the hour of that kind?
+static func abroad(k: String) -> bool:
+	if not ROAM.has(k):
+		return true
+	var storm := GameState.storm_intensity > 0.42
+	var night := GameState.is_night_time()
+	match str(ROAM[k][2]):
+		"storm": return storm
+		"night": return night
+		"dark": return storm or night
+	return true
 
 var world: AntarcticWorld
 var cruiser: SnowCruiser
@@ -11,6 +26,8 @@ var pool: Array[Creature] = []
 
 var _check_in: float = 8.0
 var _raid_in: float = 90.0
+var _horror_in: float = 50.0
+var _told: Dictionary = {}     # when a blow against the truck was last reported
 var _lairs: Dictionary = {} # building or station id -> [[kind, local position], ...], drawn once per expedition
 var _awake: Dictionary = {}
 var _seen: Dictionary = {}
@@ -19,7 +36,7 @@ func build() -> void:
 	var n := 0
 	for k in POOL:
 		for i in range(POOL[k]):
-			var c := Creature.new()
+			var c: Creature = Horror.new() if Creature.KIND[k].has("horror") else Creature.new()
 			c.name = "%s_%d" % [k, i]
 			add_child(c)
 			c.setup(k, world)
@@ -86,6 +103,8 @@ func reset() -> void:
 		c.despawn()
 	_check_in = 10.0
 	_raid_in = 90.0
+	_horror_in = 50.0
+	_told.clear()
 	_awake.clear()
 	_seen.clear()
 	_lairs.clear()
@@ -135,6 +154,7 @@ func _process(delta: float) -> void:
 		_check_in = randf_range(9.0, 17.0)
 		_maybe_spawn(all.pick_random())
 	_watch_cruiser(delta)
+	_send_horrors(delta, all)
 	_hunted(focus)
 
 func _away(p: Vector3, all: Array[Vector3]) -> float:
@@ -211,6 +231,66 @@ func _maybe_spawn(focus: Vector3) -> void:
 	else:
 		add("polar_bear", p, face)
 
+# ------------------------------------------------------------------ the horrors
+## The deeper into the ice, the sooner the next one comes and the worse it is.
+func _send_horrors(delta: float, all: Array[Vector3]) -> void:
+	var gs := GameState
+	var focus := all[0]
+	for p in all:
+		if p.z < focus.z:
+			focus = p
+	if focus.z > -500.0 or focus.z < gs.DESTINATION_Z + 210.0:
+		return
+	var deep := clampf((-focus.z - 500.0) / 1700.0, 0.0, 1.0)
+	var out := focus.distance_to(cruiser.global_position) > 14.0
+	for c in pool: # daylight, or the end of the storm, sends them home
+		if c is Horror and c.alive and not c.keep and not (c as Horror).leaving and not abroad(c.kind):
+			(c as Horror).leave()
+	_horror_in -= delta * (1.0 + gs.storm_intensity) * (1.35 if gs.is_night_time() else 1.0)
+	if _horror_in > 0.0:
+		return
+	_horror_in = lerpf(80.0, 42.0, deep) * randf_range(0.8, 1.25)
+	var about := pool.filter(func(c): return c.visible and c.alive and c is Horror and not c.keep).size()
+	if about >= 1 + int(deep * 2.4) + (1 if all.size() > 2 else 0) or gs.crew_health < 25.0 or world.is_sheltered(focus) and randf() < 0.5:
+		return
+	var kinds: Array = []
+	var sum := 0.0
+	for k in ROAM:
+		if -focus.z > ROAM[k][0] and abroad(k) and (out or k != "wraith"):
+			var w: float = float(ROAM[k][1]) * (1.0 + clampf((-focus.z - float(ROAM[k][0])) / 700.0, 0.0, 1.0) * 0.4)
+			kinds.append([k, w])
+			sum += w
+	if kinds.is_empty():
+		return
+	var pick := randf() * sum
+	for k in kinds:
+		pick -= k[1]
+		if pick <= 0.0:
+			var list: Array = [k[0]]
+			if k[0] == "stalker": # they hunt in packs further in
+				for i in range(int(deep * 2.6)):
+					list.append("stalker")
+			summon(list, focus, 62.0 if k[0] != "burrower" else 46.0)
+			return
+
+## Puts horrors around a place and lets them know.
+func summon(kinds: Array, around: Vector3, far: float) -> Array[Creature]:
+	var out: Array[Creature] = []
+	var a := randf() * TAU
+	for k in kinds:
+		for attempt in range(8):
+			var p := around + Vector3(cos(a), 0, sin(a)) * far
+			a += 0.5
+			if world.is_sheltered(p) or world.is_in_crevasse(p.x, p.z) or absf(p.x - world.get_corridor_center_x(p.z)) > 105.0:
+				continue
+			p.y = world.get_terrain_height(p.x, p.z)
+			var c := add(k, p, atan2(around.x - p.x, around.z - p.z))
+			if c:
+				(c as Horror).wake()
+				out.append(c)
+			break
+	return out
+
 # A cruiser with nobody on board attracts animals.
 func _watch_cruiser(delta: float) -> void:
 	if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE or cruiser.global_position.z > -250.0:
@@ -238,10 +318,18 @@ func _watch_cruiser(delta: float) -> void:
 		GameState.notify("มีสัตว์กำลังมุ่งไปที่รถ และไม่มีใครเฝ้า! รีบกลับไปที่รถ", "danger")
 
 func on_raid_hit(c: Creature) -> void:
-	GameState.wear_vehicle(0.0, 5.0)
-	AudioManager.play_sfx("impact", -10.0)
+	var t: Array = c.info.get("truck", [5.0, 0.0, 0.0])
+	var k := 1.0 if not c is Horror else 1.0 / sqrt(float(cruiser.plan["wear"])) # even the rover feels these
+	GameState.wear_vehicle(0.0, float(t[0]) * k, float(t[1]) * k, float(t[2]) * k)
+	AudioManager.play_sfx("impact", -10.0 if not c is Horror else -3.0)
 	AudioManager.play_at("claw_metal", c.global_position, -2.0, 60.0)
-	if randf() < 0.4 and GameState.food > 0 and Combat.I.crew.unguarded() and not following():
+	if c is Horror:
+		Combat.I.shake(c.global_position, 0.3 + float(t[0]) * 0.06)
+		var now := GameState.expedition_elapsed_sec
+		if now - float(_told.get(c.kind, -100.0)) > 5.0:
+			_told[c.kind] = now
+			GameState.notify("%s กำลังโจมตีรถ! ตัวถัง %.0f%%  เครื่อง %.0f%%  ล้อ %.0f%%" % [c.info["name"], GameState.hull_integrity, GameState.engine_integrity, GameState.tire_integrity], "danger")
+	elif randf() < 0.4 and GameState.food > 0 and Combat.I.crew.unguarded() and not following():
 		GameState.use_stock({"food": 1})
 		GameState.notify("%sตะปบรถเสียหายและคาบเสบียงไป 1 ชุด!" % c.info["name"], "danger")
 	else:

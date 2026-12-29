@@ -9,7 +9,7 @@ import re, struct, sys, os
 
 # Everything here is loaded by AntarcticWorld.build_rest() and later, never before.
 REST = re.compile("|".join([
-    r"^assets/life/(?!detail_(?:leather|wood))", r"^assets/audio/(?!ui_click|wind_loop)",
+    r"^assets/life/(?!detail_(?:leather|wood)|outside|grime)", r"^assets/audio/(?!ui_click|wind_loop)",
     r"^assets/terrain/chunk_(0[3-9]|1\d)\.res", r"^assets/terrain/(rock|heightmap)\.res",
     r"^assets/(models|props)/",
     r"^assets/pbr/(brown_leather|concrete_floor_02|brown_planks_05|corrugated_iron_02|metal_plate)/",

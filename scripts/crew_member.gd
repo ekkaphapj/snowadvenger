@@ -4,7 +4,7 @@ class_name CrewMember
 
 const WALK := 1.35     # natural speed of the walk and run cycles
 const RUN := 3.2
-const CARRY_PROPS := {"fuel": ["metal_jerrycan", 1.0], "food": ["ammo_box", 1.6], "parts": ["metal_tool_chest", 0.8], "medkit": ["medical_box", 1.0], "flare": ["ammo_box", 1.2], "ammo": ["ammo_box", 1.4], "weapon": ["ammo_box", 1.8]}
+const CARRY_PROPS := {"fuel": ["metal_jerrycan", 1.0], "food": ["ammo_box", 1.6], "parts": ["metal_tool_chest", 0.8], "medkit": ["medical_box", 1.0], "flare": ["ammo_box", 1.2], "ammo": ["ammo_box", 1.4], "cannon": ["ammo_box", 1.7], "weapon": ["ammo_box", 1.8]}
 
 var data: Dictionary
 var mgr: CrewManager
@@ -74,7 +74,7 @@ const STAYS := 0   # waits aboard: what everybody does unless told otherwise
 const ONCE := 1    # called over by radio: until they are back in the truck
 const ALWAYS := 2  # goes along every time
 const ORDERS := ["follow", "wait", "guard", "load", "scavenge", "drive", "operate", "dine", "return"]
-const GUNS := ["", "pistol", "shotgun", "rifle", "carbine"]
+const GUNS := ["", "pistol", "shotgun", "rifle", "carbine", "hmg", "fifty", "launcher"]
 var puppet: bool = false
 var owner_id: String = ""      # the player who invited them, when that is somebody else
 var news_at: int = 0
@@ -644,7 +644,7 @@ func _take_gun() -> void:
 	# From the gun locker by the door, the best one there is ammunition for.
 	if not weapon.is_empty() or not carrying.is_empty():
 		return
-	for id in ["rifle", "shotgun", "carbine", "pistol"]:
+	for id in ["fifty", "hmg", "rifle", "shotgun", "carbine", "pistol"]:
 		for w in GameState.locker_weapons:
 			if w["id"] == id and int(w["mag"]) + int(GameState.locker_ammo.get(Weapons.DEF[id]["ammo"], 0)) > 0:
 				GameState.locker_weapons.erase(w)

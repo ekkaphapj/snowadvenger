@@ -499,7 +499,8 @@ func friend_shot(pid: String, id: String) -> void:
 			pose.swing = 1.0
 			AudioManager.play_at("knife_swing", _remote_avatars[pid]["root"].global_position, -6.0, 14.0)
 		else:
-			pose.kick = float(Weapons.DEF[id]["kick"])
+			if not id in ["mg", "cannon"]:
+				pose.kick = float(Weapons.DEF[id]["kick"])
 
 func _feed(av: Dictionary, p: Dictionary) -> void:
 	var pmode := int(p.get("mode", 1))

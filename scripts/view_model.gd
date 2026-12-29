@@ -4,7 +4,7 @@ class_name ViewModel
 
 const SCALE := 0.72 # nearer and smaller: the same picture, but it does not reach through walls
 # Where the grip is, seen from the eye: at the hip, and while running.
-const HIP := {"shotgun": Vector3(0.115, -0.215, -0.33), "rifle": Vector3(0.115, -0.215, -0.31), "carbine": Vector3(0.105, -0.225, -0.32), "pistol": Vector3(0.075, -0.165, -0.46), "knife": Vector3(0.20, -0.20, -0.42)}
+const HIP := {"shotgun": Vector3(0.115, -0.215, -0.33), "rifle": Vector3(0.115, -0.215, -0.31), "carbine": Vector3(0.105, -0.225, -0.32), "hmg": Vector3(0.115, -0.235, -0.32), "fifty": Vector3(0.125, -0.245, -0.30), "launcher": Vector3(0.115, -0.235, -0.34), "pistol": Vector3(0.075, -0.165, -0.46), "knife": Vector3(0.20, -0.20, -0.42)}
 
 var id: String = ""
 var aim: float = 0.0         # 0 at the hip, 1 through the sights
@@ -74,7 +74,7 @@ func eject() -> Vector3:
 	return global_transform * (Weapons.DEF[id]["eject"] as Vector3)
 
 func scoped() -> bool:
-	return id == "rifle" and aim > 0.92 and _since > 0.10
+	return id in ["rifle", "fifty"] and aim > 0.92 and _since > 0.10
 
 func update(delta: float, look: Vector2, speed: float, sprinting: bool, blocked: float, empty: bool) -> void:
 	visible = id != ""
@@ -120,6 +120,7 @@ func update(delta: float, look: Vector2, speed: float, sprinting: bool, blocked:
 	var slide := Vector3.ZERO
 	var mag := Vector3.ZERO
 	var turn_r := Vector3.ZERO
+	var spin := 0.0 # the drum
 	match id:
 		"shotgun":
 			var k := _wave(_since, 0.26, 0.42, 0.50, 0.66)
@@ -137,6 +138,14 @@ func update(delta: float, look: Vector2, speed: float, sprinting: bool, blocked:
 			arm_r = Vector3(0.030, 0.030, 0.0) * lift + Vector3(0, 0, 0.088) * back
 			r += Vector3(0.05, 0.05, -0.16) * lift
 			at += Vector3(-0.02, -0.02, 0.0) * lift
+		"hmg":
+			slide.z = 0.040 * _wave(_since, 0.0, 0.015, 0.03, 0.06)
+		"fifty":
+			slide.z = 0.075 * _wave(_since, 0.0, 0.03, 0.07, 0.16)
+			r += Vector3(0.05, 0, 0) * _wave(_since, 0.0, 0.06, 0.12, 0.55)
+		"launcher":
+			if _since < 0.5:
+				spin = -PI / 3.0 * (1.0 - _wave(_since, -1.0, -0.5, 0.06, 0.34))
 		"carbine":
 			slide.z = 0.045 * _wave(_since, 0.0, 0.015, 0.03, 0.06)
 		"pistol":
@@ -149,12 +158,12 @@ func update(delta: float, look: Vector2, speed: float, sprinting: bool, blocked:
 			at += Vector3(-0.20 * _side, 0.10, -0.16) * cut + Vector3(0.10 * _side, 0.06, 0.08) * pull
 			r += Vector3(0.10, 0.95 * _side, 1.1 * _side) * cut + Vector3(0.3, -0.5 * _side, 0) * pull
 			r += Vector3(0.45, 0.42, -0.35)
-	if reload_at >= 0.0 and id in ["pistol", "carbine", "rifle"]:
+	if reload_at >= 0.0 and id in ["pistol", "carbine", "rifle", "hmg", "fifty", "launcher"]:
 		var a := reload_at
 		var tip := _wave(a, 0.0, 0.14, 0.80, 0.98)
 		r += Vector3(0.24, 0.10, -0.42) * tip
 		at += Vector3(-0.03, 0.045, 0.02) * tip
-		var to_mag: Vector3 = {"carbine": Vector3(0, -0.10, 0.15), "rifle": Vector3(0, -0.06, 0.20), "pistol": Vector3(0, -0.09, 0.03)}[id]
+		var to_mag: Vector3 = {"carbine": Vector3(0, -0.10, 0.15), "rifle": Vector3(0, -0.06, 0.20), "pistol": Vector3(0, -0.09, 0.03), "hmg": Vector3(0, -0.09, 0.21), "fifty": Vector3(0, -0.07, 0.25), "launcher": Vector3(0, -0.07, 0.21)}[id]
 		arm_l = to_mag * _wave(a, 0.02, 0.14, 0.66, 0.82) + Vector3(-0.05, -0.34, 0.06) * _wave(a, 0.18, 0.34, 0.42, 0.58)
 		if a > 0.16 and a < 0.62:
 			mag = Vector3(-0.05, -0.34, 0.06) * _wave(a, 0.18, 0.34, 0.42, 0.58)
@@ -168,7 +177,7 @@ func update(delta: float, look: Vector2, speed: float, sprinting: bool, blocked:
 	var m: Node3D = _models[id]
 	m.visible = not scoped()
 	_put(m, "Slide", slide, Vector3(0, 0, 0.9 * _wave(_since, 0.36, 0.48, 0.86, 0.98)) if id == "rifle" else Vector3.ZERO)
-	_put(m, "Mag", mag, Vector3.ZERO)
+	_put(m, "Mag", mag, Vector3(0, 0, spin))
 	_put(m, "ArmR", arm_r, turn_r)
 	_put(m, "ArmL", arm_l, Vector3.ZERO)
 

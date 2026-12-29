@@ -336,8 +336,8 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 		Station.ceiling_light(b, Vector3(5.5, g + h - 0.05, z))
 
 	# armoury
-	_rack(b, m, Vector3(-3.84, g, 6.2), 90.0, ["rifle", "rifle", "shotgun", "carbine"])
-	_rack(b, m, Vector3(-3.84, g, 9.4), 90.0, ["shotgun", "carbine", "pistol", "pistol"])
+	_rack(b, m, Vector3(-3.84, g, 6.2), 90.0, ["fifty", "rifle", "shotgun", "carbine"])
+	_rack(b, m, Vector3(-3.84, g, 9.4), 90.0, ["launcher", "hmg", "carbine", "pistol"])
 	Station.rack(b, Vector3(0.6, g, 7.5), -90.0, 6.0, 77, true)
 	b.prop(b.interior, "ammo_box", Vector3(-1.9, g, 11.3), 10.0, 2.6)
 	b.prop(b.interior, "ammo_box", Vector3(-0.9, g, 11.3), -8.0, 2.6)
@@ -679,7 +679,7 @@ static func loot_model(type: String) -> Node3D:
 		"parts": parts = [["metal_tool_chest", 1.1]]
 		"medkit": parts = [["medical_box", 1.4]]
 		"flare": parts = [["ammo_box", 1.4]]
-		"ammo": parts = [["ammo_box", 1.5]]
+		"ammo", "cannon": parts = [["ammo_box", 1.5]]
 		"weapon":
 			var g := Weapons.make_model(type.get_slice(":", 1))
 			g.rotation_degrees = Vector3(0, 60, 90)

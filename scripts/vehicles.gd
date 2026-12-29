@@ -31,7 +31,7 @@ const LIST := {
 			{"name": "ด้านขวา", "pos": Vector3(2.88, 5.95, 2.6), "yaw": -90.0, "pitch": -20.0},
 		],
 		"sees": 65.0, "radar": false, "axles": [-6.25, -3.75, 4.90, 7.40], "track": 2.72,
-		"lamps": Vector3(1.72, 2.25, -9.15), "beacon": Vector3(0.0, 7.05, -5.6), "exhaust": Vector3(-2.25, 7.5, -4.25), "button": Vector3(2.95, 0.0, 1.62),
+		"lamps": Vector3(1.72, 2.25, -9.15), "beacon": Vector3(0.0, 7.05, -5.6), "exhaust": Vector3(-2.25, 7.5, -4.25), "button": Vector3(2.95, 0.0, 1.62), "turret": Vector3(-0.75, 6.66, 5.05),
 		"warm": [[Vector3(0.6, 2.8, 8.6), Vector3(0, 2.4, 0)], [Vector3(0.2, 5.4, 7.6), Vector3(0, 5.2, -7)], [Vector3(0, 5.3, -5.7), Vector3(0, 4.6, -12)]],
 	},
 	"rover": {
@@ -55,7 +55,7 @@ const LIST := {
 			{"name": "ด้านขวา", "pos": Vector3(2.72, 4.62, 1.2), "yaw": -90.0, "pitch": -18.0},
 		],
 		"sees": 170.0, "radar": true, "axles": [-6.20, 2.70, 5.20, 7.70], "track": 2.14,
-		"lamps": Vector3(1.30, 2.40, -8.15), "beacon": Vector3(0.0, 5.05, -4.2), "exhaust": Vector3(-1.9, 0.95, 10.1), "button": Vector3(2.95, 0.0, 1.10),
+		"lamps": Vector3(1.30, 2.40, -8.15), "beacon": Vector3(0.0, 5.05, -4.2), "exhaust": Vector3(-1.9, 0.95, 10.1), "button": Vector3(2.95, 0.0, 1.10), "turret": Vector3(-0.10, 5.62, 4.62),
 		"warm": [[Vector3(0.3, 3.9, 1.0), Vector3(-0.4, 3.0, -6)], [Vector3(0.2, 4.2, 9.2), Vector3(0, 3.0, 2)], [Vector3(-0.95, 3.5, -4.3), Vector3(-0.6, 2.9, -10)]],
 	},
 }

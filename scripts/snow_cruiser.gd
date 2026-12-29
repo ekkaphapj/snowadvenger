@@ -15,6 +15,7 @@ var current_pitch: float = 0.0
 var current_roll: float = 0.0
 var wheel_spin: float = 0.0
 var shake_trauma: float = 0.0
+var turret: Turret
 var crevasse_recover_cooldown: float = 0.0
 
 # Visual & Animated Nodes
@@ -129,7 +130,7 @@ func _ready() -> void:
 # Each truck is built once below its own node and kept, so changing one's mind on the menu is instant.
 const PARTS := ["body", "door_pivot", "_interior_root", "_glass_root", "_glass_parts", "steering_wheel_node", "stove_fire_light", "_cockpit_display", "_radar_vp",
 	"wheels", "front_wheel_pivots", "spare_tire_meshes", "headlights", "cabin_lights", "beacon_light", "snow_spray_l", "snow_spray_r", "exhaust_particles",
-	"interior_doors", "interior_box_colliders", "interior_circle_colliders", "interior_interactables", "control", "_furnished", "_mat_hull", "suits"]
+	"interior_doors", "interior_box_colliders", "interior_circle_colliders", "interior_interactables", "control", "turret", "_furnished", "_mat_hull", "suits"]
 
 var kind: String = "polar"
 var plan: Dictionary = Vehicles.LIST["polar"]
@@ -174,7 +175,7 @@ func _build_body() -> void:
 		var empty: Array = get(n).duplicate() # keeps the element type
 		empty.clear()
 		set(n, empty)
-	for n in ["door_pivot", "steering_wheel_node", "stove_fire_light", "_cockpit_display", "_radar_vp", "control"]:
+	for n in ["door_pivot", "steering_wheel_node", "stove_fire_light", "_cockpit_display", "_radar_vp", "control", "turret"]:
 		set(n, null)
 	_furnished = false
 	body = Node3D.new()
@@ -206,6 +207,10 @@ func build_interior() -> void:
 		CruiserBody.rooms(self)
 		_register_stations()
 	Decor.in_truck = false
+	turret = Turret.new()
+	turret.cruiser = self
+	body.add_child(turret)
+	turret.position = plan["turret"]
 	Scenery.forget_slabs()
 	var keep: Array = [steering_wheel_node, control]
 	for d in interior_doors:
@@ -532,7 +537,7 @@ func _update_interior_visibility() -> void:
 			show = GameState.camera_view == GameState.CameraView.FIRST_PERSON
 		GameState.PlayerMode.ON_FOOT_OUTSIDE:
 			show = GameState.cruiser_door_open and GameState.player_world_pos.distance_to(global_position) < 13.0
-	if GameState.phase == GameState.Phase.TITLE:
+	if GameState.phase == GameState.Phase.TITLE or GameState.gunning:
 		show = false
 	show = (show or warm_up_interior) and _furnished
 	# From inside, a turned wheel would poke through the floor.
@@ -687,6 +692,8 @@ func reset_to_start(start_pos: Vector3) -> void:
 	current_pitch = 0.0
 	current_roll = 0.0
 	shake_trauma = 0.0
+	if turret:
+		turret.reset()
 	cam_yaw_offset = 0.0
 	_track_points_l.clear()
 	_track_points_r.clear()
@@ -872,22 +879,27 @@ func is_point_inside_exterior_box(world_p: Vector3) -> bool:
 	var lp := visual_root.to_local(world_p)
 	return absf(lp.x) < 3.15 and lp.z > -8.9 and lp.z < 11.1 and lp.y < 7.6
 
-func push_outside_hull(world_p: Vector3) -> Vector3:
+func push_outside_hull(world_p: Vector3, more: float = 0.0) -> Vector3: # more: for something wide
 	var lp := visual_root.to_local(world_p)
-	if absf(lp.x) < 2.85 and lp.z > -8.6 and lp.z < 10.8:
-		var dx := 2.95 - absf(lp.x)
-		var dz_front := absf(lp.z - (-8.7))
-		var dz_back := absf(lp.z - 10.9)
+	if absf(lp.x) < 2.85 + more and lp.z > -8.6 - more and lp.z < 10.8 + more:
+		var dx := 2.95 + more - absf(lp.x)
+		var dz_front := absf(lp.z - (-8.7 - more))
+		var dz_back := absf(lp.z - (10.9 + more))
 		if dx < minf(dz_front, dz_back):
-			lp.x = 2.95 * (1.0 if lp.x >= 0.0 else -1.0)
+			lp.x = (2.95 + more) * (1.0 if lp.x >= 0.0 else -1.0)
 		elif dz_front < dz_back:
-			lp.z = -8.7
+			lp.z = -8.7 - more
 		else:
-			lp.z = 10.9
+			lp.z = 10.9 + more
 		var wp := visual_root.to_global(lp)
 		wp.y = world_p.y
 		return wp
 	return world_p
+
+## The nearest point of the hull, for whatever wants to tear at it.
+func hull_point(world_p: Vector3) -> Vector3:
+	var lp := visual_root.to_local(world_p)
+	return visual_root.to_global(Vector3(clampf(lp.x, -2.9, 2.9), 0.4, clampf(lp.z, -8.6, 10.8)))
 
 func _unhandled_input(event: InputEvent) -> void:
 	if GameState.phase != GameState.Phase.PLAYING or GameState.player_mode != GameState.PlayerMode.DRIVING:
@@ -908,7 +920,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			cam_pitch_deg = clampf(cam_pitch_deg + event.relative.y * 0.16, 6.0, 42.0)
 
-	if event.is_action_pressed("toggle_lights"):
+	if GameState.gunning:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_G:
+		GameState.gun_wanted.emit()
+	elif event.is_action_pressed("toggle_lights"):
 		GameState.toggle_headlights()
 	elif event.is_action_pressed("toggle_heater"):
 		GameState.cycle_heater()
@@ -1420,7 +1436,8 @@ func _update_camera(delta: float) -> void:
 	if GameState.player_mode != GameState.PlayerMode.DRIVING:
 		return
 
-	camera.current = true
+	if not GameState.gunning:
+		camera.current = true
 
 	if GameState.camera_view == GameState.CameraView.FIRST_PERSON:
 		# Elevated 2nd-Deck Command Cockpit View!
