@@ -59,7 +59,6 @@ var _steps: Dictionary = {}
 var _sack: Array = []          # loot collected on this trip
 var armored: bool = false      # one of the three suits from the truck
 var suit_power: float = 100.0  # its battery
-var stays_in: bool = false     # a survivor who rests in the truck while the others go out
 var _spare_bed: bool = false
 var _seated: bool = false      # at the table of the truck
 var _need: String = ""         # eat, sleep, heal, warm
@@ -244,7 +243,6 @@ func reset() -> void:
 	alive = true
 	recruited = false
 	passenger = false
-	stays_in = false
 	_seated = false
 	_spare_bed = false
 	hideout = Vector3(INF, 0, 0)
@@ -366,7 +364,7 @@ func activity() -> String:
 	if _target: return "กำลังสู้!"
 	match order:
 		"wait": return "รออยู่"
-		"guard": return "เฝ้ารถ"
+		"guard": return "ซ่อมรถ" if task == "repair" else "ดูแลรถ"
 		"load": return "ขนเสบียงขึ้นรถ"
 		"scavenge": return "ค้นหาเสบียง"
 		"drive": return "ขับรถ"
@@ -1132,10 +1130,7 @@ func _follow(delta: float) -> void:
 			board(delta)
 		return
 	if aboard:
-		if stays_in:
-			_cabin_life(delta)
-		else:
-			_go_out(delta, false)
+		_go_out(delta, false)
 		return
 	var p := mgr.player.global_position
 	var gap := 1.9 + 0.9 * mgr.team().find(self)
@@ -1181,7 +1176,7 @@ func _operate(delta: float) -> void:
 		_job = {}
 		return
 	var seat: Vector3 = cruiser.plan["console"]
-	if GameState.at_desk or NetworkManager.friend_near(seat) != "": # a player has the chair
+	if GameState.at_desk or NetworkManager.friend_near(seat) != "" or mgr.members.any(func(o): return o != self and o.alive and o.aboard and o.position.distance_to(seat) < 0.4): # the chair is taken
 		_cabin_life(delta)
 		return
 	if not go(seat + Vector3(0.10, 0, 0.55), false, delta, 0.75):
@@ -1217,24 +1212,9 @@ func _wait(delta: float) -> void:
 		play("talk" if _bubble_left > 1.0 else "idle")
 
 func _guard(delta: float) -> void:
-	# Stand watch by the door, and warm up inside every now and then.
-	if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
-		order = "follow"
-		return
-	if aboard:
-		if warmth > 70.0 and stamina > 45.0 and GameState.storm_intensity < 0.4 and not GameState.is_night_time() and mgr.can_arm():
-			leave(delta)
-		else:
-			_cabin_life(delta)
-		return
-	if warmth < 45.0 or stamina < 35.0 or GameState.storm_intensity > 0.55:
-		board(delta)
-		return
-	var at := cruiser.visual_root.to_global(Vector3(4.6, 0, 1.6))
-	at.y = world.get_floor_height_for_player(at)
-	if go(at, false, delta, 0.6):
-		play("idle")
-		_turn(cruiser.heading_rad + PI * 0.5 + sin(Time.get_ticks_msec() * 0.00035) * 1.1, delta * 1.5)
+	# Look after the truck: at the desk with the cameras and the radar, mending what breaks,
+	# and out with a gun only when something attacks it (see _fight).
+	_operate(delta)
 
 func _load(delta: float) -> void:
 	# Warehouse -> cruiser hold, up to three things at a time.
@@ -1286,7 +1266,7 @@ func _bring_home(delta: float) -> void:
 		_job = {}
 		if full:
 			say("full")
-			order = "follow" if GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE else "guard"
+			order = "follow"
 
 func _scavenge(delta: float) -> void:
 	if not carrying.is_empty():
@@ -1302,7 +1282,7 @@ func _scavenge(delta: float) -> void:
 		_job = mgr.next_loot(self)
 		if _job.is_empty():
 			say("scavenged" if mgr.found_something else "nothing")
-			order = "follow" if mgr.has_other_guard(self) or GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE else "guard"
+			order = "follow"
 			return
 		mgr.found_something = true
 	if aboard:

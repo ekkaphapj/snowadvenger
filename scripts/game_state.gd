@@ -391,8 +391,6 @@ func _suits(delta: float, outdoors: bool) -> void:
 	for i in range(rack_power.size()):
 		if rack_power[i] < 100.0:
 			rack_power[i] = minf(100.0, rack_power[i] + Armor.CHARGE * delta)
-			if rack_power[i] >= 100.0:
-				notify("ชุดเกราะบนราวชาร์จเต็มแล้ว", "good")
 	# Players who come and go may leave the count wrong for a moment; put it right if it stays so.
 	_rack_wrong = _rack_wrong + delta if rack_power.size() != suits_free() else 0.0
 	if _rack_wrong > 4.0:

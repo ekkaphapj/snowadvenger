@@ -452,7 +452,7 @@ func toggle_cruiser_door() -> void:
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and global_position.distance_to(cruiser_ref.get_exterior_door_world_pos()) > 7.0:
 		GameState.notify("อยู่ไกลจากประตูรถเกินไป", "warn")
 		return
-	if not GameState.cruiser_door_open and absf(GameState.current_speed_kmh) > 6.0:
+	if not GameState.cruiser_door_open and cruiser_ref.rolling():
 		GameState.notify("จอดรถก่อนจึงเปิดประตูได้", "warn")
 		return
 	if GameState.cruiser_door_open:
@@ -1327,7 +1327,7 @@ func _through_door() -> bool:
 	if GameState.cruiser_door_open:
 		AudioManager.play_sfx("click")
 		return true
-	if absf(GameState.current_speed_kmh) > 6.0:
+	if cruiser_ref.rolling():
 		GameState.notify("รถกำลังวิ่งอยู่ รอให้จอดก่อน", "warn")
 		return false
 	AudioManager.play_sfx("door_slam", -8.0)

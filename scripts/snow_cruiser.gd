@@ -1065,12 +1065,15 @@ func _process(delta: float) -> void:
 	var engine_running := (GameState.fuel > 0.05 and (GameState.player_mode == GameState.PlayerMode.DRIVING or auto_driver != null or GameState.phase == GameState.Phase.TITLE))
 	exhaust_particles.emitting = engine_running
 
-	if GameState.phase == GameState.Phase.PLAYING and NetworkManager.is_multiplayer and not NetworkManager.is_local_driver():
+	if GameState.phase == GameState.Phase.PLAYING and NetworkManager.is_multiplayer and not NetworkManager.is_local_driver() and not NetworkManager.is_vehicle_owner():
 		_apply_remote_cruiser_state(delta)
 	elif GameState.phase == GameState.Phase.PLAYING and (GameState.player_mode == GameState.PlayerMode.DRIVING or auto_driver != null):
 		_update_driving(delta)
 	else:
-		velocity_fwd = lerpf(velocity_fwd, 0.0, delta * 4.0)
+		# Nobody at the wheel. In a shared game one player still answers for the truck: it must come to rest there,
+		# not play back its own last report, or it would "drive on" for ever with its doors shut.
+		_track_owner = ""
+		velocity_fwd = move_toward(lerpf(velocity_fwd, 0.0, minf(1.0, delta * 4.0)), 0.0, delta * 0.5)
 		GameState.current_speed_kmh = velocity_fwd * 3.6
 		snow_spray_l.emitting = false
 		snow_spray_r.emitting = false
@@ -1154,6 +1157,11 @@ func _apply_remote_cruiser_state(delta: float) -> void:
 
 var _track := NetTrack.new()
 var _track_owner: String = ""
+
+## On the move with somebody at the wheel.
+func rolling() -> bool:
+	var driven := GameState.player_mode == GameState.PlayerMode.DRIVING or auto_driver != null or (NetworkManager.is_multiplayer and NetworkManager.driver_id != "")
+	return driven and absf(GameState.current_speed_kmh) > 6.0
 
 func start_autopilot(who: CrewMember) -> void:
 	auto_driver = who

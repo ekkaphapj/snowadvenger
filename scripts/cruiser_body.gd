@@ -220,6 +220,7 @@ static func exterior(c: SnowCruiser) -> void:
 	c._add_box(c.door_pivot, Vector3(0.12, 2.10, 1.60), Vector3(0, 2.30, 0.80), paint)
 	c._add_box(c.door_pivot, Vector3(0.15, 0.62, 0.52), Vector3(0, 2.80, 0.86), black)
 	c._add_box(c.door_pivot, Vector3(0.16, 0.50, 0.40), Vector3(0, 2.80, 0.86), c._mat_glass_ext)
+	Station.window(null, Vector3(-0.0815, 2.80, 0.86), Vector3(-1, 0, 0), 0.40, 0.50, false, c.door_pivot) # the view from inside
 	c._add_box(c.door_pivot, Vector3(0.17, 0.05, 1.44), Vector3(0, 1.87, 0.80), c._mat_accent)
 	c._add_box(c.door_pivot, Vector3(0.22, 0.20, 0.09), Vector3(0, 2.33, 1.44), c._mat_rim)
 	Scenery.merge_below(c.door_pivot)

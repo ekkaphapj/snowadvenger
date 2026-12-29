@@ -347,7 +347,7 @@ func reset() -> void:
 func operator() -> CrewMember:
 	if cruiser.crew:
 		for m in cruiser.crew.members.filter(func(o): return o.recruited and o.alive):
-			if m.order == "operate" and m.aboard:
+			if m.order in ["operate", "guard"] and m.aboard:
 				return m
 	return null
 

@@ -223,6 +223,7 @@ static func exterior(c: SnowCruiser) -> void:
 	c._add_box(c.door_pivot, Vector3(0.13, 0.05, 1.10), Vector3(0, 2.36, 0.59), c._mat_accent)
 	for y in [1.85, 2.9, 3.9]:
 		c._add_box(c.door_pivot, Vector3(0.16, 0.20, 0.07), Vector3(0, y, 0.03), black)
+	Station.window(null, Vector3(-0.0765, 3.46, 0.62), Vector3(-1, 0, 0), 0.36, 0.72, false, c.door_pivot) # from inside: the ice, not the lamp-lit pane people see from outside
 	Scenery.merge_below(c.door_pivot)
 
 	_cab(c, p, paint, black, trim, rim, dark)

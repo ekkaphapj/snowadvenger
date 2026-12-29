@@ -16,9 +16,11 @@ static func _solid(b: Building, size: Vector3, at: Vector3, yaw: float) -> void:
 
 # ------------------------------------------------------------------ the building itself
 ## A pane that shows the country outside. `inward`: the way into the room. Deep insulated frame with a birch sill.
-static func window(b: Building, c: Vector3, inward: Vector3, w: float, h: float, framed: bool) -> void:
-	var yaw := rad_to_deg(atan2(inward.x, inward.z))
-	var n := _group(b, c, yaw)
+static func window(b: Building, c: Vector3, inward: Vector3, w: float, h: float, framed: bool, on: Node3D = null) -> void:
+	var n := Node3D.new()
+	n.position = c
+	n.rotation_degrees.y = rad_to_deg(atan2(inward.x, inward.z))
+	(on if on else b.interior).add_child(n)
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	var x := w * 0.5
