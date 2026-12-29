@@ -59,6 +59,7 @@ var _steps: Dictionary = {}
 var _sack: Array = []          # loot collected on this trip
 var armored: bool = false      # one of the three suits from the truck
 var suit_power: float = 100.0  # its battery
+var escort: int = STAYS         # does this one get off the truck with the player?
 var _spare_bed: bool = false
 var _seated: bool = false      # at the table of the truck
 var _need: String = ""         # eat, sleep, heal, warm
@@ -69,7 +70,10 @@ static var _mats: Dictionary = {}
 
 # ------------------------------------------------------------------ run by another player's game, see SharedWorld
 const MOVES := ["idle", "walk", "run", "sit", "work", "talk", "crouch"]
-const ORDERS := ["follow", "wait", "guard", "load", "scavenge", "drive", "operate", "dine"]
+const STAYS := 0   # waits aboard: what everybody does unless told otherwise
+const ONCE := 1    # called over by radio: until they are back in the truck
+const ALWAYS := 2  # goes along every time
+const ORDERS := ["follow", "wait", "guard", "load", "scavenge", "drive", "operate", "dine", "return"]
 const GUNS := ["", "pistol", "shotgun", "rifle", "carbine"]
 var puppet: bool = false
 var owner_id: String = ""      # the player who invited them, when that is somebody else
@@ -243,6 +247,7 @@ func reset() -> void:
 	alive = true
 	recruited = false
 	passenger = false
+	escort = STAYS
 	_seated = false
 	_spare_bed = false
 	hideout = Vector3(INF, 0, 0)
@@ -364,6 +369,7 @@ func activity() -> String:
 	if _target: return "กำลังสู้!"
 	match order:
 		"wait": return "รออยู่"
+		"return": return "กำลังกลับไปที่รถ"
 		"guard": return "ซ่อมรถ" if task == "repair" else "ดูแลรถ"
 		"load": return "ขนเสบียงขึ้นรถ"
 		"scavenge": return "ค้นหาเสบียง"
@@ -372,7 +378,9 @@ func activity() -> String:
 		"operate": return "ซ่อมรถ" if task == "repair" else "ดูแลห้องควบคุม"
 	if task == "repair": return "ซ่อมรถ"
 	if task == "cook": return "ทำอาหาร"
-	return "อยู่ในรถ" if aboard else "ตามคุณมา"
+	if aboard:
+		return "อยู่ในรถ (จะลงไปกับคุณ)" if escort == ALWAYS else "รอในรถ"
+	return "คุ้มกันคุณ" if escort != STAYS else "ตามคุณมา"
 
 # ------------------------------------------------------------------ needs
 func needs(delta: float) -> void:
@@ -575,6 +583,8 @@ func board(delta: float) -> void:
 			lp = cruiser.get_interior_entry_local_pos()
 			position = lp
 			_hang_suit() # the rack is right inside the door
+			if escort == ONCE:
+				escort = STAYS
 			_path.clear()
 			_stow_gun()
 
@@ -900,6 +910,11 @@ func _live(delta: float) -> void:
 		"drive": _drive(delta)
 		"operate": _operate(delta)
 		"dine": _dine(delta)
+		"return": # to the truck, and wait there
+			if aboard:
+				order = "follow"
+			else:
+				board(delta)
 
 ## A flat suit goes on the rack to charge.
 func _mind_suit() -> void:
@@ -1130,7 +1145,14 @@ func _follow(delta: float) -> void:
 			board(delta)
 		return
 	if aboard:
-		_go_out(delta, false)
+		if escort == STAYS:
+			_cabin_life(delta)
+		else:
+			_go_out(delta, false)
+		return
+	# Back from wherever they were found or sent to: once at the truck, climb in and wait there.
+	if escort == STAYS and mgr.away_from_base() and global_position.distance_to(cruiser.global_position) < 11.0:
+		board(delta)
 		return
 	var p := mgr.player.global_position
 	var gap := 1.9 + 0.9 * mgr.team().find(self)

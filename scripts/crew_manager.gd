@@ -311,18 +311,18 @@ func _man_the_console() -> void:
 	t[0].say("operate")
 
 func _all_out() -> void:
-	# Whoever has not been told to look after the truck comes along.
+	# Everybody waits aboard, except those who were told to come along.
 	var t := team()
 	for m in t:
-		if m.order == "operate" and not _own_choice.has(m):
+		if m.order == "operate" and m.escort != CrewMember.STAYS:
 			m.order = "follow"
-	if away_from_base() and not _told_guard and not t.is_empty() and not t.any(func(m): return m.order in ["guard", "operate", "dine"]):
+	if away_from_base() and not _told_guard and not t.is_empty() and t.all(func(m): return m.order == "follow" and m.escort != CrewMember.STAYS):
 		_told_guard = true
 		GameState.notify("ทุกคนลงไปด้วย ไม่มีใครเฝ้ารถ (กดทีม แล้วเลือก \"อยู่ดูแลรถ\" ได้)", "info")
 
 var _told_guard: bool = false
 
-## Over the radio, or by word of mouth: come here.
+## Over the radio: come here. They stay until everybody is back in the truck.
 func call_over(m: CrewMember) -> void:
 	if m._need == "sleep" and m.stamina > 25.0: # up you get
 		m._need = ""
@@ -331,7 +331,16 @@ func call_over(m: CrewMember) -> void:
 			m.lp = cruiser.plan["beside_bed"]
 			m.position = m.lp
 			m._path.clear()
+	m.escort = maxi(m.escort, CrewMember.ONCE)
 	give_order(m, "follow", "called" if m.global_position.distance_to(player.global_position) > 12.0 or m.aboard else "follow")
+
+func send_back(m: CrewMember) -> void:
+	m.escort = CrewMember.STAYS
+	give_order(m, "return", "stay_in")
+
+func take_along(m: CrewMember) -> void:
+	m.escort = CrewMember.ALWAYS
+	give_order(m, "follow", "escort")
 
 # ------------------------------------------------------------------ routes
 func _hull_blocks(a: Vector3, b: Vector3) -> bool:
@@ -878,7 +887,7 @@ func _rescue(m: CrewMember, health: float, trust: float) -> void:
 	m.recruited = true
 	m.order = "follow"
 	m.task = ""
-	GameState.notify("%s มาด้วยแล้ว พาไปที่รถให้ได้! %s" % [m.data["name"], "สั่งงานได้เหมือนคนในทีม"], "good")
+	GameState.notify("%s มาด้วยแล้ว พาไปที่รถให้ได้! %s" % [m.data["name"], "เดินตามคุณกลับรถ แล้วจะรอในรถ"], "good")
 	_hold(m, 1.5)
 
 func on_mission_done(ms: Dictionary) -> void:
@@ -937,6 +946,7 @@ func recruit(m: CrewMember) -> void:
 	m.recruited = true
 	NetworkManager.tell({"e": "take", "n": members.find(m)})
 	m.order = "follow"
+	m.escort = CrewMember.STAYS
 	m.task = ""
 	_own_choice.erase(m)
 	AudioManager.play_sfx("victory", -12.0)
@@ -959,6 +969,8 @@ func give_order(m: CrewMember, o: String, words: String = "") -> void:
 	if o == "follow":
 		_own_choice.erase(m)
 	else:
+		if o in ["guard", "dine", "operate"]:
+			m.escort = CrewMember.STAYS
 		_own_choice[m] = true
 	if m._spot.has("by"):
 		m.leave_spot()
@@ -999,13 +1011,20 @@ func order_menu(m: CrewMember) -> void:
 	var inside := gs.player_mode != gs.PlayerMode.ON_FOOT_OUTSIDE
 	var opt: Array = []
 	var beside: bool = not m.aboard and m.global_position.distance_to(player.global_position) < 12.0
-	if inside:
-		opt.append(["ไปกับฉัน คอยคุ้มกัน" + (" (ตอนนี้)" if m.order == "follow" else ""), func(): give_order(m, "follow", "escort")])
+	if inside or beside:
+		opt.append(["ไปกับฉัน คอยคุ้มกัน" + (" (ตอนนี้)" if m.escort == CrewMember.ALWAYS else ""), func(): take_along(m)])
 	else:
-		opt.append(["ไปกับฉัน คอยคุ้มกัน" if beside else "วิทยุเรียกมาหาฉัน", func(): call_over(m)])
-	opt.append([("อยู่ดูแลรถ" if inside else "กลับไปดูแลรถ") + (" (ตอนนี้)" if m.order == "guard" else ""), func(): give_order(m, "guard")])
+		opt.append(["วิทยุเรียกมาหาฉัน", func(): call_over(m)])
+	if inside and m.escort == CrewMember.ALWAYS:
+		opt.append(["ไม่ต้องลงไป รอในรถ", func():
+			m.escort = CrewMember.STAYS
+			give_order(m, "follow", "stay_in")])
+	elif not inside and not m.aboard:
+		opt.append(["กลับไปรอในรถ", func(): send_back(m)])
+	opt.append([("อยู่ดูแลรถ" if inside or m.aboard else "กลับไปดูแลรถ") + (" (ตอนนี้)" if m.order == "guard" else ""), func(): give_order(m, "guard")])
 	if not inside:
-		opt.append(["รอตรงนี้", func(): give_order(m, "wait")])
+		if not m.aboard:
+			opt.append(["รอตรงนี้", func(): give_order(m, "wait")])
 	else:
 		var lv: Array = m.data["levels"]
 		opt.append(["ขับรถให้หน่อย (ฝีมือ %d/5)" % lv[CrewData.DRIVE], func(): _drive_menu(m)])
@@ -1126,7 +1145,7 @@ func team_menu() -> void:
 			if m.order != "follow" or m.aboard or m.global_position.distance_to(player.global_position) > 20.0:
 				opt.append(["วิทยุเรียก %s มาหา" % m.data["name"], func(): call_over(m)])
 			else:
-				opt.append(["ให้ %s กลับไปดูแลรถ" % m.data["name"], func(): give_order(m, "guard")])
+				opt.append(["ให้ %s กลับไปรอในรถ" % m.data["name"], func(): send_back(m)])
 		if t.size() > 1:
 			opt.append(["เรียกทุกคนมาหา", func():
 				for m in t: call_over(m)])

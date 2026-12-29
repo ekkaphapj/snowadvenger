@@ -67,7 +67,7 @@ static func report(crew: CrewManager, m: CrewMember) -> void:
 	m.speak(txt)
 
 static func recall(crew: CrewManager, m: CrewMember) -> void:
-	crew.give_order(m, "follow")
+	crew.send_back(m)
 
 static func call_friends(txt: String) -> void:
 	NetworkManager.radio_out(txt)
