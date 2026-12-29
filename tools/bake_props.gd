@@ -9,7 +9,7 @@ extends SceneTree
 const BUDGET := 1300 # triangles per prop
 const PROPS := [
 	"ammo_box", "barrel_03", "barrel_stove", "boombox", "coffee_table_round_01", "desk_lamp_arm_01",
-	"dining_chair_02", "dining_table", "hanging_industrial_lamp", "medical_box", "metal_jerrycan",
+	"dining_table", "hanging_industrial_lamp", "medical_box", "metal_jerrycan",
 	"metal_tool_chest", "mid_century_lounge_chair", "modern_wooden_cabinet",
 ]
 

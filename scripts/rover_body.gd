@@ -609,13 +609,14 @@ static func _cockpit(c: SnowCruiser, p: Node3D) -> void:
 	ring.rings = 36
 	ring.ring_segments = 10
 	CruiserBody._mi(c.steering_wheel_node, ring, shell, Vector3.ZERO, Vector3(90, 0, 0))
-	c._add_cyl(c.steering_wheel_node, 0.032, 0.36, Vector3(0, 0, -0.18), shell, Vector3(90, 0, 0))
+	c.steering_wheel_node.set_meta("pull", 0.30)
+	c._add_cyl(c.steering_wheel_node, 0.032, 0.66, Vector3(0, 0, -0.33), shell, Vector3(90, 0, 0))
 	c._add_cyl(c.steering_wheel_node, 0.058, 0.05, Vector3.ZERO, shell, Vector3(90, 0, 0))
 	c._add_cyl(c.steering_wheel_node, 0.030, 0.055, Vector3.ZERO, c._mat_accent, Vector3(90, 0, 0))
 	for a in [0.0, 180.0, 270.0]:
 		var r := deg_to_rad(a)
 		c._add_box(c.steering_wheel_node, Vector3(0.14, 0.035, 0.018), Vector3(cos(r), sin(r), 0) * 0.115, Decor.mat("steel"), Vector3(0, 0, a))
-	c.steering_wheel_node.set_meta("spin", true)
+	c.steering_wheel_node.set_meta("grip", Vector2(0.191, 0.04))
 	# centre console with levers and a row of guarded switches
 	c._add_box(p, Vector3(0.44, 0.44, 1.05), Vector3(0.0, F + 0.22, -4.72), shell)
 	Decor.box(p, Vector3(0.38, 0.02, 0.98), Vector3(0.0, F + 0.45, -4.72), "satin")

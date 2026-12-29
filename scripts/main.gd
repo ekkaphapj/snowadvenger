@@ -484,6 +484,14 @@ func _arm_friend(av: Dictionary, code: String) -> void:
 			av["model"].add_child(pose.gun)
 	pose.hold = id
 
+func _hands_on_wheel(av: Dictionary) -> void:
+	var pose: ArmPose = av["pose"]
+	if av["mode"] == GameState.PlayerMode.DRIVING:
+		pose.wheel = cruiser.steering_wheel_node
+		pose.hold = ArmPose.WHEEL
+	elif pose.hold == ArmPose.WHEEL:
+		pose.hold = av["gun"]
+
 func friend_shot(pid: String, id: String) -> void:
 	if _remote_avatars.has(pid):
 		var pose: ArmPose = _remote_avatars[pid]["pose"]
@@ -499,7 +507,7 @@ func _feed(av: Dictionary, p: Dictionary) -> void:
 	var at := Vector3(float(p.get("lx", 0.55)), float(p.get("ly", 1.28)), float(p.get("lz", 0.10)))
 	var y := float(p.get("yaw", 0.0))
 	if pmode == GameState.PlayerMode.DRIVING:
-		at = cruiser.plan["seat"] + Vector3(0, 0.05, 0)
+		at = cruiser.plan["seat"] + Vector3(0, 0.05, -0.15) # on the front of the seat, at the wheel
 		y = 0.0
 	elif pmode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		at = Vector3(float(p.get("wx", 7.4)), float(p.get("wy", 0.0)), float(p.get("wz", 1.0)))
@@ -517,7 +525,10 @@ func _process(delta: float) -> void:
 		var av: Dictionary = _remote_avatars[pid]
 		var r: Node3D = av["root"]
 		var tr: NetTrack = av["track"]
-		if not is_instance_valid(r) or not tr.step(delta):
+		if not is_instance_valid(r):
+			continue
+		_hands_on_wheel(av)
+		if not tr.step(delta):
 			continue
 		r.position = tr.pos
 		r.rotation.y = tr.yaw

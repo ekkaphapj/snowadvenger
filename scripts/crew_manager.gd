@@ -90,15 +90,12 @@ func _hide(m: CrewMember, at: Vector3, where: String) -> void:
 	m.trust = 25.0
 	Missions.I.add_rescue(m, at, where)
 
-func passengers() -> Array:
-	return members.filter(func(m): return m.passenger and m.alive and not m.puppet)
-
 func team() -> Array:
 	# Those this player invited; friends look after their own.
 	var mask := 0
 	var bit := 1
 	for m in members:
-		if m.recruited and m.alive and not m.passenger and not m.puppet:
+		if m.recruited and m.alive and not m.puppet:
 			mask |= bit
 		bit <<= 1
 	if mask == _team_mask:
@@ -106,7 +103,7 @@ func team() -> Array:
 	_team_mask = mask
 	var out: Array = []
 	for m in members:
-		if m.recruited and m.alive and not m.passenger and not m.puppet:
+		if m.recruited and m.alive and not m.puppet:
 			out.append(m)
 	_team_cache = out
 	return out
@@ -702,7 +699,7 @@ func _notice() -> void:
 			_seen_kinds[c] = gs.expedition_elapsed_sec
 			return
 	if absf(gs.current_speed_kmh) > 6.0:
-		for m in team() + passengers():
+		for m in team():
 			if not m.aboard and m.global_position.distance_to(cruiser.global_position) > 14.0 and may_say(m, "left", 9.0):
 				m.order = "follow"
 				m.say("left")
@@ -726,7 +723,7 @@ func _notice() -> void:
 				return
 	if gs.medkits > 0 and _medic_in <= 0.0:
 		for m in team():
-			for o in team() + passengers():
+			for o in team():
 				if m.data["medic"] and m != o and m.aboard and o.aboard and o.health < 60.0:
 					_medic_in = 40.0
 					gs.use_stock({"medkits": 1})
@@ -817,8 +814,7 @@ func _talk_menu(m: CrewMember, txt: String) -> void:
 	if m.recruited and m.puppet:
 		pass # takes orders from the friend who invited them
 	elif m.recruited:
-		if not m.passenger:
-			opt.append(["สั่งงาน", func(): order_menu(m)])
+		opt.append(["สั่งงาน", func(): order_menu(m)])
 		opt.append(["ตอนนี้ควรทำอะไรดี?", func(): _answer(m, CrewBrain.advice(m))])
 		if away_from_base():
 			opt.append(["ข้างหน้ามีอะไรบ้าง?", func(): _answer(m, CrewBrain.about_ahead(m))])
@@ -865,11 +861,12 @@ func _rescue(m: CrewMember, health: float, trust: float) -> void:
 	CrewBrain.feel(m, "rescued")
 	m.speak(m.data["yes"])
 	AudioManager.play_sfx("victory", -12.0)
-	m.passenger = full()
+	m.passenger = full() # one more than the team has seats for: fine, but they rest in the truck unless told otherwise
+	m.stays_in = m.passenger
 	m.recruited = true
 	m.order = "follow"
 	m.task = ""
-	GameState.notify("%s มาด้วยแล้ว พาไปที่รถให้ได้! %s" % [m.data["name"], "(โดยสารไปถึง Omega)" if m.passenger else "(ร่วมทีม)"], "good")
+	GameState.notify("%s มาด้วยแล้ว พาไปที่รถให้ได้! %s" % [m.data["name"], "สั่งงานได้เหมือนคนในทีม"], "good")
 	_hold(m, 1.5)
 
 func on_mission_done(ms: Dictionary) -> void:
@@ -948,6 +945,8 @@ func dismiss(m: CrewMember) -> void:
 func give_order(m: CrewMember, o: String) -> void:
 	_hold(m, 0.8)
 	_own_choice[m] = true
+	if m._spot.has("by"):
+		m.leave_spot()
 	if o in ["follow", "scavenge", "wait"] and away_from_base() and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		var player_stays := o == "scavenge" and player.global_position.distance_to(cruiser.global_position) < 25.0
 		if not has_other_guard(m) and not player_stays:
@@ -989,7 +988,9 @@ func order_menu(m: CrewMember) -> void:
 	var inside := gs.player_mode != gs.PlayerMode.ON_FOOT_OUTSIDE
 	var opt: Array = []
 	if not inside:
-		opt.append(["ตามมาด้วยกัน", func(): give_order(m, "follow")])
+		opt.append(["ตามมาด้วยกัน", func():
+			m.stays_in = false
+			give_order(m, "follow")])
 		opt.append(["เฝ้ารถให้หน่อย (ฝีมือต่อสู้ %d/5)" % m.data["levels"][CrewData.FIGHT], func(): give_order(m, "guard")])
 		opt.append(["รอตรงนี้", func(): give_order(m, "wait")])
 	else:
@@ -1000,9 +1001,16 @@ func order_menu(m: CrewMember) -> void:
 		opt.append(["ทำอาหารให้ทุกคน (อาหาร %d)" % gs.food, func(): give_order(m, "cook")])
 		opt.append(["ไปนอนพัก", func(): give_order(m, "rest")])
 		if m.aboard and (m.armored or gs.suits_free() > 0):
-			opt.append(["ถอดชุดเกราะเก็บที่ราว" if m.armored else "ใส่ชุดเกราะ (ว่าง %d ชุด)" % gs.suits_free(), func(): suit_up(m, not m.armored)])
+			opt.append(["ถอดชุดเกราะไปชาร์จ (แบต %d%%)" % int(m.suit_power) if m.armored else "ใส่ชุดเกราะ (ว่าง %d ชุด)" % gs.suits_free(), func(): suit_up(m, not m.armored)])
 	if not inside and m.aboard and cruiser.kind == "rover":
 		opt.push_front(["วิทยุถาม: รอบตัวฉันมีอะไรบ้าง", func(): Radio.ask_radar(self, m)])
+	opt.append(["ไปนั่งรอที่โต๊ะกินข้าว", func(): give_order(m, "dine")])
+	if inside and m.order == "dine":
+		opt.push_front(["ลุกมาได้แล้ว", func(): give_order(m, "follow")])
+	if m.passenger:
+		opt.append(["เวลาฉันลงรถ ให้ลงไปด้วย" if m.stays_in else "เวลาฉันลงรถ ให้พักรอในรถ", func():
+			m.stays_in = not m.stays_in
+			m.say("rest_in" if m.stays_in else "follow")])
 	if not away_from_base():
 		opt.append(["ขนเสบียงและปืนขึ้นรถ", func(): give_order(m, "load")])
 		if world.hq.near(m.global_position, 40.0) and not m.aboard:
@@ -1029,10 +1037,11 @@ func suit_up(m: CrewMember, on: bool) -> void:
 	if on and GameState.suits_free() <= 0:
 		GameState.notify("ชุดเกราะมีคนใส่ครบ 3 ชุดแล้ว", "warn")
 		return
+	m.wants_suit = on
 	m.set_armor(on)
 	count_suits()
 	AudioManager.play_sfx("armor_on" if on else "armor_off")
-	m.speak("ใส่แล้ว{p} อุ่นดีจัง หนักหน่อยแต่วิ่งไวขึ้นเยอะ" if on else "ถอดแล้ว{p} ค่อยเบาตัวหน่อย")
+	m.speak("ใส่แล้ว{p} อุ่นดีจัง วิ่งไวขึ้นแถมไม่ค่อยเหนื่อย" if on else "ถอดแล้ว{p} ค่อยเบาตัวหน่อย")
 
 ## At the rack: everybody aboard can be dressed from here.
 func armor_menu(player: PlayerController) -> void:
@@ -1050,7 +1059,7 @@ func armor_menu(player: PlayerController) -> void:
 				if m.armored == all:
 					suit_up(m, not all)])
 	opt.append(["ปิด", func(): pass])
-	gs.panel_requested.emit("ราวชุดเกราะ (ว่าง %d/%d ชุด)" % [gs.suits_free(), Armor.COUNT], "อยู่ข้างนอกแล้วไม่หนาว วิ่งไวขึ้น และทนการโจมตีได้กว่าเท่าตัว แต่เหนื่อยและหิวไวขึ้น", opt)
+	gs.panel_requested.emit("ราวชุดเกราะ (ว่าง %d/%d ชุด)" % [gs.suits_free(), Armor.COUNT], gs.rack_text() + "\nไม่หนาว วิ่งไวขึ้น ทนการโจมตีกว่าเท่าตัว เหนื่อยและหิวช้าลงครึ่งหนึ่ง\nใช้แบต: ถอดแขวนไว้ที่ราวจะชาร์จเอง ถ้าแบตหมดจะเหมือนไม่ได้ใส่", opt)
 
 func next_stop() -> Dictionary:
 	# The next place ahead on the road where something is left to find.
@@ -1112,5 +1121,7 @@ func team_menu() -> void:
 		opt.append(["เสียงพูดของเพื่อน: " + ("เปิด" if voice_on else "ปิด"), func():
 			voice_on = not voice_on
 			team_menu()])
+	opt.append(["ทุกคนไปนั่งรอที่โต๊ะกินข้าว", func():
+		for m in t: give_order(m, "dine")])
 	opt.append(["ปิด", func(): pass])
 	GameState.panel_requested.emit("ทีมของคุณ (%d/%d คน)" % [SharedWorld.I.headcount(), SharedWorld.CAPACITY], "\n".join(txt), opt)

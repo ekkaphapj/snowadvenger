@@ -82,6 +82,8 @@ var sights_on_target: bool = false
 var look_speed: float = 1.0              # camera speed chosen in the menu
 var objective: String = ""               # one line about the mission being followed
 var armor: int = 0                     # the player's armour suit: 0 on the rack, 1 worn, 2 folded on the back
+var armor_power: float = 100.0        # battery of that suit, percent
+var rack_power: Array = [100.0, 100.0, 100.0] # batteries of the suits hanging in the truck
 var armor_others: int = 0              # suits worn by companions and other players
 var creatures_killed: int = 0
 var crew_lost: int = 0
@@ -301,6 +303,8 @@ func start_new_expedition() -> void:
 	riding = false
 	at_desk = false
 	armor_others = 0
+	armor_power = 100.0
+	rack_power = [100.0, 100.0, 100.0]
 	armor_changed.emit()
 	fire_held = false
 	is_aiming = false
@@ -348,8 +352,66 @@ func suits_free() -> int:
 
 func set_armor(state: int) -> void:
 	if armor != state:
+		if armor == 0:
+			armor_power = take_suit()
+			_armor_told = 0 if armor_power > 25.0 else 1
+		elif state == 0:
+			hang_suit(armor_power)
 		armor = state
 		armor_changed.emit()
+
+## Worn, and with power left: only then does it do anything.
+func suit_live() -> bool:
+	return armor == 1 and armor_power > 0.0
+
+## The best charged one comes off the rack.
+func take_suit(tell: bool = true) -> float:
+	if tell:
+		NetworkManager.tell({"e": "suit"})
+	if rack_power.is_empty():
+		return 60.0
+	var best: float = rack_power.max()
+	rack_power.erase(best)
+	return best
+
+func hang_suit(power: float, tell: bool = true) -> void:
+	if tell:
+		NetworkManager.tell({"e": "suit", "p": snappedf(power, 0.1)})
+	if rack_power.size() < Armor.COUNT:
+		rack_power.append(power)
+
+func rack_text() -> String:
+	var l := rack_power.map(func(v): return "%d%%" % int(v))
+	return "ชาร์จ " + " ".join(l) if not l.is_empty() else "ไม่มีชุดแขวนอยู่"
+
+var _armor_told: int = 0
+var _rack_wrong: float = 0.0
+
+func _suits(delta: float, outdoors: bool) -> void:
+	for i in range(rack_power.size()):
+		if rack_power[i] < 100.0:
+			rack_power[i] = minf(100.0, rack_power[i] + Armor.CHARGE * delta)
+			if rack_power[i] >= 100.0:
+				notify("ชุดเกราะบนราวชาร์จเต็มแล้ว", "good")
+	# Players who come and go may leave the count wrong for a moment; put it right if it stays so.
+	_rack_wrong = _rack_wrong + delta if rack_power.size() != suits_free() else 0.0
+	if _rack_wrong > 4.0:
+		if rack_power.size() > suits_free():
+			rack_power.erase(rack_power.min())
+		else:
+			rack_power.append(50.0)
+	if armor == 1 and armor_power > 0.0:
+		use_suit((Armor.USE_OUT if outdoors else Armor.USE_IN) * delta)
+
+func use_suit(amount: float) -> void:
+	armor_power = maxf(0.0, armor_power - amount)
+	if armor_power <= 0.0 and _armor_told < 2:
+		_armor_told = 2
+		AudioManager.play_sfx("armor_off", -4.0)
+		notify("แบตชุดเกราะหมด! ตอนนี้เหมือนไม่ได้ใส่ กลับไปถอดแขวนที่ราวในรถเพื่อชาร์จ", "danger")
+	elif armor_power < 25.0 and _armor_told < 1:
+		_armor_told = 1
+		notify("แบตชุดเกราะเหลือ 25% ใกล้ต้องกลับไปชาร์จที่ราวในรถ", "warn")
 
 func notify(text: String, kind: String = "info") -> void:
 	notification_added.emit(text, kind)
@@ -550,8 +612,10 @@ func update_survival(delta: float) -> void:
 		else:
 			felt_temp = outside_temp
 
+	_suits(delta, outdoors_exposed or in_ruin or is_in_abandoned_station)
+
 	# 1. WARMTH
-	if felt_temp < 4.0 and armor == 1:
+	if felt_temp < 4.0 and suit_live():
 		pass # heated from the inside
 	elif felt_temp < 4.0:
 		var chill_rate := clampf((4.0 - felt_temp) * 0.14, 0.35, 5.5)
@@ -567,7 +631,7 @@ func update_survival(delta: float) -> void:
 		if near_alpha:
 			energy_drain = 0.85
 		else:
-			energy_drain = 1.3 + (0.0 if armor == 1 else storm_intensity * 2.6)
+			energy_drain = 1.3 + (0.0 if suit_live() else storm_intensity * 2.6)
 	elif is_in_abandoned_station or in_ruin:
 		energy_drain = 0.55 if not in_ruin else 0.30
 	elif in_hq:
@@ -580,13 +644,13 @@ func update_survival(delta: float) -> void:
 
 	if crew_hunger < 20.0:
 		energy_drain *= 1.55
-	if armor == 1: # heavy to carry
+	if suit_live(): # it carries itself, and part of you
 		energy_drain *= Armor.TIRING
 	crew_stamina = maxf(0.0, crew_stamina - energy_drain * delta)
 
 	# 3. HUNGER (Must cook & eat hot meals in the Snow Cruiser's Galley/Dining room!)
 	var hunger_drain := 0.28 if outdoors_exposed else (0.20 if vehicle_pos.z < -30.0 else 0.08)
-	if armor == 1:
+	if suit_live():
 		hunger_drain *= Armor.HUNGRY
 	crew_hunger = maxf(0.0, crew_hunger - hunger_drain * delta)
 
@@ -623,8 +687,8 @@ func update_survival(delta: float) -> void:
 	if crew_health <= 0.0 and _hurt_recent > 0.0:
 		trigger_game_over("คุณถูก%sทำร้ายจนเสียชีวิต (พกปืนและชวนเพื่อนไปด้วยจะปลอดภัยกว่า)" % hurt_by)
 	elif crew_health <= 0.0:
-		if crew_stamina <= 1.0 and outdoors_exposed and armor == 1:
-			trigger_game_over("คุณหมดแรงกลางหิมะ ชุดเกราะกันหนาวได้ แต่ใส่นาน ๆ แล้วเหนื่อยไว ต้องกลับไปพักที่รถ")
+		if crew_stamina <= 1.0 and outdoors_exposed and armor == 1 and armor_power <= 0.0:
+			trigger_game_over("แบตชุดเกราะหมดกลางหิมะ คุณจึงหมดแรงและหนาวแข็ง ต้องกลับไปชาร์จชุดที่รถก่อนแบตหมด")
 		elif crew_stamina <= 1.0 and outdoors_exposed:
 			trigger_game_over("คุณอยู่ด้านนอกรถนานเกินไปจนพลังงานหมดและหนาวแข็งเสียชีวิตกลางหิมะ!")
 		elif crew_stamina <= 1.0:
@@ -792,7 +856,8 @@ func sleep_in_quarters() -> bool:
 func hurt(amount: float, by: String) -> void:
 	if phase != Phase.PLAYING or down_for > 0.0:
 		return
-	if armor == 1:
+	if suit_live():
+		use_suit(amount * Armor.USE_BLOW)
 		amount *= Armor.TOUGH
 		AudioManager.play_sfx("impact", -10.0, 1.7)
 	hurt_by = by

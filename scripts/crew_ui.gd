@@ -171,15 +171,20 @@ func _process(delta: float) -> void:
 	if _sub.visible:
 		var mob := GameState.mobile_controls_enabled
 		var w := minf(size.x - 40.0, 470.0 if mob else 720.0)
-		var pos := Vector2((size.x - w) * 0.5, size.y * 0.36 if mob else size.y - 206.0 - _sub.size.y)
+		if mob and size.x >= size.y and size.x < 1150.0:
+			w = 388.0
+		# The text needs its width before it can tell its height, and the box must be shrunk again by hand:
+		# otherwise it keeps the height of the narrowest layout it ever had, a tall empty frame across the screen.
+		if _sub_lbl.custom_minimum_size.x != w - 24.0:
+			_sub_lbl.custom_minimum_size.x = w - 24.0
+		var tall := _sub.get_combined_minimum_size().y
+		if _sub.size.x != w or absf(_sub.size.y - tall) > 0.5:
+			_sub.size = Vector2(w, tall)
+		var pos := Vector2((size.x - w) * 0.5, size.y * 0.36 if mob else size.y - 206.0 - tall)
 		if mob and size.x < size.y:
 			pos.y = size.y * 0.46
 		elif mob and size.x < 1150.0: # a phone on its side: between the sticks, clear of every button
-			w = 388.0
 			pos = Vector2(258.0, size.y * 0.43)
-		if _sub.custom_minimum_size.x != w:
-			_sub.custom_minimum_size = Vector2(w, 0)
-			_sub.size = Vector2(w, 0)
 		_sub.position = pos
 	if _panel.visible:
 		_place_panel()

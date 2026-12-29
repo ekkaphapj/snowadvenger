@@ -24,6 +24,8 @@ const LOOK := {
 	"rug": [Color(0.42, 0.12, 0.11), 1.0, 0.0, "cloth"], "rug2": [Color(0.16, 0.24, 0.34), 1.0, 0.0, "cloth"],
 	"cream": [Color(0.72, 0.68, 0.58), 0.95, 0.0, "cloth"], "wood": [Color(0.46, 0.28, 0.155), 0.42, 0.0, "wood"],
 	"hide": [Color(0.085, 0.088, 0.095), 0.52, 0.0, "leather"], "satin": [Color(0.165, 0.185, 0.205), 0.40, 0.15, "paint"],
+	"ember": [Color(0.66, 0.235, 0.055), 0.95, 0.0, "cloth"], "fjord": [Color(0.115, 0.225, 0.330), 0.95, 0.0, "cloth"],
+	"gold": [Color(0.80, 0.50, 0.08), 0.20, 0.55, "brushed"], "alu": [Color(0.70, 0.72, 0.74), 0.42, 0.55, "brushed"],
 	"chrome": [Color(0.80, 0.82, 0.84), 0.12, 0.95, "brushed"], "plate": [Color(0.70, 0.71, 0.70), 0.38, 0.0, "paint"],
 }
 const FINISH := { # relief map, repeats per metre, depth, tint in hollows and on ridges
@@ -105,6 +107,13 @@ static func mat(id: String) -> Material:
 			m.albedo_color = Color(0.62, 0.50, 0.40)
 			m.albedo_texture = load("res://assets/pbr/brown_planks_05/diff.jpg")
 			m.roughness = 0.9
+		"glass":
+			m.albedo_color = Color(0.80, 0.92, 0.96, 0.30)
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.roughness = 0.05
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		"liquid": m.albedo_color = Color(0.10, 0.42, 0.75); m.roughness = 0.1; m.emission_enabled = true; m.emission = Color(0.05, 0.22, 0.42); m.emission_energy_multiplier = 0.5
+		"screen": m.albedo_color = Color(0.05, 0.20, 0.28); m.roughness = 0.2; m.emission_enabled = true; m.emission = Color(0.20, 0.72, 0.95); m.emission_energy_multiplier = 0.9
 		"ice": m.albedo_color = Color(0.70, 0.85, 0.95); m.roughness = 0.12
 		"snow": m.albedo_color = Color(0.88, 0.92, 0.97); m.roughness = 0.95
 		"lens": m.albedo_color = Color(1.0, 0.93, 0.8); m.emission_enabled = true; m.emission = Color(1.0, 0.85, 0.6); m.emission_energy_multiplier = 1.6
@@ -278,10 +287,25 @@ static func pipes(p: Node3D, a: Vector3, b: Vector3, n: int = 2) -> void:
 		var q := a.lerp(b, (i + 0.3) / (int(l / 2.4) + 1.0)) + side * (n - 1) * 0.5
 		box(p, Vector3(0.05, 0.16, 0.15 * n + 0.06) if along_x else Vector3(0.15 * n + 0.06, 0.16, 0.05), q + Vector3(0, 0.02, 0), "dark")
 
+## Furniture and equipment made for the station (tools/life/furniture.py). `as_`: what to put in place of a material,
+## above all the colour of the upholstery, which is called "seat".
+static func gear(p: Node3D, what: String, pos: Vector3, rot: Vector3 = Vector3.ZERO, as_: Dictionary = {}, s: float = 1.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = load("res://assets/props/st_%s.res" % what)
+	for i in range(mi.mesh.get_surface_count()):
+		var n: String = (mi.mesh as ArrayMesh).surface_get_name(i)
+		mi.set_surface_override_material(i, mat(as_.get(n, "navy" if n == "seat" else n)))
+	mi.position = pos
+	mi.rotation_degrees = rot
+	mi.scale = Vector3.ONE * s
+	p.add_child(mi)
+	return mi
+
+static func chair(p: Node3D, pos: Vector3, yaw: float = 0.0, cloth: String = "ember") -> void:
+	gear(p, "chair", pos, Vector3(0, yaw, 0), {"seat": cloth})
+
 static func stool(p: Node3D, pos: Vector3) -> void:
-	cyl(p, 0.17, 0.06, pos + Vector3(0, 0.62, 0), "dark")
-	cyl(p, 0.03, 0.58, pos + Vector3(0, 0.31, 0), "steel", Vector3.ZERO, 8)
-	cyl(p, 0.20, 0.03, pos + Vector3(0, 0.02, 0), "steel")
+	gear(p, "stool", pos, Vector3(0, pos.x * 90.0, 0))
 
 static func icicles(p: Node3D, rng: RandomNumberGenerator, a: Vector3, b: Vector3, n: int) -> void:
 	for i in range(n):
@@ -765,9 +789,9 @@ static func dress_ruin(b: Building, lo: float, g: float, side: float, rng: Rando
 	for k in range(3): # planks torn off the dormitory door
 		box(p, Vector3(1.5, 0.16, 0.035), Vector3(7.35 + k * 0.1, g + 0.30 + k * 0.32, 1.30 - k * 0.03), "plank", Vector3(0, 0, 24.0 - k * 19.0))
 	# furniture left where it fell
-	tossed(p, "dining_chair_02", Vector3(3.2, g + 0.24, -3.4), Vector3(90, 130, 0))
-	tossed(p, "dining_chair_02", Vector3(-6.8, g + 0.24, -6.6), Vector3(80, 20, 40))
-	tossed(p, "dining_chair_02", Vector3(5.0, g + 0.24, 8.9), Vector3(90, 250, 0))
+	gear(p, "chair", Vector3(3.2, g + 0.24, -3.4), Vector3(90, 130, 0), {"seat": "fjord", "white": "plate"})
+	gear(p, "chair", Vector3(-6.8, g + 0.24, -6.6), Vector3(80, 20, 40), {"seat": "fjord", "white": "plate"})
+	gear(p, "chair", Vector3(5.0, g + 0.24, 8.9), Vector3(90, 250, 0), {"seat": "fjord", "white": "plate"})
 	for x in [2.35, 5.75]:
 		stool(p, Vector3(-x - 0.6, g, -4.7))
 	for i in range(3): # lockers, one hanging open
@@ -849,7 +873,7 @@ static func dress_station(p: Node3D, side: float, hw: float, hd: float, seed_v: 
 		cyl(p, 0.05, 0.11, Vector3(side * (3.4 - i * 0.16), f + 0.05, 5.2 - (i % 2) * 0.1), ["steel", "red", "steel", "green"][i], Vector3(90 if i == 2 else 0, 30, 0), 10)
 	for i in range(3):
 		box(p, Vector3(0.6, 1.9, 0.5), Vector3(side * (4.7 - i * 0.62), f + 0.95, -z + 0.28), "green")
-	tossed(p, "dining_chair_02", Vector3(side * 1.9, f + 0.24, -3.4), Vector3(90, 60, 0))
+	gear(p, "chair", Vector3(side * 1.9, f + 0.24, -3.4), Vector3(90, 60, 0), {"seat": "fjord", "white": "plate"})
 	icicles(p, rng, Vector3(-hw + 0.4, 4.07, -z + 0.2), Vector3(hw - 0.4, 4.07, -z + 0.2), 14)
 	icicles(p, rng, Vector3(-hw + 0.4, 4.07, z - 0.2), Vector3(hw - 0.4, 4.07, z - 0.2), 14)
 	for i in range(4):

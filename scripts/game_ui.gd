@@ -672,6 +672,7 @@ func _build_hud() -> void:
 	_bar_hunger = _vital(vgrid, "ความอิ่ม", Color(0.98, 0.76, 0.48), Color(0.94, 0.58, 0.24))
 	_bar_stamina = _vital(vgrid, "แรง (หมดต้องนอน)", Color(0.98, 0.90, 0.36), Color(0.95, 0.85, 0.22))
 	_bar_health = _vital(vgrid, "บาดเจ็บ", Color(1.0, 0.62, 0.55), Color(0.92, 0.30, 0.26))
+	_bar_armor = _vital(vgrid, "แบตชุดเกราะ", Color(0.45, 0.95, 0.90), Color(0.20, 0.80, 0.78))
 	_bar_fuel = _vital(vgrid, "น้ำมันรถ", Color(0.98, 0.78, 0.28), Color(0.95, 0.68, 0.18))
 	_bar_fuel.max_value = GameState.MAX_FUEL_TANK
 	_bar_hull = _vital(vgrid, "สภาพรถ", Color(0.68, 0.92, 0.72), Color(0.42, 0.78, 0.52))
@@ -1093,6 +1094,7 @@ func _mark_music() -> void:
 
 var _music_btns: Array[Button] = []
 var _armor_btn: Button
+var _bar_armor: ProgressBar
 var _menu_btn: Button
 
 func _music_button(size: int) -> Button:
@@ -1209,7 +1211,7 @@ func _update_hud(delta: float = 0.0) -> void:
 	var on_foot := GameState.player_mode != GameState.PlayerMode.DRIVING
 	_armor_btn.visible = not GameState.mobile_controls_enabled and on_foot and (GameState.armor != 0 or GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER)
 	if _armor_btn.visible:
-		var arm_txt := "ถอดชุดเกราะ  [X]" if GameState.armor == 1 else "ใส่ชุดเกราะ  [X]"
+		var arm_txt := ("ถอดชาร์จ  [X]" if GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER else "ถอดชุดเกราะ  [X]") if GameState.armor == 1 else "ใส่ชุดเกราะ  [X]"
 		if _armor_btn.text != arm_txt:
 			_armor_btn.text = arm_txt
 	_carry_banner.visible = (GameState.carrying_type != "")
@@ -1266,10 +1268,12 @@ func _update_hud(delta: float = 0.0) -> void:
 		_bar_fuel.value = GameState.fuel
 		_bar_hull.value = vehicle_condition()
 		var show_hp := GameState.crew_health < 98.5
-		var vmask := (1 if show_hp else 0) | (2 if driving else 0)
+		_bar_armor.value = GameState.armor_power
+		var vmask := (1 if show_hp else 0) | (2 if driving else 0) | (4 if GameState.armor != 0 else 0)
 		if vmask != _vit_vis_mask:
 			_vit_vis_mask = vmask
 			_show_vital(_bar_health, show_hp)
+			_show_vital(_bar_armor, GameState.armor != 0)
 			_show_vital(_bar_fuel, driving)
 			_show_vital(_bar_hull, driving)
 			_vit_panel.size.y = 0.0

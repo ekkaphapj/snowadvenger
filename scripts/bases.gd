@@ -275,8 +275,8 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 			b.box(b.interior, Vector3(0.1, 0.72, 0.8), Vector3(5.0 + lx, g + 0.36, tz), m["steel"])
 		for i in range(4):
 			var cx := 3.3 + i * 1.13
-			b.prop(b.interior, "dining_chair_02", Vector3(cx, g, tz - 0.78), 0.0)
-			b.prop(b.interior, "dining_chair_02", Vector3(cx, g, tz + 0.78), 180.0)
+			Decor.chair(b.interior, Vector3(cx, g, tz - 0.70), 0.0, ["ember", "fjord"][i % 2])
+			Decor.chair(b.interior, Vector3(cx, g, tz + 0.70), 180.0, ["fjord", "ember"][i % 2])
 	b.box(b.interior, Vector3(7.0, 0.95, 0.7), Vector3(5.6, g + 0.48, -11.2), m["steel"], true)
 	b.box(b.interior, Vector3(7.0, 0.05, 0.8), Vector3(5.6, g + 0.98, -11.2), m["white"])
 	for i in range(5):
@@ -363,16 +363,16 @@ static func build_hq(world: AntarcticWorld, origin: Vector3) -> Building:
 		_desk(b, m, Vector3(ox + 1.3, u, -9.6), 0.0)
 		_desk(b, m, Vector3(ox + 1.3, u, -5.6), 0.0)
 		for cx in [ox - 1.35, ox + 1.15]:
-			b.prop(b.interior, "dining_chair_02", Vector3(cx, u, -8.75), 180.0)
-		b.prop(b.interior, "dining_chair_02", Vector3(ox + 1.15, u, -4.75), 180.0)
+			Decor.gear(b.interior, "office", Vector3(cx, u, -8.80), Vector3(0, 180, 0), {"seat": "fjord"})
+		Decor.gear(b.interior, "office", Vector3(ox + 1.15, u, -4.80), Vector3(0, 180, 0), {"seat": "fjord"})
 		_shelf(b, m, Vector3(ox - 0.2, u, -11.55), true, 3.6, int(ox * 10))
 		_ceiling_light(b, m, Vector3(ox, u + h - 0.05, -7.0), false)
 	b.box(b.interior, Vector3(1.5, 0.07, 4.4), Vector3(-2.5, u + 0.75, -7.0), m["wood"])
 	b.solid(Vector3(1.15, 0.9, 4.4), Vector3(-2.5, u + 0.45, -7.0))
 	b.box(b.interior, Vector3(0.6, 0.72, 3.0), Vector3(-2.5, u + 0.36, -7.0), m["steel"])
 	for i in range(3):
-		b.prop(b.interior, "dining_chair_02", Vector3(-3.55, u, -8.4 + i * 1.4), 90.0)
-		b.prop(b.interior, "dining_chair_02", Vector3(-1.45, u, -8.4 + i * 1.4), -90.0)
+		Decor.gear(b.interior, "office", Vector3(-3.46, u, -8.4 + i * 1.4), Vector3(0, 90, 0), {"seat": "ember"})
+		Decor.gear(b.interior, "office", Vector3(-1.54, u, -8.4 + i * 1.4), Vector3(0, -90, 0), {"seat": "ember"})
 	Decor.screen(b.interior, "scr2", Vector3(-2.5, u + 1.75, -11.70), 2.2, "z+")
 	_ceiling_light(b, m, Vector3(-2.5, u + h - 0.05, -7.0), false)
 	_desk(b, m, Vector3(-7.5, u, -9.4), 180.0)
@@ -543,7 +543,7 @@ static func build_ruin(world: AntarcticWorld, origin: Vector3, id: String, title
 	_desk(b, m, Vector3(6.6, g, -8.6), 0.0)
 	_desk(b, m, Vector3(2.4, g, -5.0), 90.0)
 	_desk(b, m, Vector3(7.8, g, -4.6), 90.0)
-	b.prop(b.interior, "dining_chair_02", Vector3(5.6, g + 0.22, -6.4), 40.0)
+	Decor.gear(b.interior, "chair", Vector3(5.6, g + 0.02, -6.4), Vector3(0, 40, 0), {"seat": "fjord", "white": "plate"})
 	_shelf(b, m, Vector3(3.6, g, -9.55), true, 3.0, seed_v + 1, false)
 	_bench(b, m, Vector3(-5.0, g, -9.3), true, 5.6, seed_v + 2)
 	_bench(b, m, Vector3(-4.6, g, -5.6), true, 3.6, seed_v + 3)

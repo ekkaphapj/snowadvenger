@@ -58,6 +58,11 @@ var _job: Dictionary = {}
 var _steps: Dictionary = {}
 var _sack: Array = []          # loot collected on this trip
 var armored: bool = false      # one of the three suits from the truck
+var suit_power: float = 100.0  # its battery
+var wants_suit: bool = false   # told to wear one: puts it on again once a suit is charged
+var stays_in: bool = false     # a survivor who rests in the truck while the others go out
+var _spare_bed: bool = false
+var _seated: bool = false      # at the table of the truck
 var _need: String = ""         # eat, sleep, heal, warm
 var _hurt_flash: float = 0.0
 var _pump_at: float = 0.0
@@ -66,7 +71,7 @@ static var _mats: Dictionary = {}
 
 # ------------------------------------------------------------------ run by another player's game, see SharedWorld
 const MOVES := ["idle", "walk", "run", "sit", "work", "talk", "crouch"]
-const ORDERS := ["follow", "wait", "guard", "load", "scavenge", "drive", "operate"]
+const ORDERS := ["follow", "wait", "guard", "load", "scavenge", "drive", "operate", "dine"]
 const GUNS := ["", "pistol", "shotgun", "rifle", "carbine"]
 var puppet: bool = false
 var owner_id: String = ""      # the player who invited them, when that is somebody else
@@ -238,6 +243,10 @@ func reset() -> void:
 	alive = true
 	recruited = false
 	passenger = false
+	stays_in = false
+	wants_suit = false
+	_seated = false
+	_spare_bed = false
 	hideout = Vector3(INF, 0, 0)
 	trust = 40.0
 	memories.clear()
@@ -277,6 +286,11 @@ func set_armor(on: bool) -> void:
 	if armored == on:
 		return
 	armored = on
+	if not puppet:
+		if on:
+			suit_power = GameState.take_suit()
+		else:
+			GameState.hang_suit(suit_power)
 	if _suit:
 		_dress()
 	Armor.dress(_model, "f" if data["female"] else "m", on)
@@ -303,6 +317,9 @@ func _update_hands(aim_pitch: float) -> void:
 		_gun_node.visible = armed
 	_pose.gun = _gun_node
 	_pose.hold = ArmPose.BOX if _crate.visible else (str(weapon["id"]) if armed else "")
+	if aboard and alive and order == "drive" and position.distance_to(cruiser.plan["seat"]) < 0.3:
+		_pose.wheel = cruiser.steering_wheel_node
+		_pose.hold = ArmPose.WHEEL
 	_pose.aiming = _target != null or _net_aim
 	_pose.pitch = aim_pitch
 	_pose.busy = 0.0 if _reload <= 0.0 or not armed else clampf(1.0 - _reload / (maxf(1.5, float(Weapons.DEF[weapon["id"]]["reload"])) * 1.25), 0.02, 0.98)
@@ -351,6 +368,7 @@ func activity() -> String:
 		"load": return "ขนเสบียงขึ้นรถ"
 		"scavenge": return "ค้นหาเสบียง"
 		"drive": return "ขับรถ"
+		"dine": return "นั่งรอที่โต๊ะกินข้าว"
 		"operate": return "ซ่อมรถ" if task == "repair" else "ดูแลห้องควบคุม"
 	if task == "repair": return "ซ่อมรถ"
 	if task == "cook": return "ทำอาหาร"
@@ -372,7 +390,12 @@ func needs(delta: float) -> void:
 		elif sheltered: felt = maxf(gs.outside_temp + 18.0, -4.0)
 		elif alpha: felt = gs.outside_temp + 10.0
 		else: felt = gs.outside_temp
-	if felt < 4.0 and armored:
+	var suit := armored and suit_power > 0.0
+	if suit:
+		suit_power = maxf(0.0, suit_power - (Armor.USE_IN if sheltered and alpha or aboard else Armor.USE_OUT) * delta)
+		if suit_power <= 0.0:
+			speak("แบตเกราะหมดแล้ว{p} ขอกลับไปชาร์จที่รถหน่อย")
+	if felt < 4.0 and suit:
 		pass
 	elif felt < 4.0:
 		warmth = maxf(0.0, warmth - clampf((4.0 - felt) * 0.12, 0.3, 4.8) * delta)
@@ -385,11 +408,11 @@ func needs(delta: float) -> void:
 		drain = 0.28
 	elif order == "drive" and task == "drive":
 		drain = 0.26
-	if armored:
+	if suit:
 		drain *= Armor.TIRING
 	if _need != "sleep":
 		stamina = maxf(0.0, stamina - drain * delta)
-	hunger = maxf(0.0, hunger - (0.24 if not sheltered else (0.17 if gs.vehicle_pos.z < -30.0 else 0.05)) * (Armor.HUNGRY if armored else 1.0) * delta)
+	hunger = maxf(0.0, hunger - (0.24 if not sheltered else (0.17 if gs.vehicle_pos.z < -30.0 else 0.05)) * (Armor.HUNGRY if suit else 1.0) * delta)
 	var hp := 0.0
 	if stamina <= 0.5 and not sheltered: hp += 3.0
 	if warmth <= 1.0: hp += 3.0
@@ -410,7 +433,8 @@ func hurt(amount: float, by: Creature) -> void:
 	if puppet:
 		NetworkManager.tell({"e": "nhurt", "n": mgr.members.find(self), "a": snappedf(amount, 0.1), "c": by.get_index()})
 		return
-	if armored:
+	if armored and suit_power > 0.0:
+		suit_power = maxf(0.0, suit_power - amount * Armor.USE_BLOW)
 		amount *= Armor.TOUGH
 	if hideout.x != INF and mgr.player.global_position.distance_to(global_position) > 24.0:
 		return # they have kept hidden this long; nothing finds them before we come
@@ -484,7 +508,7 @@ func _walk(run: bool, delta: float) -> void:
 	var to := _path[0]
 	var flat := Vector3(to.x - p.x, 0, to.z - p.z)
 	var tired := 0.7 if stamina < 15.0 or health < 25.0 else 1.0
-	var speed := (4.6 if run and carrying.is_empty() else 2.7) * tired * (Armor.FAST if armored else 1.0)
+	var speed := (4.6 if run and carrying.is_empty() else 2.7) * tired * (Armor.FAST if armored and (puppet or suit_power > 0.0) else 1.0)
 	if aboard:
 		speed = 1.7
 	var step := flat.limit_length(speed * delta)
@@ -617,7 +641,7 @@ func tick(delta: float) -> void:
 		return
 	_timer -= delta
 	_moving = maxf(0.0, _moving - delta * 6.0)
-	if recruited and not passenger:
+	if recruited:
 		needs(delta)
 		if not alive:
 			return
@@ -629,8 +653,11 @@ func tick(delta: float) -> void:
 		var whom: Node3D = SharedWorld.I.friend(busy_with) if busy_with != "" else mgr.player
 		if whom == null:
 			whom = mgr.player
-		face(cruiser.visual_root.to_local(whom.global_position) if aboard else whom.global_position, delta * 6.0)
-		play("talk")
+		if order == "dine" and _anim == "sit": # they talk from the chair
+			pass
+		else:
+			face(cruiser.visual_root.to_local(whom.global_position) if aboard else whom.global_position, delta * 6.0)
+			play("talk")
 	elif not recruited:
 		if hideout.x != INF:
 			_wait_for_help(delta)
@@ -834,7 +861,14 @@ func _flee(delta: float, line: String) -> void:
 # --- living and working
 func _live(delta: float) -> void:
 	_check_needs()
+	_mind_suit()
+	if _seated and _need != "sleep" and (_need != "" or order != "dine"):
+		_leave_table()
+	if order != "dine" and _spot.has("by"):
+		leave_spot()
 	if _need != "":
+		if _spot.has("by"):
+			leave_spot()
 		_satisfy(delta)
 		return
 	match order:
@@ -845,6 +879,74 @@ func _live(delta: float) -> void:
 		"scavenge": _scavenge(delta)
 		"drive": _drive(delta)
 		"operate": _operate(delta)
+		"dine": _dine(delta)
+
+## A flat suit goes on the rack to charge, and on again when one is full.
+func _mind_suit() -> void:
+	if not aboard:
+		return
+	if armored and suit_power < 15.0:
+		set_armor(false)
+		mgr.count_suits()
+		speak("ขอถอดเกราะแขวนชาร์จก่อนนะ{p}")
+	elif not armored and wants_suit and order != "dine" and GameState.suits_free() > 0 and not GameState.rack_power.is_empty() and GameState.rack_power.max() >= 99.0 and _need == "":
+		set_armor(true)
+		mgr.count_suits()
+
+## Sit down at the table and wait there: in the research centre while the player is about, otherwise in the truck.
+func _dine(delta: float) -> void:
+	if not aboard and GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and world.hq.near(global_position, 45.0) and Vector2(mgr.player.global_position.x, mgr.player.global_position.z).length() < 90.0:
+		if _spot.is_empty() or not _spot.has("by"):
+			var free := world.hq.spots.filter(func(s): return s["what"] == "กินข้าว" and s["by"] == "")
+			if free.is_empty(): # somebody from the staff makes room
+				for o in mgr.members:
+					if not o.recruited and not o.puppet and o._spot.get("what", "") == "กินข้าว":
+						o.leave_spot()
+						return
+				board(delta)
+				return
+			_spot = free[0]
+			_spot["by"] = data["id"]
+			_timer = INF
+		_routine(delta)
+		if _timer != INF: # on the chair: stay until told otherwise, and have a plate of something hot
+			_timer = maxf(_timer, 30.0)
+			hunger = minf(100.0, hunger + 2.0 * delta)
+			stamina = minf(100.0, stamina + 0.5 * delta)
+		return
+	if _spot.has("by"):
+		leave_spot()
+	if not aboard:
+		board(delta)
+		return
+	_to_table(delta)
+
+func _to_table(delta: float) -> bool:
+	if not _seated:
+		var seats: Array = cruiser.plan["table"]
+		var used := mgr.members.filter(func(o): return o != self and o.aboard and o.alive).map(func(o): return o.position)
+		var k := 0
+		for i in range(seats.size()):
+			if not used.any(func(q): return q.distance_to(seats[i][0]) < 0.45):
+				k = i
+				break
+		var side: Vector3 = cruiser.plan["by_table"]
+		if not go(side, false, delta, 0.45):
+			return false
+		_seated = true
+		lp = seats[k][0]
+		position = lp
+		_path.clear()
+		_turn(seats[k][1], 1.0)
+	play("sit")
+	return true
+
+func _leave_table() -> void:
+	_seated = false
+	lp = cruiser.plan["by_table"]
+	position = lp
+	_path.clear()
+	play("idle")
 
 func _check_needs() -> void:
 	if _need != "" or not carrying.is_empty():
@@ -880,6 +982,7 @@ func _check_needs() -> void:
 		if task == "drive":
 			cruiser.stop_autopilot()
 			task = ""
+			_stand_up()
 
 func _satisfy(delta: float) -> void:
 	if not aboard:
@@ -916,10 +1019,23 @@ func _satisfy(delta: float) -> void:
 						say("healed")
 					_need = ""
 		"sleep":
+			if _spare_bed:
+				if _to_table(delta):
+					stamina = minf(100.0, stamina + 1.5 * delta)
+					if stamina > 80.0 or mgr.wake_all:
+						_spare_bed = false
+						_need = ""
+						say("awake")
+				return
+			if _seated:
+				_leave_table()
 			var beside: Vector3 = cruiser.plan["beside_bed"]
 			if _arrived(beside, 0.4) or _model.rotation.x != 0.0:
 				if _model.rotation.x == 0.0:
 					var beds: Array = cruiser.plan["beds"]
+					if mgr.team().find(self) >= beds.size():
+						_spare_bed = true # the bunks are taken: a nap at the table
+						return
 					var bed: Array = beds[maxi(0, mgr.team().find(self)) % beds.size()] # each has a bunk
 					lp = bed[0]
 					position = lp
@@ -997,7 +1113,7 @@ func _follow(delta: float) -> void:
 			board(delta)
 		return
 	if aboard:
-		if passenger:
+		if stays_in:
 			_cabin_life(delta)
 		else:
 			_go_out(delta, false)
@@ -1195,6 +1311,7 @@ func _drive(delta: float) -> void:
 	if GameState.player_mode == GameState.PlayerMode.DRIVING:
 		order = "follow"
 		task = ""
+		_stand_up()
 		cruiser.stop_autopilot()
 		return
 	var seat: Vector3 = cruiser.plan["seat"]
@@ -1215,6 +1332,7 @@ func _drive(delta: float) -> void:
 		lp = seat
 		position = lp
 		_turn(PI, 1.0)
+		_model.position = Vector3(0, 0, 0.15) # on the front of the seat, at the wheel
 		play("sit")
 
 func stop_driving() -> void:

@@ -22,6 +22,7 @@ const LIST := {
 			{"pos": Vector3(-1.0, B, 3.6), "yaw": -E, "anim": "idle"}, {"pos": Vector3(1.15, B, -4.45), "yaw": PI, "anim": "idle"},
 			{"pos": Vector3(-0.25, A, 2.65), "yaw": -E, "anim": "idle"},
 		],
+		"by_table": Vector3(0.62, A, 2.69), "table": [[Vector3(1.42, A + 0.05, 1.80), 0.0], [Vector3(1.42, A + 0.05, 3.58), PI], [Vector3(1.95, A + 0.05, 1.80), 0.0], [Vector3(1.95, A + 0.05, 3.58), PI]],
 		"walls": {1: [[-2.38, 0.35], [1.25, 0.10], [4.10, 0.0], [6.85, 0.0]], 2: [[-3.85, 0.0], [1.25, 0.20], [4.85, 0.0]]},
 		"cams": [
 			{"name": "หน้ารถ", "pos": Vector3(0.0, 6.35, -8.15), "yaw": 0.0, "pitch": -20.0},
@@ -45,6 +46,7 @@ const LIST := {
 			{"pos": Vector3(0.15, F, -3.45), "yaw": PI, "anim": "idle"}, {"pos": Vector3(0.0, F, 3.0), "yaw": E, "anim": "idle"},
 			{"pos": Vector3(0.85, F, 5.9), "yaw": E, "anim": "work"},
 		],
+		"by_table": Vector3(0.62, F, 2.92), "table": [[Vector3(1.45, F + 0.05, 1.86), 0.0], [Vector3(1.45, F + 0.05, 3.98), PI], [Vector3(1.98, F + 0.05, 1.86), 0.0], [Vector3(1.98, F + 0.05, 3.98), PI]],
 		"walls": {1: [[1.35, 0.0], [6.95, 0.0]]},
 		"cams": [
 			{"name": "หน้ารถ", "pos": Vector3(0.0, 4.72, -5.98), "yaw": 0.0, "pitch": -17.0},

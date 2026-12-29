@@ -197,6 +197,11 @@ func _event(from: String, d: Dictionary) -> void:
 					m.leave_spot()
 				m.busy_with = from
 				m.busy_until = GameState.expedition_elapsed_sec + float(d["s"])
+		"suit": # one was taken off the rack, or hung back to charge
+			if d.has("p"):
+				GameState.hang_suit(clampf(float(d["p"]), 0.0, 100.0), false)
+			else:
+				GameState.take_suit(false)
 		"say":
 			if m:
 				m.hear_say(str(d["x"]), bool(d.get("r", false)))

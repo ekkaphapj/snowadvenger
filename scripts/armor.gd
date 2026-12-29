@@ -1,13 +1,19 @@
 class_name Armor
 extends RefCounted
 ## The three polar armour suits of the expedition truck: how they look, on people and on their rack.
-## What wearing one does is in GameState (WARM/FAST/TOUGH/TIRING/HUNGRY below).
+## What wearing one does is in GameState. All of it comes from the battery: a flat suit is only a coat of paint.
 
 const COUNT := 3
 const FAST := 1.3        # walking and running outside
 const TOUGH := 0.45      # share of every blow that still gets through
-const TIRING := 1.35     # stamina is used this much quicker
-const HUNGRY := 1.8      # and food too
+const TIRING := 0.5      # its motors do half the walking: stamina lasts twice as long
+const HUNGRY := 0.5      # and so does a meal
+# The battery, in percent per second. It fills up only on the rack inside a truck.
+const USE_OUT := 0.50    # in the cold
+const USE_IN := 0.06     # inside, warm
+const USE_RUN := 0.35    # on top, while running
+const USE_BLOW := 0.35   # for every point of a blow
+const CHARGE := 1.6
 
 const PALE := Color(0.60, 0.64, 0.68)
 const DARK := Color(0.055, 0.062, 0.075)

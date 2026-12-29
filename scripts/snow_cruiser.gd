@@ -508,8 +508,10 @@ func _build_cockpit(base_y: float) -> void:
 	steering_wheel_node = Node3D.new()
 	steering_wheel_node.position = Vector3(0.0, base_y + 0.55, -6.50)
 	steering_wheel_node.rotation_degrees = Vector3(-24, 0, 0)
+	steering_wheel_node.set_meta("grip", Vector2(0.165, 0.02))
 	_interior_root.add_child(steering_wheel_node)
-	_add_cyl(steering_wheel_node, 0.030, 0.30, Vector3(0.0, 0.0, -0.15), trim, Vector3(90, 0, 0))
+	steering_wheel_node.set_meta("pull", 0.36)
+	_add_cyl(steering_wheel_node, 0.030, 0.66, Vector3(0.0, 0.0, -0.33), trim, Vector3(90, 0, 0))
 	_add_box(steering_wheel_node, Vector3(0.30, 0.045, 0.035), Vector3(0.0, -0.01, 0.0), shell)
 	_add_box(steering_wheel_node, Vector3(0.10, 0.075, 0.045), Vector3.ZERO, trim)
 	for side: float in [-1.0, 1.0]:
@@ -1088,15 +1090,29 @@ func _process(delta: float) -> void:
 				"time_of_day": GameState.time_of_day
 			}
 
+	_turn_wheel()
 	_update_camera(delta)
 	GameState.vehicle_pos = global_position
 	GameState.vehicle_heading_rad = heading_rad
 	GameState.vehicle_heading_deg = rad_to_deg(heading_rad)
 
+func _turn_wheel() -> void:
+	# The wheel in the cab. Straight ahead it is never quite still: the driver keeps correcting for the ground.
+	if steering_wheel_node:
+		# Somebody else at the wheel has it pulled out on its column, to where their arms reach.
+		# In front of our own eyes it stays low, clear of the instruments.
+		if not steering_wheel_node.has_meta("home"):
+			steering_wheel_node.set_meta("home", steering_wheel_node.position)
+		steering_wheel_node.position = steering_wheel_node.get_meta("home") + (Vector3.ZERO if GameState.player_mode == GameState.PlayerMode.DRIVING else steering_wheel_node.basis.z * float(steering_wheel_node.get_meta("pull")))
+		var t := Time.get_ticks_msec() * 0.001
+		var busy := (sin(t * 1.9) * 0.6 + sin(t * 3.7 + 1.0) * 0.4) * 0.055 * clampf(absf(velocity_fwd) / 6.0, 0.0, 1.0)
+		steering_wheel_node.rotation.z = steer_angle * 2.4 + busy
+
 func _apply_remote_cruiser_state(delta: float) -> void:
 	var r: Dictionary = NetworkManager.latest_room
 	if r.is_empty():
 		return
+	var was := heading_rad
 	if NetworkManager.vehicle_owner_id != _track_owner: # another driver, another clock
 		_track_owner = NetworkManager.vehicle_owner_id
 		_track.clear()
@@ -1113,6 +1129,13 @@ func _apply_remote_cruiser_state(delta: float) -> void:
 	wheel_spin -= (velocity_fwd / CruiserBody.WHEEL_R) * delta
 	for w in wheels:
 		w.rotation.x = wheel_spin
+	# How far the driver has turned the wheel shows in how fast the truck comes round.
+	var seen := 0.0
+	if absf(velocity_fwd) > 0.6 and delta > 0.0:
+		seen = clampf(angle_difference(was, heading_rad) / delta / (1.12 * clampf(absf(velocity_fwd) / 4.0, 0.15, 1.0)) * signf(velocity_fwd), -0.44, 0.44)
+	steer_angle = lerpf(steer_angle, seen, minf(1.0, delta * 5.0))
+	for fp in front_wheel_pivots:
+		fp.rotation.y = steer_angle * (0.75 if fp.position.z < -5.0 else 0.5)
 	var spd := absf(velocity_fwd)
 	snow_spray_l.emitting = spd > 2.2
 	snow_spray_r.emitting = spd > 2.2
@@ -1244,8 +1267,6 @@ func _update_driving(delta: float) -> void:
 	velocity_fwd = clampf(velocity_fwd, max_rev, max_fwd)
 
 	steer_angle = lerpf(steer_angle, steer_in * 0.44, delta * (3.6 if on_lake else 6.5))
-	if steering_wheel_node:
-		steering_wheel_node.rotation.z = steer_angle * 2.4
 	var turn_authority := clampf(absf(velocity_fwd) / 4.0, 0.0, 1.0)
 	var dir_sign := 1.0 if velocity_fwd >= -0.05 else -1.0
 	heading_rad += steer_angle * (0.94 if on_lake else 1.12) * turn_authority * dir_sign * delta

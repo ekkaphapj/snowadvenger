@@ -474,11 +474,11 @@ func toggle_armor() -> void:
 		1:
 			GameState.set_armor(0 if aboard else 2)
 			AudioManager.play_sfx("armor_off")
-			GameState.notify("ถอดชุดเกราะเก็บเข้าราวแล้ว" if aboard else "ถอดชุดเกราะพับสะพายหลังไว้ กดใส่ได้อีกเมื่อต้องการ", "info")
+			GameState.notify("แขวนชุดเกราะไว้ที่ราวแล้ว กำลังชาร์จ (%d%%)" % int(GameState.armor_power) if aboard else "ถอดชุดเกราะพับสะพายหลังไว้ กดใส่ได้อีกเมื่อต้องการ", "info")
 		2:
 			GameState.set_armor(1)
 			AudioManager.play_sfx("armor_on")
-			GameState.notify("ใส่ชุดเกราะแล้ว", "good")
+			GameState.notify("ใส่ชุดเกราะแล้ว (แบต %d%%)" % int(GameState.armor_power), "good")
 		_:
 			if not aboard:
 				GameState.notify("ชุดเกราะอยู่ในรถ ขึ้นไปใส่ในรถก่อน", "warn")
@@ -487,7 +487,7 @@ func toggle_armor() -> void:
 			else:
 				GameState.set_armor(1)
 				AudioManager.play_sfx("armor_on")
-				GameState.notify("ใส่ชุดเกราะแล้ว! ไม่หนาว วิ่งไว ทนขึ้น แต่จะเหนื่อยและหิวไวกว่าเดิม", "good")
+				GameState.notify("ใส่ชุดเกราะแล้ว (แบต %d%%) ไม่หนาว วิ่งไว ทนขึ้น เหนื่อยและหิวช้าลง" % int(GameState.armor_power), "good")
 
 # ------------------------------------------------------------------ sitting down to eat, lying down to sleep
 const FALLEN := Transform3D(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(0, 0.16, 0.85))
@@ -913,17 +913,19 @@ func _update_human_animation(moving: bool, sprinting: bool) -> void:
 		anim_player.play(target, 0.18)
 		_current_anim = target
 	# Steps keep up with the ground
-	anim_player.speed_scale = 1.0 if not moving else (1.8 if sprinting else (1.12 if jog else 2.1)) * (1.18 if GameState.armor == 1 else 1.0)
+	anim_player.speed_scale = 1.0 if not moving else (1.8 if sprinting else (1.12 if jog else 2.1)) * (1.18 if GameState.suit_live() else 1.0)
 
 func _process_outside_walk(delta: float) -> void:
 	camera.current = true
 	var inp := _get_walk_input()
 	var sprinting := (Input.is_action_pressed("low_gear") or GameState.touch_sprint_or_low_gear) and GameState.carrying_type == "" and GameState.crew_stamina > 12.0
 	var fatigue_mul := 0.58 if GameState.crew_stamina < 18.0 else 1.0
-	var suit := Armor.FAST if GameState.armor == 1 else 1.0
+	var suit := Armor.FAST if GameState.suit_live() else 1.0
 	var speed := (5.8 if sprinting else 3.6) * suit * (0.82 if GameState.carrying_type != "" else 1.0) * fatigue_mul
 	if sprinting and inp.length() > 0.1:
-		GameState.crew_stamina = maxf(0.0, GameState.crew_stamina - 3.5 * (Armor.TIRING if GameState.armor == 1 else 1.0) * delta)
+		GameState.crew_stamina = maxf(0.0, GameState.crew_stamina - 3.5 * (Armor.TIRING if GameState.suit_live() else 1.0) * delta)
+		if GameState.suit_live():
+			GameState.use_suit(Armor.USE_RUN * delta)
 
 	var fwd_vec := Vector3(-sin(yaw), 0.0, -cos(yaw))
 	var right_vec := Vector3(cos(yaw), 0.0, -sin(yaw))
@@ -1415,7 +1417,7 @@ func _scan_interior_interactables() -> void:
 					pr = "[E] ซ่อมบำรุงรถด้วยอะไหล่ (เหลือ %d ชุด)" % GameState.spare_parts
 					sub = "เครื่องยนต์ %.0f%% | ตัวถัง %.0f%% | ยางล้อ %.0f%%" % [GameState.engine_integrity, GameState.hull_integrity, GameState.tire_integrity]
 				"armor":
-					pr = "[E] ราวชุดเกราะ (ว่าง %d/%d ชุด)" % [GameState.suits_free(), Armor.COUNT]
+					pr = "[E] ราวชุดเกราะ (ว่าง %d/%d ชุด • %s)" % [GameState.suits_free(), Armor.COUNT, GameState.rack_text()]
 					sub = "ไม่หนาว วิ่งไว ทนขึ้น แต่เหนื่อยและหิวไว" + ("" if GameState.mobile_controls_enabled else "  •  กด [X] ใส่/ถอดได้ทุกที่ในรถ")
 				"gun_locker":
 					pr = "[E] เปิดตู้ปืน (%d กระบอก)" % GameState.locker_weapons.size()
