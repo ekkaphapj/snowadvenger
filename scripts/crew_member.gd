@@ -102,6 +102,8 @@ func follow_row(from: String, r: Array, ts: float) -> void:
 	news_at = Time.get_ticks_msec()
 	recruited = bits & 1 != 0
 	owner_id = from if recruited else ""
+	if recruited:
+		hideout = Vector3(INF, 0, 0) # a friend found them
 	if aboard != (bits & 2 != 0):
 		aboard = not aboard
 		reparent(cruiser.visual_root if aboard else mgr, false)

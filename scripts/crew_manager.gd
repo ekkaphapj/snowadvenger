@@ -71,15 +71,21 @@ func reset() -> void:
 
 func hide_survivors() -> void:
 	# Two of the lost are still alive somewhere along the road: one in a small station, one in a laboratory.
-	if NetworkManager.is_multiplayer:
-		return
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	if NetworkManager.is_multiplayer: # everybody in the room looks for the same people in the same places
+		rng.seed = hash(NetworkManager.room_code + "lost")
 	var lost := members.filter(func(m): return m.data.has("look"))
-	lost.shuffle()
+	for i in range(lost.size() - 1, 0, -1):
+		var j := rng.randi() % (i + 1)
+		var swap: CrewMember = lost[i]
+		lost[i] = lost[j]
+		lost[j] = swap
 	var sts := world.abandoned_stations.filter(func(s): return float(s["center"].z) < -700.0)
-	var st: Dictionary = sts.pick_random()
+	var st: Dictionary = sts[rng.randi() % sts.size()]
 	wildlife._lairs.erase(st["id"])
 	_hide(lost[0], st["center"] + Vector3(float(st["door_side"]) * (float(st["half_w"]) - 0.95), 0.26, float(st["half_d"]) - 0.95), str(st["name"]))
-	var b: Building = world.ruins.pick_random()
+	var b: Building = world.ruins[rng.randi() % world.ruins.size()]
 	var at := Vector3(5.7, 3.5, 9.2)
 	wildlife._lairs[b] = wildlife._lairs[b].filter(func(l): return (l[1] as Vector3).distance_to(at) > 6.0)
 	_hide(lost[1], b.global_position + at, b.title)

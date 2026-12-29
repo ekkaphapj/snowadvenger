@@ -209,6 +209,11 @@ func fire(id: String, eye: Vector3, dir: Vector3, muzzle: Vector3, shooter: Node
 		if blocked < best - 0.15:
 			target = null
 			best = blocked
+		var egg := Missions.I.egg_on_ray(eye, d, best) if Missions.I else Vector2(best, -1)
+		if egg.y >= 0.0:
+			target = null
+			best = egg.x
+			Missions.I.part_done("nest", int(egg.y))
 		var end := eye + d * best
 		if target:
 			hit_any = true
@@ -268,6 +273,8 @@ func explosion(at: Vector3, r: float) -> void:
 
 func explode(at: Vector3, r: float, dmg: float, shooter: Node, struck: Creature = null) -> void:
 	explosion(at, r)
+	if Missions.I:
+		Missions.I.eggs_near(at, r)
 	for c in wildlife.alive():
 		if c == struck:
 			continue

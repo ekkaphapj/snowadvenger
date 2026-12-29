@@ -244,7 +244,7 @@ func _send_horrors(delta: float, all: Array[Vector3]) -> void:
 	var deep := clampf((-focus.z - 500.0) / 1700.0, 0.0, 1.0)
 	var out := focus.distance_to(cruiser.global_position) > 14.0
 	for c in pool: # daylight, or the end of the storm, sends them home
-		if c is Horror and c.alive and not c.keep and not (c as Horror).leaving and not abroad(c.kind):
+		if c is Horror and c.alive and not c.keep and not (c as Horror).called and not (c as Horror).leaving and not abroad(c.kind):
 			(c as Horror).leave()
 	_horror_in -= delta * (1.0 + gs.storm_intensity) * (1.35 if gs.is_night_time() else 1.0)
 	if _horror_in > 0.0:

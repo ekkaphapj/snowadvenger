@@ -227,6 +227,7 @@ func _draw() -> void:
 	for i in range(team.size()):
 		_draw_member(team[i], i, mob)
 	_draw_mission(mob, team.size())
+	_draw_boss(mob)
 	if GameState.through_scope:
 		_draw_scope()
 	elif GameState.is_aiming and not (GameState.camera_view == GameState.CameraView.FIRST_PERSON and player._aim > 0.4):
@@ -252,6 +253,19 @@ func _draw() -> void:
 			draw_style_box(_sb_slot_on if on else _sb_slot_off, r)
 			draw_string(_font, r.position + Vector2(10, 21), "%d %s" % [Weapons.DEF[w["id"]]["slot"] + 1, Weapons.DEF[w["id"]]["short"]], HORIZONTAL_ALIGNMENT_LEFT, 102, 15, Color(1, 0.95, 0.8))
 			draw_string(_font, r.position + Vector2(10, 44), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]] if w["id"] != "knife" else "ระยะประชิด", HORIZONTAL_ALIGNMENT_LEFT, 102, 18 if w["id"] != "knife" else 13)
+
+## The two great ones: how much is left of them.
+func _draw_boss(mob: bool) -> void:
+	for c in crew.wildlife.pool:
+		if not c.kind in ["leviathan", "white_king"] or not c.alive or (c as Horror).asleep or c.global_position.distance_to(GameState.player_world_pos) > 170.0:
+			continue
+		var w := minf(380.0, size.x * 0.5)
+		var p := Vector2((size.x - w) * 0.5, 104.0 if not mob else (168.0 if size.x < size.y else 96.0))
+		draw_string_outline(_font, p, c.info["name"], HORIZONTAL_ALIGNMENT_CENTER, w, 22, 7, Color(0, 0, 0, 0.8))
+		draw_string(_font, p, c.info["name"], HORIZONTAL_ALIGNMENT_CENTER, w, 22, Color(0.75, 0.93, 1.0))
+		draw_rect(Rect2(p + Vector2(0, 9), Vector2(w, 12)), Color(0, 0, 0, 0.65))
+		draw_rect(Rect2(p + Vector2(0, 9), Vector2(w * clampf(c.hp / float(c.info["hp"]), 0.0, 1.0), 12)), Color(0.35, 0.78, 1.0))
+		return
 
 func _draw_scope() -> void:
 	# The view through the rifle's telescope.

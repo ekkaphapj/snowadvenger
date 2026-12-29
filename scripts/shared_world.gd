@@ -194,6 +194,15 @@ func _event(from: String, d: Dictionary) -> void:
 		"alarm":
 			if not following:
 				Missions.I.sound_alarm(friend(from))
+		"job":
+			Missions.I.started_by_friend(str(d["id"]), from)
+		"prog":
+			Missions.I.progress_by_friend(str(d["id"]), float(d["p"]))
+		"part":
+			Missions.I.part_done(str(d["id"]), int(d["i"]), true)
+		"wake":
+			if not following:
+				Missions.I.wake_leviathan()
 		"mission":
 			Missions.I.done_by_friend(str(d["id"]))
 		"take":

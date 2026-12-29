@@ -287,7 +287,7 @@ func _scan_building(crew: CrewManager) -> void:
 		scan = {}
 		return
 	var p: Dictionary = near["place"]
-	if scan.is_empty() or scan["place"]["id"] != p["id"]:
+	if scan.is_empty() or not is_same(scan["place"]["id"], p["id"]):
 		scan = {"place": p, "part": 0.0, "marks": []}
 	scan["part"] = minf(1.0, float(scan["part"]) + 0.11)
 	var marks: Array = []

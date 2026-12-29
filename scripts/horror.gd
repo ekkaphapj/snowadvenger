@@ -15,6 +15,7 @@ const BOUT := {"stalker": 3, "wraith": 2, "burrower": 3, "hollow_bear": 5, "levi
 
 var veil: float = 0.0          # 1: under the snow, or lost in the mist
 var lake: Dictionary = {}      # where the leviathan lives
+var called: bool = false       # drawn by a mission: does not mind the hour
 var leaving: bool = false      # its hour is over
 var asleep: bool = false       # waits until somebody comes near, or it is hurt
 
@@ -74,6 +75,7 @@ func spawn(at: Vector3, facing: float) -> void:
 	_fury = 0.0
 	asleep = false
 	leaving = false
+	called = false
 	lake = {}
 	_show_veil()
 
@@ -239,7 +241,7 @@ func _think() -> void:
 			best = p["who"]
 	var truck := _wants_truck()
 	if asleep:
-		if bd < 55.0 or truck and _truck_far() < 60.0:
+		if (bd < 55.0 or truck and _truck_far() < 60.0) and (kind != "leviathan" or GameState.is_night_time() or GameState.storm_intensity > 0.42):
 			wake()
 			_set_state("warn")
 		return

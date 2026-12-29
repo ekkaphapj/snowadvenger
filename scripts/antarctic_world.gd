@@ -1335,6 +1335,8 @@ func vehicle_blocked(p: Vector3) -> bool:
 		var c: Vector3 = st["center"]
 		if absf(p.x - c.x) < 9.2 and absf(p.z - c.z) < 9.2:
 			return true
+	if Missions.I and absf(p.x - float(Missions.I._spots["ship"].x) - 7.0) < 9.5 and absf(p.z - float(Missions.SITES["ship"][0])) < 27.0:
+		return true # the ghost ship
 	return false
 
 func _update_buildings(delta: float) -> void:
