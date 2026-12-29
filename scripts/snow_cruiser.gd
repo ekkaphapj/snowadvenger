@@ -163,6 +163,8 @@ func set_vehicle(k: String) -> void:
 	else:
 		_build_body()
 	_glass_ready = false
+	_cabin_order.clear()
+	_last_cabin_lp = Vector3(INF, INF, INF)
 	_update_interior_visibility()
 	if _may_furnish and not _furnished:
 		await build_interior()
@@ -183,10 +185,10 @@ func _build_body() -> void:
 	_interior_root.visible = false
 	body.add_child(_interior_root)
 	if kind == "rover":
-		_mat_hull = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.66, 0.615, 0.54), "frost_amount": 0.30, "panels": Vector2(4.3, 9.1), "ledges": Vector2(5.62, 4.50), "detail": load("res://assets/life/detail.webp")})
+		_mat_hull = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.66, 0.615, 0.54), "frost_amount": 0.30, "panels": Vector2(4.3, 9.1), "ledges": Vector2(5.62, 4.50), "detail_leather": load("res://assets/life/detail_leather.webp"), "detail_wood": load("res://assets/life/detail_wood.webp")})
 		RoverBody.exterior(self)
 	else:
-		_mat_hull = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.33, 0.375, 0.42), "frost_amount": 0.42, "detail": load("res://assets/life/detail.webp")})
+		_mat_hull = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.33, 0.375, 0.42), "frost_amount": 0.42, "detail_leather": load("res://assets/life/detail_leather.webp"), "detail_wood": load("res://assets/life/detail_wood.webp")})
 		CruiserBody.exterior(self)
 	_glass_root = Scenery.merge(body, _glass_parts, "Glass", 0.0, false)
 	_build_wheels()
@@ -207,11 +209,20 @@ func build_interior() -> void:
 	Scenery.forget_slabs()
 	var keep: Array = [steering_wheel_node, control]
 	for d in interior_doors:
-		Scenery.merge_below(d["pivot"])
+		Scenery.merge_below(d["pivot"], [], "Merged", 0.0, false)
 		keep.append(d["pivot"])
 	keep.append_array(spare_tire_meshes)
 	keep.append_array(suits)
-	Scenery.merge_below(_interior_root, keep, "Rooms")
+	Scenery.merge_below(_interior_root, keep, "Rooms", 0.0, false)
+	for n in [steering_wheel_node] + suits:
+		if n is GeometryInstance3D:
+			n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif n:
+			for mi in n.find_children("*", "GeometryInstance3D", true, false):
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for l in cabin_lights:
+		l.set_meta("full", l.light_energy)
+	_last_cabin_lp = Vector3(INF, INF, INF)
 	_furnished = true
 	_glass_ready = false
 	_update_spare_tire_visuals()
@@ -283,7 +294,7 @@ func _lit(c: Color, e: Color, power: float) -> StandardMaterial3D:
 
 func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	if mat == _mat_hull or mat == _mat_glass or mat == _mat_glass_ext or (mat is ShaderMaterial and mat.shader.resource_path.ends_with("room.gdshader")):
+	if mat == _mat_hull or mat == _mat_glass or mat == _mat_glass_ext or (mat is ShaderMaterial and (mat.shader.resource_path.ends_with("room.gdshader") or mat.shader.resource_path.ends_with("room_cabin.gdshader"))):
 		var bm := BoxMesh.new() # panels that must meet without a visible joint
 		bm.size = size
 		mi.mesh = bm
@@ -951,36 +962,85 @@ func _on_touch_lights() -> void:
 	if GameState.phase == GameState.Phase.PLAYING and GameState.player_mode == GameState.PlayerMode.DRIVING:
 		GameState.toggle_headlights()
 
+var _last_cabin_lp: Vector3 = Vector3(INF, INF, INF)
+var _cabin_order: Array[OmniLight3D] = []
+
+func _cockpit_visible_to_player() -> bool:
+	if warm_up_interior or GameState.player_mode == GameState.PlayerMode.DRIVING:
+		return true
+	if GameState.player_mode != GameState.PlayerMode.ON_FOOT_IN_CRUISER:
+		return false
+	var lp := visual_root.to_local(GameState.player_world_pos)
+	if kind == "rover":
+		return lp.z < -1.0
+	return lp.y >= 2.65 and lp.z < -1.5
+
+func _update_cabin_lights(delta: float) -> void:
+	if not _interior_root.visible or cabin_lights.size() <= 4:
+		return
+	var lp: Vector3
+	if warm_up_interior:
+		lp = plan["seat"]
+	elif GameState.player_mode == GameState.PlayerMode.DRIVING:
+		lp = plan["seat"]
+	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
+		lp = visual_root.to_local(GameState.player_world_pos)
+	else:
+		lp = plan["entry"]
+	var snap := _cabin_order.is_empty()
+	if _cabin_order.size() != cabin_lights.size() or lp.distance_squared_to(_last_cabin_lp) > 0.16:
+		_last_cabin_lp = lp
+		_cabin_order = cabin_lights.duplicate()
+		_cabin_order.sort_custom(func(a: OmniLight3D, b: OmniLight3D) -> bool:
+			var da := absf(a.position.z - lp.z) + (24.0 if absf(a.position.y - lp.y - 1.5) > 2.2 else 0.0)
+			var db := absf(b.position.z - lp.z) + (24.0 if absf(b.position.y - lp.y - 1.5) > 2.2 else 0.0)
+			return da < db)
+	var step := 1.0 if snap else minf(1.0, delta * 9.0)
+	for i in range(_cabin_order.size()):
+		var l: OmniLight3D = _cabin_order[i]
+		var full: float = float(l.get_meta("full", l.light_energy))
+		var target := full if i < 4 else 0.0
+		if absf(l.light_energy - target) > 0.01:
+			l.light_energy = lerpf(l.light_energy, target, step)
+		else:
+			l.light_energy = target
+		l.visible = l.light_energy > 0.03
+
 func _process(delta: float) -> void:
 	_update_interior_visibility()
+	_update_cabin_lights(delta)
 	_display_timer -= delta
-	if _cockpit_display and _interior_root.visible and _display_timer <= 0.0:
+	if _cockpit_display and _interior_root.visible and _display_timer <= 0.0 and _cockpit_visible_to_player():
 		_display_timer = 0.05 # 20 updates a second is plenty for instruments
 		_cockpit_display.queue_redraw()
 		_radar_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	# Animate exterior boarding door!
 	if door_pivot:
 		var target_d := deg_to_rad(-108.0) if GameState.cruiser_door_open else 0.0
-		door_angle = lerpf(door_angle, target_d, delta * 7.5)
-		door_pivot.rotation.y = door_angle
+		if absf(door_angle - target_d) > 0.001:
+			door_angle = lerpf(door_angle, target_d, delta * 7.5)
+			door_pivot.rotation.y = door_angle
 
 	# Smoothly animate all 7 armored bulkhead hatch doors + green/red status LEDs!
-	for d in interior_doors:
-		var is_open := bool(d["open"])
-		var t_a := deg_to_rad(95.0) if is_open else 0.0
-		d["angle"] = lerpf(float(d["angle"]), t_a, delta * 8.0)
-		d["pivot"].rotation.y = float(d["angle"])
-		if d.has("led_mat"):
-			var lm: StandardMaterial3D = d["led_mat"]
-			lm.albedo_color = Color(0.20, 0.98, 0.52) if is_open else Color(1.0, 0.30, 0.14)
-			lm.emission = Color(0.12, 0.92, 0.44) if is_open else Color(1.0, 0.22, 0.08)
+	if _interior_root.visible:
+		for d in interior_doors:
+			var is_open := bool(d["open"])
+			var t_a := deg_to_rad(95.0) if is_open else 0.0
+			if absf(float(d["angle"]) - t_a) > 0.001:
+				d["angle"] = lerpf(float(d["angle"]), t_a, delta * 8.0)
+				d["pivot"].rotation.y = float(d["angle"])
+			if d.has("led_mat") and d.get("_led_open", null) != is_open:
+				d["_led_open"] = is_open
+				var lm: StandardMaterial3D = d["led_mat"]
+				lm.albedo_color = Color(0.20, 0.98, 0.52) if is_open else Color(1.0, 0.30, 0.14)
+				lm.emission = Color(0.12, 0.92, 0.44) if is_open else Color(1.0, 0.22, 0.08)
 
 	# Cozy flickering stove firelight!
 	var t_f := Time.get_ticks_msec() * 0.001
-	if stove_fire_light:
+	if stove_fire_light and _interior_root.visible:
 		var flk := 0.85 + 0.15 * sin(t_f * 13.0) + 0.08 * cos(t_f * 23.0)
 		stove_fire_light.light_energy = (0.35 + float(GameState.heater_level) * 0.95) * flk
-	if heater_glow_mat:
+	if heater_glow_mat and _interior_root.visible:
 		heater_glow_mat.emission_energy_multiplier = float(GameState.heater_level) * 1.15
 
 	var pulse := 0.40 + 0.60 * pow(0.5 + 0.5 * sin(t_f * 4.5), 2.0)
@@ -988,9 +1048,12 @@ func _process(delta: float) -> void:
 	if _interior_root.visible and GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE:
 		beacon_light.light_energy *= 0.12 # the roof shields the people inside
 	var high_beam := GameState.is_night_time() or GameState.storm_intensity > 0.25 or GameState.time_of_day < 6.8 or GameState.time_of_day > 17.2
+	var allow_hl_shadow: bool = (not GameState.is_web) and high_beam and (world_ref == null or not bool(world_ref.get("lean")))
 	for hl in headlights:
 		hl.visible = GameState.headlights_on and (GameState.fuel > 0.05 or GameState.phase == GameState.Phase.TITLE)
 		hl.light_energy = 13.0 if high_beam else 2.0
+		if hl.shadow_enabled != allow_hl_shadow:
+			hl.shadow_enabled = allow_hl_shadow
 
 	var engine_running := (GameState.fuel > 0.05 and (GameState.player_mode == GameState.PlayerMode.DRIVING or auto_driver != null or GameState.phase == GameState.Phase.TITLE))
 	exhaust_particles.emitting = engine_running
@@ -1151,8 +1214,9 @@ func _update_driving(delta: float) -> void:
 
 	var fwd_vec := Vector3(-sin(heading_rad), 0.0, -cos(heading_rad))
 	var slope_grad := 0.0
+	var h_here := global_position.y
 	if world_ref and world_ref.has_method("get_terrain_height"):
-		var h_here: float = world_ref.get_terrain_height(global_position.x, global_position.z)
+		h_here = world_ref.get_terrain_height(global_position.x, global_position.z)
 		var h_ahead: float = world_ref.get_terrain_height(global_position.x + fwd_vec.x * 3.5, global_position.z + fwd_vec.z * 3.5)
 		slope_grad = clampf((h_ahead - h_here) / 3.5, -0.7, 0.7)
 
@@ -1196,8 +1260,7 @@ func _update_driving(delta: float) -> void:
 
 	if world_ref and world_ref.has_method("get_terrain_height"):
 		var next_h: float = world_ref.get_terrain_height(next_pos.x, next_pos.z)
-		var curr_h: float = world_ref.get_terrain_height(global_position.x, global_position.z)
-		var step_slope := (next_h - curr_h) / maxf(step.length(), 0.01)
+		var step_slope := (next_h - h_here) / maxf(step.length(), 0.01)
 		if step_slope > 0.72:
 			if absf(velocity_fwd) > 5.0:
 				GameState.apply_damage(6.0, 3.0, 4.0, "ชนหน้าผาหินแข็ง! ตัวถังและช่วงล่างได้รับความเสียหาย")

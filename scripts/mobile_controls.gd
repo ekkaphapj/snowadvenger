@@ -35,11 +35,16 @@ var _steer := 0.0
 var _pedal := 0
 var _was_driving := false
 var _styles: Dictionary = {}
+var _fs_cache: Dictionary = {}
+var _layout_sig: Array = []
+var _redraw_tick: float = 0.0
+var _dirty := true
 
 func _ready() -> void:
 	_font = load("res://assets/fonts/ui_bold.ttf")
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	resized.connect(func(): _layout_sig.clear(); _dirty = true)
 	GameState.phase_changed.connect(func(_p): _update_visibility())
 	GameState.mobile_controls_toggled.connect(func(_e): _update_visibility())
 	GameState.player_down.connect(func(_r): _update_visibility())
@@ -49,6 +54,9 @@ func _ready() -> void:
 func _update_visibility() -> void:
 	visible = GameState.phase == GameState.Phase.PLAYING and GameState.mobile_controls_enabled and GameState.down_for <= 0.0
 	_release_all()
+	_layout_sig.clear()
+	_dirty = true
+	queue_redraw()
 
 func _notification(what: int) -> void:
 	# A call or app switch can swallow the finger-up event: never leave the throttle stuck.
@@ -64,6 +72,7 @@ func _release_all() -> void:
 	GameState.touch_move = Vector2.ZERO
 	GameState.touch_brake = false
 	GameState.fire_held = false
+	_dirty = true
 
 func _driving() -> bool:
 	return GameState.player_mode == GameState.PlayerMode.DRIVING
@@ -162,8 +171,28 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and _touches.has(99):
 		_finger_move(99, event.position, event.relative)
 
-func _finger_down(idx: int, pt: Vector2) -> void:
+func _sync_layout() -> bool:
+	var driving := _driving()
+	var outside := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE
+	var near_truck := not outside or GameState.player_world_pos.distance_squared_to(GameState.vehicle_pos) < 72.25
+	var w := GameState.active_weapon()
+	var sig := [
+		int(size.x), int(size.y), GameState.player_mode, GameState.cruiser_door_open,
+		near_truck, GameState.armor, GameState.carrying_type, GameState.carried.size(),
+		GameState.loadout.size(), str(w.get("id", "")), GameState.aim_held,
+		GameState.current_interact_visible, GameState.touch_sprint_or_low_gear,
+		absf(GameState.current_speed_kmh) < 6.0 if driving else false,
+		GameState.flares if driving else 0,
+	]
+	if sig == _layout_sig and not _zones.is_empty():
+		return false
+	_layout_sig = sig
 	_layout()
+	return true
+
+func _finger_down(idx: int, pt: Vector2) -> void:
+	_sync_layout()
+	_dirty = true
 	var id := _zone_at(pt)
 	if id == "" and not _driving() and prompt_banner and prompt_banner.visible and prompt_banner.get_global_rect().has_point(pt):
 		id = "interact"
@@ -198,7 +227,10 @@ func _finger_down(idx: int, pt: Vector2) -> void:
 	_touches[idx] = "look"
 
 func _finger_move(idx: int, pt: Vector2, rel: Vector2) -> void:
-	match _touches.get(idx, ""):
+	var role: String = _touches.get(idx, "")
+	if role == "steer" or role == "pedal" or role == "joy" or role == "cam":
+		_dirty = true
+	match role:
 		"steer":
 			_set_steer(pt)
 		"pedal":
@@ -232,6 +264,7 @@ func _finger_up(idx: int) -> void:
 			_look_stick = Vector2.ZERO
 	_touches.erase(idx)
 	_pressed_zone.erase(idx)
+	_dirty = true
 
 func _set_look(pt: Vector2) -> void:
 	_look_stick = ((pt - _look_home) / _look_radius).limit_length(1.0)
@@ -285,10 +318,18 @@ func _process(delta: float) -> void:
 		# Pressing reverse while rolling forward acts as the brake.
 		GameState.touch_brake = _pedal < 0 and GameState.current_speed_kmh > 3.0
 	elif not _touches.values().has("joy"):
-		_joy_center = Vector2(M + JOY_RADIUS + 22.0, size.y - M - JOY_RADIUS - 14.0)
-		_joy_knob = _joy_center
-	_layout()
-	queue_redraw()
+		var home := Vector2(M + JOY_RADIUS + 22.0, size.y - M - JOY_RADIUS - 14.0)
+		if _joy_center != home or _joy_knob != home:
+			_joy_center = home
+			_joy_knob = home
+			_dirty = true
+	if _sync_layout():
+		_dirty = true
+	_redraw_tick -= delta
+	if _dirty or _redraw_tick <= 0.0:
+		_dirty = false
+		_redraw_tick = 0.14
+		queue_redraw()
 
 # ---------------------------------------------------------------- drawing
 
@@ -304,10 +345,17 @@ func _style(col: Color, down: bool = false) -> StyleBoxFlat:
 	return _styles[key]
 
 func _text(center: Vector2, txt: String, fs: int, max_w: float, col: Color = Color.WHITE) -> void:
-	while fs > 13 and _font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > max_w:
-		fs -= 1
-	var y := center.y + (_font.get_ascent(fs) - _font.get_descent(fs)) * 0.5
-	draw_string(_font, Vector2(center.x - max_w * 0.5, y), txt, HORIZONTAL_ALIGNMENT_CENTER, max_w, fs, col)
+	var key := "%s|%d|%d" % [txt, fs, int(max_w)]
+	var fit: int = _fs_cache.get(key, -1)
+	if fit < 0:
+		fit = fs
+		while fit > 13 and _font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fit).x > max_w:
+			fit -= 1
+		if _fs_cache.size() > 256:
+			_fs_cache.clear()
+		_fs_cache[key] = fit
+	var y := center.y + (_font.get_ascent(fit) - _font.get_descent(fit)) * 0.5
+	draw_string(_font, Vector2(center.x - max_w * 0.5, y), txt, HORIZONTAL_ALIGNMENT_CENTER, max_w, fit, col)
 
 func _arrow(c: Vector2, dir: Vector2, s: float, col: Color) -> void:
 	var n := dir.orthogonal()

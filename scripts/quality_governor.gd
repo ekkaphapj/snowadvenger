@@ -47,10 +47,10 @@ func _first() -> int:
 func _fit_screen() -> void:
 	# Phone screens have three device pixels per point: far more than the 3D view needs.
 	var px := float(get_window().size.x) * float(get_window().size.y)
-	var budget := 1.9e6 if GameState.is_mobile else (2.9e6 if GameState.is_web else 5.0e6)
+	var budget := 1.35e6 if GameState.is_mobile else (2.9e6 if GameState.is_web else 5.0e6)
 	if GameState.picture == "sharp":
 		budget *= 1.35
-	_full = clampf(sqrt(budget / maxf(px, 1.0)), 0.5, 0.86 if GameState.is_mobile else 1.0)
+	_full = clampf(sqrt(budget / maxf(px, 1.0)), 0.5, 0.82 if GameState.is_mobile else 1.0)
 	if not _started:
 		return
 	_trial_ms = 0.0
@@ -79,11 +79,21 @@ func _go(to: int) -> void:
 	var rich: bool = l[2] and not GameState.is_mobile
 	# Without the glow never exactly 1: Godot then draws straight to the screen with other shaders, and
 	# switching between the two during play would mean preparing all of them again.
-	vp.scaling_3d_scale = clampf(_full * float(l[0]), 0.45, 1.0 if rich else 0.95)
-	vp.msaa_3d = l[1]
+	var scale_3d := clampf(_full * float(l[0]), 0.45, 1.0 if rich else 0.95)
+	vp.scaling_3d_scale = scale_3d
+	# On desktop Forward+, FSR 2.2 gives crisper temporal AA & upscaling than MSAA + bilinear whenever scaled.
+	if not GameState.is_web and scale_3d < 0.99:
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+		vp.msaa_3d = Viewport.MSAA_DISABLED
+	else:
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		vp.msaa_3d = l[1]
 	if world and world.env_res:
 		world.env_res.glow_enabled = rich
 		world.env_res.adjustment_enabled = rich
+		if not GameState.is_web:
+			world.env_res.volumetric_fog_enabled = rich
+			world.env_res.ssao_enabled = rich
 		world.lean = not rich
 		world.shadow_reach = float(l[3]) if not GameState.is_mobile else maxf(0.62, float(l[3]))
 	_settle = maxf(_settle, 0.7)

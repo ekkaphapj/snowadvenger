@@ -19,7 +19,6 @@ func _boot_stage(stage: int) -> void:
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.bootStage && window.bootStage(%d)" % stage)
 	await get_tree().process_frame
-	await get_tree().process_frame
 
 func _ready() -> void:
 	# Built in steps so phones show progress instead of freezing on a finished progress bar.
@@ -68,12 +67,11 @@ func _load_rest() -> void:
 			if part == null or float(part) >= 2.0:
 				break
 			ui.set_world_load_progress(clampf(float(part), 0.0, 1.0) * 0.6, false)
-			await get_tree().create_timer(0.2).timeout
+			await get_tree().create_timer(0.05).timeout
 		if not ProjectSettings.load_resource_pack("/tmp/rest.pck"):
 			push_error("rest.pck could not be opened")
 			return
-		JavaScriptBridge.eval("window.restDone && window.restDone()")
-	AudioManager.load_rest()
+	await AudioManager.load_rest_async()
 	await get_tree().process_frame
 	world.world_load_progress.connect(func(p, _r): ui.set_world_load_progress(0.6 + 0.3 * p, false))
 	await world.build_rest()
@@ -99,7 +97,7 @@ func _load_rest() -> void:
 	shared.player = player
 	add_child(shared)
 	shared.shot_seen.connect(friend_shot)
-	wildlife.build()
+	await wildlife.build()
 	await get_tree().process_frame
 	crew = CrewManager.new()
 	crew.name = "Crew"
@@ -109,7 +107,7 @@ func _load_rest() -> void:
 	crew.wildlife = wildlife
 	shared.crew = crew
 	add_child(crew)
-	crew.build()
+	await crew.build()
 	player.crew = crew
 	cruiser.crew = crew
 	var combat := Combat.new()
@@ -157,6 +155,7 @@ func _warm_up_rest() -> void:
 	# the menu, look at every kind of place once through a tiny hidden camera.
 	var vp := SubViewport.new()
 	vp.size = Vector2i(160, 90)
+	vp.msaa_3d = get_viewport().msaa_3d # match main viewport MSAA so Vulkan/Forward+ warms the real pipeline
 	vp.scaling_3d_scale = 0.5 # scaled views use the same shaders as the main one
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(vp)
@@ -185,10 +184,9 @@ func _warm_up_rest() -> void:
 		for mi in d.find_children("*", "MeshInstance3D", true, false):
 			mi.visible = true # everyday clothes and suits alike
 		cast.add_child(d)
-	# The first-person arms and guns, and the smoke, flashes and cases of a shot
-	for id in Weapons.ORDER:
-		player.view.prepare(id)
-		await get_tree().process_frame
+	# Warm the first-person arms/weapon shader with the starter pistol only; heavier rifles/shotguns lazy-load on pickup.
+	player.view.prepare("pistol")
+	await get_tree().process_frame
 	var hands: Node3D = player.view._models["pistol"].duplicate(0)
 	hands.visible = true
 	hands.position = Vector3(0, 1.2, 4.5)
@@ -235,9 +233,9 @@ func _warm_up_rest() -> void:
 		[ruin + Vector3(-4.5, 1.9, -2.4), ruin + Vector3(-5, 1, -8), false, world.ruins[0]],
 	]
 	for i in range(views.size()):
-		# Unhurried on the menu and, if play has already begun, still one at a time.
+		# Faster on the title menu so QualityGovernor starts judging promptly; gentler if play has already begun.
 		# (The research centre comes early in the list: it is the first place anyone walks into.)
-		await get_tree().create_timer(0.35).timeout
+		await get_tree().create_timer(0.08 if GameState.phase == GameState.Phase.TITLE else 0.30).timeout
 		var v: Array = views[i]
 		cam.global_position = v[0]
 		cam.look_at(v[1])

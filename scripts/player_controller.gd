@@ -1459,16 +1459,22 @@ func _use_station(id: String) -> void:
 		"seat", "hq_bed":
 			_begin_act(_current_interact["station"])
 
+var _last_prompt_vis: bool = false
+var _last_prompt_main: String = ""
+var _last_prompt_sub: String = ""
+
 func _apply_interact_prompt(best: Dictionary) -> void:
 	_current_interact = best
-	if best.is_empty():
-		GameState.current_interact_visible = false
-		GameState.current_interact_text = ""
-		GameState.interact_prompt_changed.emit(false, "", "")
-	else:
-		GameState.current_interact_visible = true
-		GameState.current_interact_text = best["prompt"]
-		GameState.interact_prompt_changed.emit(true, best["prompt"], best["sub"])
+	var vis := not best.is_empty()
+	var main_t := str(best["prompt"]) if vis else ""
+	var sub_t := str(best["sub"]) if vis else ""
+	GameState.current_interact_visible = vis
+	GameState.current_interact_text = main_t
+	if vis != _last_prompt_vis or main_t != _last_prompt_main or sub_t != _last_prompt_sub:
+		_last_prompt_vis = vis
+		_last_prompt_main = main_t
+		_last_prompt_sub = sub_t
+		GameState.interact_prompt_changed.emit(vis, main_t, sub_t)
 
 func _trigger_current_interact() -> void:
 	if GameState.down_for > 0.0 or _current_interact.is_empty():

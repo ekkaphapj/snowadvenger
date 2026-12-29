@@ -15,10 +15,37 @@ func _ready() -> void:
 		_sfx_players.append(p)
 
 func load_rest() -> void:
-	# The other sounds arrive with the second download (see Main._load_rest).
-	_blizzard_player = _make_loop_player("res://assets/audio/blizzard_loop.wav", -60.0)
-	_engine_player = _make_loop_player("res://assets/audio/engine_loop.wav", -60.0)
+	# Synchronous fallback kept for direct callers; Main._load_rest uses load_rest_async().
+	_load_rest_loops()
+	var sfx_map := _rest_sfx_map()
+	for k in sfx_map:
+		var res = load(sfx_map[k])
+		if res:
+			_sfx_streams[k] = res
+	_load_rest_music()
 
+func load_rest_async() -> void:
+	# Spreads loading ~80 QOA WAVs across frames so single-threaded Web WASM stays responsive.
+	_load_rest_loops()
+	var sfx_map := _rest_sfx_map()
+	var n := 0
+	for k in sfx_map:
+		var res = load(sfx_map[k])
+		if res:
+			_sfx_streams[k] = res
+		n += 1
+		if n % 12 == 0:
+			await get_tree().process_frame
+	await get_tree().process_frame
+	_load_rest_music()
+
+func _load_rest_loops() -> void:
+	if _blizzard_player == null:
+		_blizzard_player = _make_loop_player("res://assets/audio/blizzard_loop.wav", -60.0)
+	if _engine_player == null:
+		_engine_player = _make_loop_player("res://assets/audio/engine_loop.wav", -60.0)
+
+func _rest_sfx_map() -> Dictionary:
 	var sfx_map := {
 		"avalanche": "res://assets/audio/avalanche_rumble.wav",
 		"repair": "res://assets/audio/repair_clang.wav",
@@ -43,11 +70,12 @@ func load_rest() -> void:
 			"gun_pistol0", "gun_pistol1", "gun_pistol2", "gun_shotgun0", "gun_shotgun1", "gun_shotgun2", "gun_rifle0", "gun_rifle1", "gun_rifle2", "gun_carbine0", "gun_carbine1", "gun_carbine2",
 			"mag_out", "mag_in", "bolt_home", "pistol_out", "pistol_in", "slide_home", "shell_in", "shell_in2", "pump", "bolt", "draw", "draw_small", "knife_swing", "knife_swing2", "knife_hit"]:
 		sfx_map[n] = "res://assets/audio/%s.wav" % n
-	for k in sfx_map:
-		var res = load(sfx_map[k])
-		if res:
-			_sfx_streams[k] = res
+	return sfx_map
+
+func _load_rest_music() -> void:
 	for n in MUSIC:
+		if _music.has(n):
+			continue
 		var p := AudioStreamPlayer.new()
 		var tune: AudioStreamWAV = load("res://assets/audio/music_%s.wav" % n)
 		tune.loop_mode = AudioStreamWAV.LOOP_FORWARD

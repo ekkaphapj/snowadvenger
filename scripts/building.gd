@@ -149,7 +149,7 @@ func door(id: String, label: String, axis: int, at: float, centre: float, y: flo
 		box(piv, Vector3(0.34, 0.52, 0.082) if axis == 0 else Vector3(0.082, 0.52, 0.34), along * w * 0.5 + Vector3(0, 1.58, 0), frame)
 		box(piv, Vector3(0.27, 0.45, 0.09) if axis == 0 else Vector3(0.09, 0.45, 0.27), along * w * 0.5 + Vector3(0, 1.58, 0), Decor.mat("ice"))
 	box(piv, knob, along * (w - 0.14) + Vector3(0, 1.05, 0), frame)
-	Scenery.merge_below(piv)
+	Scenery.merge_below(piv, [], "Merged", 0.0, not auto)
 	for s in [-1.0, 1.0]:
 		var jamb := Vector3(0.09, h + 0.09, WALL + 0.08) if axis == 0 else Vector3(WALL + 0.08, h + 0.09, 0.09)
 		box(interior, jamb, c + along * s * (w * 0.5 + 0.03) + Vector3(0, h * 0.5, 0), frame)
@@ -253,7 +253,10 @@ func finish(points: Array) -> void:
 	for c in interior.get_children():
 		if c is Label3D or c.has_meta("keep"):
 			labels.append(c)
-	Scenery.merge_below(interior, labels)
+	Scenery.merge_below(interior, labels, "Merged", 0.0, false)
+	for c in labels:
+		if c is GeometryInstance3D:
+			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	Decor.contact_shadows(interior, dark, outer.grow(-0.1))
 	for i in range(points.size()):
 		nav.add_point(i, points[i])

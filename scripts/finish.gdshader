@@ -1,13 +1,12 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
-// Furniture, fittings and trim: painted metal, plastic, wood, cloth, brushed steel and leather from one small relief map,
+// Furniture, fittings and trim: single-tap baked height + derivative map (R=height, GB=dH/du,dH/dv),
 // laid on by position, so no part needs texture coordinates and all of them share one program.
 #include "res://assets/shaders/cabin_light.gdshaderinc"
 
 uniform vec3 tint : source_color = vec3(0.8);
 uniform float rough = 0.5;
 uniform float metal = 0.0;
-uniform vec3 pick = vec3(0.0, 0.0, 1.0); // which relief: wood, cloth, leather
 uniform vec2 repeat = vec2(3.0, 3.0);     // per metre
 uniform float relief = 0.25;
 uniform vec2 shade = vec2(0.92, 1.08);    // tint in the hollows and on the ridges
@@ -22,7 +21,9 @@ varying vec3 eye;
 void vertex() {
 	lp = VERTEX;
 	ln = NORMAL;
-	eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+	if (indoor > 0.5) {
+		eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+	}
 }
 
 void fragment() {
@@ -39,12 +40,10 @@ void fragment() {
 		uv = lp.zy;
 		t = vec3(0.0, 0.0, 1.0);
 	}
-	uv *= repeat;
-	const float STEP = 1.5 / 1024.0;
-	float h = dot(texture(detail, uv, -0.2).rgb, pick);
-	float hu = dot(texture(detail, uv + vec2(STEP, 0.0), -0.2).rgb, pick);
-	float hv = dot(texture(detail, uv + vec2(0.0, STEP), -0.2).rgb, pick);
-	vec3 m = normalize(n - (t * (hu - h) + b * (hv - h)) * relief);
+	vec3 s = texture(detail, uv * repeat).rgb;
+	float h = s.r;
+	vec2 dh = s.gb * 2.0 - 1.0;
+	vec3 m = normalize(n - (t * dh.x + b * dh.y) * relief);
 	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(m, 0.0)).xyz);
 	float r = clamp(rough + (0.5 - h) * 0.22 * (1.0 - rough), 0.05, 1.0);
 	ALBEDO = tint * mix(shade.x, shade.y, h);

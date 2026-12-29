@@ -33,13 +33,16 @@ void fragment() {
 	float ice = COLOR.r;
 	float lake = smoothstep(0.35, 0.65, COLOR.b);
 	vec4 fx = texture(fx_noise, p * 0.011);
-	vec4 fx_fine = texture(fx_noise, p * 0.067 + fx.rg * 0.05);
+	vec4 fx_fine = dist < 280.0 ? texture(fx_noise, p * 0.067 + fx.rg * 0.05) : vec4(0.5);
 
 	// Wind-carved ridges: the same normal map stretched along the wind, plus fine grain up close.
 	vec2 wind = vec2(p.x * 0.91 + p.y * 0.41, p.y * 0.91 - p.x * 0.41);
-	vec2 ridge = texture(snow_normal, wind * vec2(0.030, 0.095)).rg * 2.0 - 1.0;
 	vec3 ns = n;
-	ns.xz += ridge * (0.20 + 0.50 * fx.r) * (1.0 - smoothstep(90.0, 520.0, dist));
+	float ridge_w = 1.0 - smoothstep(90.0, 520.0, dist);
+	if (ridge_w > 0.005) {
+		vec2 ridge = texture(snow_normal, wind * vec2(0.030, 0.095)).rg * 2.0 - 1.0;
+		ns.xz += ridge * (0.20 + 0.50 * fx.r) * ridge_w;
+	}
 	vec2 grain = vec2(0.0);
 	float close = 1.0 - smoothstep(6.0, 34.0, dist);
 	float crust = 0.5;
@@ -70,8 +73,18 @@ void fragment() {
 	if (rock > 0.01) {
 		vec2 w = abs(n.xz);
 		w /= w.x + w.y + 0.001;
-		vec3 rc = texture(rock_albedo, world_pos.zy * 0.055).rgb * w.x + texture(rock_albedo, world_pos.xy * 0.055).rgb * w.y;
-		vec2 rn = (texture(rock_normal, world_pos.zy * 0.055).rg * w.x + texture(rock_normal, world_pos.xy * 0.055).rg * w.y) * 2.0 - 1.0;
+		vec3 rc;
+		vec2 rn;
+		if (w.x < 0.08) {
+			rc = texture(rock_albedo, world_pos.xy * 0.055).rgb;
+			rn = texture(rock_normal, world_pos.xy * 0.055).rg * 2.0 - 1.0;
+		} else if (w.y < 0.08) {
+			rc = texture(rock_albedo, world_pos.zy * 0.055).rgb;
+			rn = texture(rock_normal, world_pos.zy * 0.055).rg * 2.0 - 1.0;
+		} else {
+			rc = texture(rock_albedo, world_pos.zy * 0.055).rgb * w.x + texture(rock_albedo, world_pos.xy * 0.055).rgb * w.y;
+			rn = (texture(rock_normal, world_pos.zy * 0.055).rg * w.x + texture(rock_normal, world_pos.xy * 0.055).rg * w.y) * 2.0 - 1.0;
+		}
 		float strata = texture(fx_noise, vec2(world_pos.y * 0.035 + fx.r * 0.25, 0.37)).r;
 		rc *= mix(vec3(0.62, 0.60, 0.64), vec3(1.05, 0.96, 0.88), strata);
 		albedo = mix(albedo, rc, rock);

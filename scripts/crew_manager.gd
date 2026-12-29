@@ -27,13 +27,19 @@ var _medic_in: float = 0.0
 var _last_storm: float = 0.0
 var _idle_at_base: float = 0.0
 var _gossip_in: float = 9.0
+var _team_cache: Array = []
+var _team_mask: int = -1
 
 func build() -> void:
+	var n := 0
 	for d in CrewData.PEOPLE + CrewData.LOST:
 		var m := CrewMember.new()
 		add_child(m)
 		m.setup(d, self)
 		members.append(m)
+		n += 1
+		if n % 2 == 0:
+			await get_tree().process_frame
 	GameState.player_mode_changed.connect(_on_player_mode)
 	GameState.avalanche_warning.connect(func(on: bool):
 		if on: _anyone("avalanche", 10.0))
@@ -89,7 +95,21 @@ func passengers() -> Array:
 
 func team() -> Array:
 	# Those this player invited; friends look after their own.
-	return members.filter(func(m): return m.recruited and m.alive and not m.passenger and not m.puppet)
+	var mask := 0
+	var bit := 1
+	for m in members:
+		if m.recruited and m.alive and not m.passenger and not m.puppet:
+			mask |= bit
+		bit <<= 1
+	if mask == _team_mask:
+		return _team_cache
+	_team_mask = mask
+	var out: Array = []
+	for m in members:
+		if m.recruited and m.alive and not m.passenger and not m.puppet:
+			out.append(m)
+	_team_cache = out
+	return out
 
 func unguarded() -> bool:
 	return guards().is_empty() and not members.any(func(m): return m.puppet and m.recruited and m.alive and m.aboard)
@@ -136,8 +156,10 @@ func _process(delta: float) -> void:
 	for m in members:
 		if m.recruited or not m.alive:
 			m.visible = true
-			if not m.aboard and world.building_at(m.global_position, 1.0):
-				world.building_at(m.global_position, 1.0).visitors.append(m.global_position)
+			if not m.aboard:
+				var bd := world.building_at(m.global_position, 1.0)
+				if bd:
+					bd.visitors.append(m.global_position)
 		elif m.hideout.x != INF:
 			m.visible = m.global_position.distance_to(player.global_position) < 60.0
 			if not m.visible:

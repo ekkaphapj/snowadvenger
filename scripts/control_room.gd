@@ -25,6 +25,7 @@ var _radar_vp: SubViewport
 var _scan_view: ScanDisplay
 var _told: Dictionary = {}         # what was reported about each building
 var _gauge_vp: SubViewport
+var _gauges: Gauges
 var _frame: int = 0
 var _next: int = 0
 var _tick: float = 0.0
@@ -40,13 +41,14 @@ func build(at: Vector3) -> void:
 	for d in cams:
 		var vp := SubViewport.new()
 		vp.size = size
+		vp.msaa_3d = Viewport.MSAA_DISABLED
 		vp.scaling_3d_scale = 0.99 # same shaders as the main view
 		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(vp)
 		var cam := Camera3D.new()
 		cam.fov = 82.0
 		cam.near = 0.1
-		cam.far = 240.0
+		cam.far = 150.0
 		vp.add_child(cam)
 		cam.current = true
 		views.append(vp)
@@ -63,10 +65,10 @@ func build(at: Vector3) -> void:
 	_gauge_vp.disable_3d = true
 	_gauge_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_gauge_vp)
-	var g := Gauges.new()
-	g.size = Vector2(400, 500)
-	g.room = self
-	_gauge_vp.add_child(g)
+	_gauges = Gauges.new()
+	_gauges.size = Vector2(400, 500)
+	_gauges.room = self
+	_gauge_vp.add_child(_gauges)
 	_screen(_gauge_vp.get_texture(), at + Vector3(0.05, 0.015, -0.98), 0.90, 1.12, "")
 	if radar:
 		_radar_vp = SubViewport.new()
@@ -133,6 +135,7 @@ func _process(delta: float) -> void:
 		_tick = 0.5
 		_look_around()
 		if watched():
+			_gauges.queue_redraw()
 			_gauge_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_frame += 1
 	if radar and _frame % 3 == 0 and not panel_open and (watched() or cruiser._interior_root.visible and GameState.player_mode == GameState.PlayerMode.DRIVING):
@@ -365,13 +368,6 @@ static func colour(v: float) -> Color:
 class Gauges extends Control:
 	var room: ControlRoom
 	var _f: Font = load("res://assets/fonts/ui_bold.ttf")
-
-	func _ready() -> void:
-		var t := Timer.new()
-		t.wait_time = 0.5
-		t.autostart = true
-		t.timeout.connect(queue_redraw)
-		add_child(t)
 
 	func _draw() -> void:
 		var gs := GameState

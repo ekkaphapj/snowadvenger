@@ -2,23 +2,23 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://tlc71dbkksnp"
-path="res://.godot/imported/detail.webp-de9a658ce0de04c088b9cf1bd28a105a.ctex"
+uid="uid://c7fuwcnlprfs8"
+path="res://.godot/imported/detail_wood.webp-cdd2b1dd217d4b414c3871ae0f85ddb4.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/life/detail.webp"
-dest_files=["res://.godot/imported/detail.webp-de9a658ce0de04c088b9cf1bd28a105a.ctex"]
+source_file="res://assets/life/detail_wood.webp"
+dest_files=["res://.godot/imported/detail_wood.webp-cdd2b1dd217d4b414c3871ae0f85ddb4.ctex"]
 
 [params]
 
 compress/mode=1
 compress/high_quality=false
 compress/high_quality_mode=0
-compress/lossy_quality=0.82
+compress/lossy_quality=0.85
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
@@ -40,4 +40,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

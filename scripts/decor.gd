@@ -27,11 +27,11 @@ const LOOK := {
 	"chrome": [Color(0.80, 0.82, 0.84), 0.12, 0.95, "brushed"], "plate": [Color(0.70, 0.71, 0.70), 0.38, 0.0, "paint"],
 }
 const FINISH := { # relief map, repeats per metre, depth, tint in hollows and on ridges
-	"paint": [Vector3(0, 0, 1), Vector2(5, 5), 0.10, Vector2(0.975, 1.02)],
-	"wood": [Vector3(1, 0, 0), Vector2(0.8, 2.1), 0.22, Vector2(0.60, 1.22)],
-	"cloth": [Vector3(0, 1, 0), Vector2(3.2, 3.2), 0.85, Vector2(0.62, 1.16)],
-	"brushed": [Vector3(1, 0, 0), Vector2(0.5, 7.0), 0.10, Vector2(0.86, 1.08)],
-	"leather": [Vector3(0, 0, 1), Vector2(6, 6), 0.50, Vector2(0.80, 1.14)],
+	"paint": ["detail_leather", Vector2(5, 5), 0.10, Vector2(0.975, 1.02)],
+	"wood": ["detail_wood", Vector2(0.8, 2.1), 0.22, Vector2(0.60, 1.22)],
+	"cloth": ["detail_cloth", Vector2(3.2, 3.2), 0.85, Vector2(0.62, 1.16)],
+	"brushed": ["detail_wood", Vector2(0.5, 7.0), 0.10, Vector2(0.86, 1.08)],
+	"leather": ["detail_leather", Vector2(6, 6), 0.50, Vector2(0.80, 1.14)],
 }
 
 static func finish(look: Array, indoor: float) -> ShaderMaterial:
@@ -41,12 +41,11 @@ static func finish(look: Array, indoor: float) -> ShaderMaterial:
 	m.set_shader_parameter("tint", look[0])
 	m.set_shader_parameter("rough", look[1])
 	m.set_shader_parameter("metal", look[2])
-	m.set_shader_parameter("pick", f[0])
 	m.set_shader_parameter("repeat", f[1])
 	m.set_shader_parameter("relief", f[2])
 	m.set_shader_parameter("shade", f[3])
 	m.set_shader_parameter("indoor", indoor)
-	m.set_shader_parameter("detail", load("res://assets/life/detail.webp"))
+	m.set_shader_parameter("detail", load("res://assets/life/%s.webp" % f[0]))
 	return m
 
 static var _level: float = 1.0
@@ -127,7 +126,23 @@ static func surface(part: int, origin: Vector3, levels: Vector2, tall: float, ru
 	m.set_shader_parameter("cell", cell)
 	m.set_shader_parameter("gloss", gloss)
 	m.set_shader_parameter("grime", load("res://assets/life/grime.webp"))
-	m.set_shader_parameter("detail", load("res://assets/life/detail.webp"))
+	return m
+
+## Vehicle cabin interior surfaces (dedicated lean shader without building branches).
+static func cabin_surface(part: int, levels: Vector2, tall: float, colours: Array, rugged: bool = false) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://scripts/room_cabin.gdshader")
+	m.set_shader_parameter("part", part)
+	m.set_shader_parameter("rugged", rugged)
+	m.set_shader_parameter("levels", levels)
+	m.set_shader_parameter("tall", tall)
+	m.set_shader_parameter("upper", colours[0])
+	m.set_shader_parameter("lower", colours[1])
+	m.set_shader_parameter("stripe", colours[2])
+	m.set_shader_parameter("grime", load("res://assets/life/grime.webp"))
+	m.set_shader_parameter("detail_wood", load("res://assets/life/detail_wood.webp"))
+	m.set_shader_parameter("detail_cloth", load("res://assets/life/detail_cloth.webp"))
+	m.set_shader_parameter("detail_leather", load("res://assets/life/detail_leather.webp"))
 	return m
 
 # ------------------------------------------------------------------ parts

@@ -16,6 +16,7 @@ var _awake: Dictionary = {}
 var _seen: Dictionary = {}
 
 func build() -> void:
+	var n := 0
 	for k in POOL:
 		for i in range(POOL[k]):
 			var c := Creature.new()
@@ -23,6 +24,9 @@ func build() -> void:
 			add_child(c)
 			c.setup(k, world)
 			pool.append(c)
+			n += 1
+			if n % 2 == 0:
+				await get_tree().process_frame
 	GameState.shot_fired.connect(func(at: Vector3):
 		if not following():
 			heard(at))

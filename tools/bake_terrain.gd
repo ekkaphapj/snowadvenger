@@ -19,13 +19,15 @@ func _run() -> void:
 	world.setup_terrain_functions()
 	DirAccess.make_dir_recursive_absolute("res://assets/terrain")
 	var t := Time.get_ticks_msec()
-	_bake_map()
-	print("lighting map: %d ms" % (Time.get_ticks_msec() - t))
-	var tris := 0
-	for c in range(world.TERRAIN_CHUNKS):
-		tris += _bake_chunk(c)
-	_bake_rock()
-	print("terrain: %d triangles before LOD" % tris)
+	var heightmap_only := OS.get_cmdline_user_args().has("--heightmap-only")
+	_bake_map(heightmap_only)
+	print("lighting + height map: %d ms" % (Time.get_ticks_msec() - t))
+	if not heightmap_only:
+		var tris := 0
+		for c in range(world.TERRAIN_CHUNKS):
+			tris += _bake_chunk(c)
+		_bake_rock()
+		print("terrain: %d triangles before LOD" % tris)
 	world.free()
 	quit()
 
@@ -94,7 +96,31 @@ func _bake_rock() -> void:
 	print("rock: %d triangles" % (pick.size() / 3))
 	src.free()
 
-func _bake_map() -> void:
+func _bake_map(heightmap_only: bool = false) -> void:
+	# 224x960 (~3m spacing, finer than the 3.8x4.0m visual terrain mesh) keeps heightmap.res compact (~390 KB) while O(1) fast.
+	var hx := 224
+	var hz := 960
+	var hstep := Vector2(world.TERRAIN_X_HALF * 2.0 / hx, (world.TERRAIN_Z_NORTH - world.TERRAIN_Z_SOUTH) / hz)
+	var hb := PackedByteArray()
+	hb.resize(hx * hz * 2)
+	var h_min := INF
+	var h_max := -INF
+	var inv_span: float = 65535.0 / world.HMAP_SPAN
+	for iz in range(hz):
+		var z: float = world.TERRAIN_Z_SOUTH + (iz + 0.5) * hstep.y
+		for ix in range(hx):
+			var hv: float = world.get_terrain_height_exact(-world.TERRAIN_X_HALF + (ix + 0.5) * hstep.x, z)
+			h_min = minf(h_min, hv)
+			h_max = maxf(h_max, hv)
+			var q := clampi(int(round((hv - world.HMAP_MIN) * inv_span)), 0, 65535)
+			var o := (iz * hx + ix) << 1
+			hb[o] = q >> 8
+			hb[o + 1] = q & 255
+	var hsave := Image.create_from_data(hx, hz, false, Image.FORMAT_RG8, hb)
+	ResourceSaver.save(hsave, "res://assets/terrain/heightmap.res", ResourceSaver.FLAG_COMPRESS)
+	print("heightmap.res %dx%d range: [%.2f, %.2f] (bounds [%.1f, %.1f])" % [hx, hz, h_min, h_max, world.HMAP_MIN, world.HMAP_MIN + world.HMAP_SPAN])
+	if heightmap_only:
+		return
 	var sx := MAP_SIZE.x
 	var sz := MAP_SIZE.y
 	var step := Vector2(world.TERRAIN_X_HALF * 2.0 / sx, (world.TERRAIN_Z_NORTH - world.TERRAIN_Z_SOUTH) / sz)
@@ -103,7 +129,7 @@ func _bake_map() -> void:
 	for iz in range(sz):
 		var z: float = world.TERRAIN_Z_SOUTH + (iz + 0.5) * step.y
 		for ix in range(sx):
-			h[iz * sx + ix] = world.get_terrain_height(-world.TERRAIN_X_HALF + (ix + 0.5) * step.x, z)
+			h[iz * sx + ix] = world.get_terrain_height_exact(-world.TERRAIN_X_HALF + (ix + 0.5) * step.x, z)
 	# Openness: how high a point sits compared with its surroundings, at two scales.
 	var near := _blur(h, sx, sz, 3)
 	var far := _blur(h, sx, sz, 10)

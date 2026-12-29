@@ -72,10 +72,10 @@ static func merge(parent: Node3D, meshes: Array[MeshInstance3D], merged_name: St
 		mi.queue_free()
 	return root
 
-static func merge_below(parent: Node3D, skip: Array = [], merged_name: String = "Merged", visible_to: float = 0.0) -> Node3D:
+static func merge_below(parent: Node3D, skip: Array = [], merged_name: String = "Merged", visible_to: float = 0.0, shadows: bool = true) -> Node3D:
 	var list: Array[MeshInstance3D] = []
 	collect_meshes(parent, skip, list)
-	return merge(parent, list, merged_name, visible_to)
+	return merge(parent, list, merged_name, visible_to, shadows)
 
 # ------------------------------------------------------------------ meshes
 static var _slab_sign: PackedVector3Array

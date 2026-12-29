@@ -408,10 +408,7 @@ static func _cab(c: SnowCruiser, p: Node3D, paint: Material, black: Material, tr
 static var _wall: ShaderMaterial
 
 static func _room(part: int, colours: Array) -> ShaderMaterial:
-	var m := Decor.surface(part, Vector3.ZERO, Vector2(F, 90.0), 2.40, 0.0, colours, 0.8, 0.22)
-	m.set_shader_parameter("own_space", true)
-	m.set_shader_parameter("rugged", true)
-	return m
+	return Decor.cabin_surface(part, Vector2(F, 90.0), 2.40, colours, true)
 
 static func rooms(c: SnowCruiser) -> void:
 	var p := c._interior_root

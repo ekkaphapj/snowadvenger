@@ -20,9 +20,23 @@ var _sub_left: float = 0.0
 var _hurt: float = 0.0
 var _font: Font
 var _opened: float = 0.0
+var _sb_slot_on: StyleBoxFlat
+var _sb_slot_off: StyleBoxFlat
+var _sb_mission: StyleBoxFlat
+var _sb_member_bad: StyleBoxFlat
+var _sb_member_ok: StyleBoxFlat
+var _redraw_tick: float = 0.0
+var _last_cam_xf: Transform3D = Transform3D.IDENTITY
+var _marker_key: Vector3 = Vector3(INF, INF, INF)
+var _marker_y: float = 0.0
 
 func _ready() -> void:
 	_font = load("res://assets/fonts/ui_bold.ttf")
+	_sb_slot_on = host._panel_style(Color(0.45, 0.25, 0.05, 0.88), Color(1.0, 0.8, 0.3), 10, 8)
+	_sb_slot_off = host._panel_style(Color(0.05, 0.10, 0.17, 0.80), Color(0.35, 0.62, 0.85, 0.4), 10, 8)
+	_sb_mission = host._panel_style(Color(0.10, 0.07, 0.02, 0.82), Color(1.0, 0.76, 0.32, 0.7), 10, 8)
+	_sb_member_bad = host._panel_style(Color(0.30, 0.05, 0.05, 0.85), Color(1.0, 0.4, 0.3), 10, 8)
+	_sb_member_ok = host._panel_style(Color(0.05, 0.10, 0.17, 0.80), Color(0.42, 0.74, 0.94, 0.45), 10, 8)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -68,7 +82,9 @@ func _ready() -> void:
 	GameState.phase_changed.connect(func(_p):
 		close()
 		_sub.visible = false
-		_hurt = 0.0)
+		_hurt = 0.0
+		_redraw_tick = 0.0
+		queue_redraw())
 
 func open(title: String, text: String, options: Array) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
@@ -145,27 +161,38 @@ func _on_line(who: String, txt: String, female: bool) -> void:
 
 func _process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
-		if visible:
-			queue_redraw()
 		return
+	var had_hurt := _hurt > 0.01
 	_hurt = maxf(0.0, _hurt - delta * 0.9)
 	_sub_left -= delta
-	_sub.visible = _sub_left > 0.0 and not _panel.visible
+	var want_sub := _sub_left > 0.0 and not _panel.visible
+	if _sub.visible != want_sub:
+		_sub.visible = want_sub
 	if _sub.visible:
 		var mob := GameState.mobile_controls_enabled
 		var w := minf(size.x - 40.0, 470.0 if mob else 720.0)
-		_sub.custom_minimum_size = Vector2(w, 0)
-		_sub.size = Vector2(w, 0)
-		_sub.position = Vector2((size.x - w) * 0.5, size.y * 0.36 if mob else size.y - 206.0 - _sub.size.y)
+		var pos := Vector2((size.x - w) * 0.5, size.y * 0.36 if mob else size.y - 206.0 - _sub.size.y)
 		if mob and size.x < size.y:
-			_sub.position.y = size.y * 0.46
+			pos.y = size.y * 0.46
 		elif mob and size.x < 1150.0: # a phone on its side: between the sticks, clear of every button
-			_sub.custom_minimum_size.x = 388.0
-			_sub.size = Vector2(388.0, 0)
-			_sub.position = Vector2(258.0, size.y * 0.43)
+			w = 388.0
+			pos = Vector2(258.0, size.y * 0.43)
+		if _sub.custom_minimum_size.x != w:
+			_sub.custom_minimum_size = Vector2(w, 0)
+			_sub.size = Vector2(w, 0)
+		_sub.position = pos
 	if _panel.visible:
 		_place_panel()
-	queue_redraw()
+	_redraw_tick -= delta
+	var live := had_hurt or GameState.is_aiming or GameState.through_scope
+	if not live and Missions.I != null and not GameState.ui_modal and GameState.player_mode != GameState.PlayerMode.ON_FOOT_IN_CRUISER:
+		var cam := get_viewport().get_camera_3d()
+		if cam and not cam.global_transform.is_equal_approx(_last_cam_xf):
+			_last_cam_xf = cam.global_transform
+			live = true
+	if live or _redraw_tick <= 0.0:
+		_redraw_tick = 0.12
+		queue_redraw()
 
 func _top() -> float:
 	# Below the list of friends online, when there is one.
@@ -192,7 +219,7 @@ func _draw() -> void:
 	var mob := GameState.mobile_controls_enabled
 	for i in range(team.size()):
 		_draw_member(team[i], i, mob)
-	_draw_mission(mob)
+	_draw_mission(mob, team.size())
 	if GameState.through_scope:
 		_draw_scope()
 	elif GameState.is_aiming and not (GameState.camera_view == GameState.CameraView.FIRST_PERSON and player._aim > 0.4):
@@ -215,7 +242,7 @@ func _draw() -> void:
 			var w: Dictionary = GameState.loadout[i]
 			var on := i == GameState.weapon_slot
 			var r := Rect2(o + Vector2(i * 122.0, 0), Vector2(118, 54))
-			draw_style_box(host._panel_style(Color(0.45, 0.25, 0.05, 0.88) if on else Color(0.05, 0.10, 0.17, 0.80), Color(1.0, 0.8, 0.3) if on else Color(0.35, 0.62, 0.85, 0.4), 10, 8), r)
+			draw_style_box(_sb_slot_on if on else _sb_slot_off, r)
 			draw_string(_font, r.position + Vector2(10, 21), "%d %s" % [Weapons.DEF[w["id"]]["slot"] + 1, Weapons.DEF[w["id"]]["short"]], HORIZONTAL_ALIGNMENT_LEFT, 102, 15, Color(1, 0.95, 0.8))
 			draw_string(_font, r.position + Vector2(10, 44), "%d / %d" % [w["mag"], GameState.ammo_carried[Weapons.DEF[w["id"]]["ammo"]]] if w["id"] != "knife" else "ระยะประชิด", HORIZONTAL_ALIGNMENT_LEFT, 102, 18 if w["id"] != "knife" else 13)
 
@@ -235,7 +262,7 @@ func _draw_scope() -> void:
 		draw_line(Vector2(c.x - 7.0, y), Vector2(c.x + 7.0, y), line, 1.4)
 	draw_circle(c, 2.2, Color(1.0, 0.15, 0.1) if player.aim_target else Color(0.8, 0.1, 0.05))
 
-func _draw_mission(mob: bool) -> void:
+func _draw_mission(mob: bool, team_count: int) -> void:
 	# What to do next, and a small marker on the spot.
 	if Missions.I == null or GameState.ui_modal:
 		return
@@ -244,15 +271,18 @@ func _draw_mission(mob: bool) -> void:
 		return
 	if not mob and GameState.objective != "":
 		var w := minf(460.0, _font.get_string_size(GameState.objective, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x + 78.0)
-		var r := Rect2(16.0, _top() + crew.team().size() * 88.0, w, 36.0)
-		draw_style_box(host._panel_style(Color(0.10, 0.07, 0.02, 0.82), Color(1.0, 0.76, 0.32, 0.7), 10, 8), r)
+		var r := Rect2(16.0, _top() + team_count * 88.0, w, 36.0)
+		draw_style_box(_sb_mission, r)
 		draw_string(_font, r.position + Vector2(12, 24), GameState.objective, HORIZONTAL_ALIGNMENT_LEFT, w - 58.0, 17, Color(1.0, 0.88, 0.58))
 		draw_string(_font, r.position + Vector2(w - 34.0, 24), "[J]", HORIZONTAL_ALIGNMENT_LEFT, 30, 15, Color(0.75, 0.85, 0.95))
 	var at: Vector3 = t["pos"]
 	var cam := get_viewport().get_camera_3d()
 	if at == Vector3.ZERO or cam == null or GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
 		return
-	at.y = maxf(at.y, crew.world.get_terrain_height(at.x, at.z)) + 2.4
+	if at != _marker_key:
+		_marker_key = at
+		_marker_y = maxf(at.y, crew.world.get_terrain_height(at.x, at.z)) + 2.4
+	at.y = _marker_y
 	var d := cam.global_position.distance_to(at)
 	if d < 7.0 or cam.is_position_behind(at):
 		return
@@ -280,7 +310,7 @@ func _draw_member(m: CrewMember, i: int, mob: bool) -> void:
 	else:
 		r = Rect2(16, _top() + i * 88.0, 262, 80)
 	var bad := m.health < 40.0 or m.warmth < 32.0
-	draw_style_box(host._panel_style(Color(0.30, 0.05, 0.05, 0.85) if bad else Color(0.05, 0.10, 0.17, 0.80), Color(1.0, 0.4, 0.3) if bad else Color(0.42, 0.74, 0.94, 0.45), 10, 8), r)
+	draw_style_box(_sb_member_bad if bad else _sb_member_ok, r)
 	var bars := [[m.health, Color(0.28, 0.86, 0.48)], [m.warmth, Color(0.32, 0.78, 0.98)], [m.hunger, Color(0.94, 0.58, 0.24)], [m.stamina, Color(0.95, 0.85, 0.22)]]
 	if mob:
 		draw_string(_font, r.position + Vector2(8, 17), "%s  %s" % [str(m.data["name"]).replace("ดร.", ""), _worst(m)], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 14.0, 13)

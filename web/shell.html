@@ -68,6 +68,7 @@ body { background: #06101f; color: #e8f4fb; overflow: hidden; touch-action: none
 #forms .status.good { color: #8cf0b8; }
 #forms details { font-size: 14px; color: #a9c6d8; }
 </style>
+<link rel="preload" href="$GODOT_URL" as="script">
 $GODOT_HEAD_INCLUDE
 </head>
 <body>
@@ -98,20 +99,35 @@ $GODOT_HEAD_INCLUDE
 // under a fingerprint of their contents. An update then only downloads the part that changed.
 (function () {
 	const FILES = { 'index.wasm': '__WASM_HASH__', 'index.pck': '__PCK_HASH__', 'rest.pck': '__REST_HASH__' };
+	const RAW_SIZES = { 'index.pck': Number('__PCK_SIZE__') || 0, 'rest.pck': Number('__REST_SIZE__') || 0 };
 	const known = !FILES['index.wasm'].startsWith('__');
+	const canGunzip = known && typeof DecompressionStream === 'function';
+	const useGz = (file) => canGunzip && (file === 'index.pck' || file === 'rest.pck') && RAW_SIZES[file] > 0;
 	const plainFetch = window.fetch.bind(window);
 	const NAME = 'snow-cruiser-files';
-	const url = (file) => file + (known ? '?h=' + FILES[file] : '');
+	const url = (file) => (useGz(file) ? file + '.gz' : file) + (known ? '?h=' + FILES[file] : '');
 	const store = known && 'caches' in window ? caches.open(NAME).catch(() => null) : Promise.resolve(null);
+	function unwrap(file, res) {
+		if (!useGz(file) || !res.ok || !res.body || res.headers.get('content-encoding')) return res;
+		const headers = new Headers({ 'Content-Type': 'application/octet-stream' });
+		if (RAW_SIZES[file] > 0) headers.set('Content-Length', String(RAW_SIZES[file]));
+		return new Response(res.body.pipeThrough(new DecompressionStream('gzip')), { status: 200, headers });
+	}
 	async function get(file) {
+		const target = url(file);
 		const cache = await store;
 		if (cache) {
-			const hit = await cache.match(url(file)).catch(() => null);
-			if (hit) return hit;
+			const hit = await cache.match(target).catch(() => null);
+			if (hit) return unwrap(file, hit);
 		}
-		const res = await plainFetch(url(file));
-		if (cache && res.ok) cache.put(url(file), res.clone()).catch(() => { /* storage full */ });
-		return res;
+		let res = await plainFetch(target);
+		if (!res.ok && useGz(file)) {
+			// Fallback to uncompressed .pck if .gz is absent (e.g. local dev server).
+			res = await plainFetch(file + (known ? '?h=' + FILES[file] : ''));
+			return res;
+		}
+		if (cache && res.ok) cache.put(target, res.clone()).catch(() => { /* storage full */ });
+		return unwrap(file, res);
 	}
 	const early = {};
 	for (const file of ['index.wasm', 'index.pck']) {

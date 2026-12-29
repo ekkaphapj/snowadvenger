@@ -448,9 +448,7 @@ static func rooms(c: SnowCruiser) -> void:
 	Decor.contact_shadows(p, dark, Rect2(-2.24, -5.9, 4.48, 15.4))
 
 static func _room(part: int, colours: Array) -> ShaderMaterial:
-	var m := Decor.surface(part, Vector3.ZERO, Vector2(1.28, 3.85), 2.40, 0.0, colours, 0.8, 0.30)
-	m.set_shader_parameter("own_space", true)
-	return m
+	return Decor.cabin_surface(part, Vector2(1.28, 3.85), 2.40, colours, false)
 
 static var _wall_mat: ShaderMaterial
 

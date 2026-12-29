@@ -8,6 +8,8 @@ const TERRAIN_Z_SOUTH: float = -2640.0
 const TERRAIN_CHUNKS: int = 20
 const BAY_Z := -600.0 # the frozen bay, on the left of the road (see SeaIce)
 const BAY_Y := 0.0
+const HMAP_MIN: float = -32.0
+const HMAP_SPAN: float = 288.0
 
 var bay_centre: Vector2
 
@@ -85,6 +87,7 @@ var _flags_root: Node3D
 var _lamp_strength: float = 1.0
 var warm_up_building: Building = null # see Main._warm_up_rest()
 var _night_lights: Array = [] # [light, full energy]; dimmed by day
+var _warehouse_lights: Array[OmniLight3D] = []
 var _last_sky_state: Vector4 = Vector4(-1.0, 0.0, 0.0, 0.0)
 var _last_reflection_state: Vector4 = Vector4(-1.0, 0.0, 0.0, 0.0)
 
@@ -119,6 +122,29 @@ var _mat_beacon_orange: StandardMaterial3D
 var _noise: FastNoiseLite
 var _detail_noise: FastNoiseLite
 var _ridge_noise: FastNoiseLite
+var _hm_bytes: PackedByteArray = PackedByteArray()
+var _hm_w: int = 0
+var _hm_h: int = 0
+var _hm_inv_sx: float = 0.0
+var _hm_inv_sz: float = 0.0
+
+func _fade_light(l: OmniLight3D, begin: float, length: float = 25.0) -> void:
+	l.distance_fade_enabled = true
+	l.distance_fade_begin = begin
+	l.distance_fade_length = length
+
+func _load_heightmap() -> void:
+	if not _hm_bytes.is_empty():
+		return
+	if not ResourceLoader.exists("res://assets/terrain/heightmap.res"):
+		return
+	var img = load("res://assets/terrain/heightmap.res")
+	if img is Image and img.get_format() == Image.FORMAT_RG8:
+		_hm_w = img.get_width()
+		_hm_h = img.get_height()
+		_hm_bytes = img.get_data()
+		_hm_inv_sx = float(_hm_w) / (TERRAIN_X_HALF * 2.0)
+		_hm_inv_sz = float(_hm_h) / (TERRAIN_Z_NORTH - TERRAIN_Z_SOUTH)
 
 func _ready() -> void:
 	setup_terrain_functions()
@@ -157,14 +183,16 @@ func setup_terrain_functions() -> void:
 	bay_centre = Vector2(get_corridor_center_x(BAY_Z) - 135.0, BAY_Z)
 
 func build_rest() -> void:
+	_load_heightmap()
 	_create_rest_materials()
+	await get_tree().process_frame
 	_build_station_alpha()
 	GameState.request_sleep_skip.connect(_on_sleep_skip)
 	NetworkManager.state_synced.connect(_on_coop_state_synced)
 	NetworkManager.remote_flare_launched.connect(_on_remote_flare_launched)
 	await get_tree().process_frame
 	# Everything else is spread over several frames so the browser stays responsive.
-	var total_steps := 1.0 + ceilf(TERRAIN_CHUNKS / 4.0) + 3.0
+	var total_steps := 1.0 + ceilf(TERRAIN_CHUNKS / 4.0) + 6.0
 	var done_steps := 1.0
 	world_load_progress.emit(done_steps / total_steps, false)
 
@@ -177,8 +205,20 @@ func build_rest() -> void:
 
 	await get_tree().process_frame
 	_build_station_omega()
+	done_steps += 1.0
+	world_load_progress.emit(done_steps / total_steps, false)
+
+	await get_tree().process_frame
 	_build_abandoned_stations()
+	done_steps += 1.0
+	world_load_progress.emit(done_steps / total_steps, false)
+
+	await get_tree().process_frame
 	_build_ruins()
+	done_steps += 1.0
+	world_load_progress.emit(done_steps / total_steps, false)
+
+	await get_tree().process_frame
 	SeaIce.build(self)
 	_collect_wall_boxes()
 	done_steps += 1.0
@@ -206,8 +246,10 @@ func _create_materials() -> void:
 		"rock_albedo": load("res://assets/pbr/rock_face_03/diff.jpg"),
 		"rock_normal": load("res://assets/pbr/rock_face_03/nor.jpg"),
 	})
-	_mat_module_orange = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.80, 0.27, 0.08), "frost_amount": 0.45})
-	_mat_module_white = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.72, 0.74, 0.74), "frost_amount": 0.45})
+	var dl = load("res://assets/life/detail_leather.webp")
+	var dw = load("res://assets/life/detail_wood.webp")
+	_mat_module_orange = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.80, 0.27, 0.08), "frost_amount": 0.45, "detail_leather": dl, "detail_wood": dw})
+	_mat_module_white = Scenery.shader_material("res://assets/shaders/cruiser_metal.gdshader", {"paint_color": Color(0.72, 0.74, 0.74), "frost_amount": 0.45, "detail_leather": dl, "detail_wood": dw})
 	_mat_snow = StandardMaterial3D.new()
 	_mat_snow.albedo_color = Color(0.91, 0.94, 0.98)
 	_mat_snow.roughness = 0.8
@@ -303,7 +345,7 @@ func _setup_environment() -> void:
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
 	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL # one small step per frame
 	sky_mat.set_shader_parameter("fx_noise", Scenery.fx_noise())
-	sky_mat.set_shader_parameter("aurora_steps", 7 if GameState.is_mobile else (12 if GameState.is_web else 18))
+	sky_mat.set_shader_parameter("aurora_steps", 6 if GameState.is_mobile else (9 if GameState.is_web else 14))
 
 	var is_web := GameState.is_web
 	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -442,7 +484,7 @@ func lead_at(x: float, z: float) -> float:
 
 func get_terrain_mesh_height(x: float, z: float) -> float:
 	# What tools/bake_terrain.gd builds: below the sea ice the ground is out of sight.
-	return get_terrain_height(x, z) - 2.2 * smoothstep(0.72, 0.98, bay_blend(x, z))
+	return get_terrain_height_exact(x, z) - 2.2 * smoothstep(0.72, 0.98, bay_blend(x, z))
 
 func is_on_frozen_lake(x: float, z: float) -> bool:
 	var lk := _lake_factor(x, z)
@@ -468,6 +510,25 @@ func get_biome_name_at(x: float, z: float) -> String:
 	return "ทุ่งหิมะแอนตาร์กติกา"
 
 func get_terrain_height(x: float, z: float) -> float:
+	if not _hm_bytes.is_empty():
+		var gx := (x + TERRAIN_X_HALF) * _hm_inv_sx - 0.5
+		var gz := (z - TERRAIN_Z_SOUTH) * _hm_inv_sz - 0.5
+		if gx >= 0.0 and gx < float(_hm_w - 1) and gz >= 0.0 and gz < float(_hm_h - 1):
+			var ix := int(gx)
+			var iz := int(gz)
+			var fx := gx - float(ix)
+			var fz := gz - float(iz)
+			var i00 := (iz * _hm_w + ix) << 1
+			var h00 := float((_hm_bytes[i00] << 8) | _hm_bytes[i00 + 1])
+			var h10 := float((_hm_bytes[i00 + 2] << 8) | _hm_bytes[i00 + 3])
+			var i01 := i00 + (_hm_w << 1)
+			var h01 := float((_hm_bytes[i01] << 8) | _hm_bytes[i01 + 1])
+			var h11 := float((_hm_bytes[i01 + 2] << 8) | _hm_bytes[i01 + 3])
+			var hq := lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz)
+			return HMAP_MIN + hq * (HMAP_SPAN / 65535.0)
+	return get_terrain_height_exact(x, z)
+
+func get_terrain_height_exact(x: float, z: float) -> float:
 	# Station flat pads around Alpha (0, 0) and Omega (0, -2400)
 	var dist_alpha := Vector2(x, z).length()
 	var dist_omega := Vector2(x, z - GameState.DESTINATION_Z).length()
@@ -745,6 +806,7 @@ func _build_station_alpha() -> void:
 		l.light_color = Color(1.0, 0.86, 0.66)
 		l.light_energy = 2.0
 		l.omni_range = 34.0
+		_fade_light(l, 95.0, 30.0)
 		root.add_child(l)
 		_night_lights.append([l, 2.0])
 
@@ -903,6 +965,7 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	porch_light.light_color = Color(1.0, 0.84, 0.52)
 	porch_light.light_energy = 1.8
 	porch_light.omni_range = 16.0
+	_fade_light(porch_light, 70.0, 20.0)
 	wh.add_child(porch_light)
 
 	warehouse_door_pivot = Node3D.new()
@@ -913,6 +976,7 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 	_add_box(warehouse_door_pivot, Vector3(0.32, 0.14, 0.32), Vector3(-0.04, 1.35, 2.65), _mat_dark_steel)
 
 	# Real Poly Haven Hanging Industrial Lamps + Warm Interior Lights!
+	_warehouse_lights.clear()
 	for lz in [-4.0, 0.0, 4.0]:
 		_spawn_prop(wh, "hanging_industrial_lamp", Vector3(0.5, 4.95, lz), Vector3.ZERO, Vector3(1.1, 1.1, 1.1))
 		var il := OmniLight3D.new()
@@ -920,7 +984,9 @@ func _build_supply_warehouse(parent: Node3D, base_y: float) -> void:
 		il.light_color = Color(1.0, 0.88, 0.68)
 		il.light_energy = 3.2
 		il.omni_range = 15.0
+		_fade_light(il, 30.0, 12.0)
 		wh.add_child(il)
+		_warehouse_lights.append(il)
 
 	# === 6 REAL PHOTOREALISTIC POLY HAVEN SUPPLY STATIONS INSIDE WAREHOUSE ===
 	warehouse_interactables.clear()
@@ -1120,6 +1186,7 @@ func _build_ruins() -> void:
 		bl.light_color = Color(1.0, 0.18, 0.08)
 		bl.light_energy = 10.0
 		bl.omni_range = 55.0
+		_fade_light(bl, 160.0, 40.0)
 		b.add_child(bl)
 		_night_lights.append([bl, 10.0])
 		ruins.append(b)
@@ -1278,16 +1345,24 @@ func _update_buildings(delta: float) -> void:
 		b.tick(delta)
 		if active:
 			# Only the lamps of this floor and the rooms around: a mesh can take eight lights at most.
-			var order := b.lamps.duplicate()
 			var l := (p if b != warm_up_building else b.global_position + Vector3(0, 1, 0)) - b.global_position
-			order.sort_custom(func(m, n): return _lamp_rank(m, l) < _lamp_rank(n, l))
+			var last_l: Vector3 = b.get_meta("_lamp_pos", Vector3(INF, INF, INF))
+			var order: Array = b.get_meta("_lamp_order", [])
+			if order.size() != b.lamps.size() or l.distance_squared_to(last_l) > 0.20:
+				b.set_meta("_lamp_pos", l)
+				order = b.lamps.duplicate()
+				order.sort_custom(func(m, n): return _lamp_rank(m, l) < _lamp_rank(n, l))
+				b.set_meta("_lamp_order", order)
 			for i in range(order.size()):
 				var on: bool = i < 5 and _lamp_rank(order[i], l) < 16.0
 				var full: float = order[i].get_meta("full")
 				var e := full if on else 0.0
 				if b != hq and on:
 					e *= 0.45 + 0.55 * clampf(sin(Time.get_ticks_msec() * 0.013 + i * 2.1) * 1.4 + sin(Time.get_ticks_msec() * 0.0031 + i) + 1.2, 0.0, 1.0)
-				order[i].light_energy = lerpf(order[i].light_energy, e, minf(1.0, delta * 8.0))
+				if absf(order[i].light_energy - e) > 0.01:
+					order[i].light_energy = lerpf(order[i].light_energy, e, minf(1.0, delta * 8.0))
+				else:
+					order[i].light_energy = e
 				order[i].visible = order[i].light_energy > 0.03
 			if b != hq and b.covers(p):
 				dark = 1.0 if p.y - b.global_position.y < 2.4 else 0.75
@@ -1378,6 +1453,7 @@ func _build_abandoned_stations() -> void:
 		bl.light_color = Color(1.0, 0.50, 0.12)
 		bl.light_energy = 11.0
 		bl.omni_range = 65.0
+		_fade_light(bl, 160.0, 40.0)
 		root.add_child(bl)
 
 		# Sheltered Dim Emergency Lamp Inside
@@ -1416,12 +1492,12 @@ func _build_abandoned_stations() -> void:
 		var inner := Node3D.new()
 		root.add_child(inner)
 		Decor.dress_station(inner, door_side, half_w, half_d, abandoned_stations.size() + 1, center)
-		Scenery.merge_below(inner, [], "Inner", 60.0)
+		Scenery.merge_below(inner, [], "Inner", 60.0, false)
 		for prop: Node3D in [fuel_prop, food_prop, gear_prop]:
 			_furniture_solids(prop, center, Vector2(half_w - 0.5, half_d - 0.5), door_side, prop)
 		_furniture_solids(inner, center, Vector2(half_w - 0.5, half_d - 0.5), door_side)
 		for prop in [fuel_prop, food_prop, gear_prop]:
-			Scenery.merge_below(prop, [], "Props", 40.0)
+			Scenery.merge_below(prop, [], "Props", 40.0, false)
 		Scenery.merge_below(root, [d_pivot, fuel_prop, food_prop, gear_prop, b_bulb, inner], "Shell")
 		in_light.distance_fade_enabled = true
 		in_light.distance_fade_begin = 60.0
@@ -1632,6 +1708,7 @@ func _build_station_omega() -> void:
 	beacon.light_color = Color(0.25, 1.0, 0.68) # Emerald green arrival beacon!
 	beacon.light_energy = 18.0
 	beacon.omni_range = 120.0
+	_fade_light(beacon, 260.0, 60.0)
 	root.add_child(beacon)
 	var mat_green_b := StandardMaterial3D.new()
 	mat_green_b.albedo_color = Color(0.25, 1.0, 0.68)
@@ -1652,6 +1729,7 @@ func _build_station_omega() -> void:
 	pad_light.light_color = Color(0.55, 1.0, 0.82)
 	pad_light.light_energy = 5.0
 	pad_light.omni_range = 52.0
+	_fade_light(pad_light, 150.0, 40.0)
 	root.add_child(pad_light)
 	_night_lights.append([pad_light, 5.0])
 	_night_lights.append([beacon, 9.0])
@@ -1733,6 +1811,7 @@ func _build_supply_caches() -> void:
 		bl.light_color = Color(1.0, 0.45, 0.1)
 		bl.light_energy = 5.5
 		bl.omni_range = 28.0
+		_fade_light(bl, 120.0, 30.0)
 		node.add_child(bl)
 		_night_lights.append([bl, 5.5])
 
@@ -2002,15 +2081,27 @@ func _process(delta: float) -> void:
 	# Smoothly swing Supply Warehouse & Abandoned Research Station doors!
 	if warehouse_door_pivot:
 		var target_a := deg_to_rad(105.0) if GameState.warehouse_door_open else 0.0
-		warehouse_door_angle = lerpf(warehouse_door_angle, target_a, delta * 7.0)
-		warehouse_door_pivot.rotation.y = warehouse_door_angle
+		if absf(warehouse_door_angle - target_a) > 0.001:
+			warehouse_door_angle = lerpf(warehouse_door_angle, target_a, delta * 7.0)
+			warehouse_door_pivot.rotation.y = warehouse_door_angle
+	if not _warehouse_lights.is_empty():
+		var near_wh := GameState.player_world_pos.distance_squared_to(warehouse_center) < 1225.0 or (cruiser and cruiser.global_position.distance_squared_to(warehouse_center) < 1600.0)
+		if _warehouse_lights[0].visible != near_wh:
+			for wl in _warehouse_lights:
+				wl.visible = near_wh
 
 	var t_now := Time.get_ticks_msec() * 0.001
+	var p_pos := GameState.player_world_pos
+	var c_pos := cruiser.global_position if cruiser else p_pos
 	for i in range(abandoned_stations.size()):
 		var st := abandoned_stations[i]
+		var sc: Vector3 = st["center"]
+		if sc.distance_squared_to(p_pos) > 32400.0 and sc.distance_squared_to(c_pos) > 32400.0:
+			continue
 		var t_ang := deg_to_rad(105.0 * (-float(st["door_side"]))) if st["door_open"] else 0.0
-		st["door_angle"] = lerpf(float(st["door_angle"]), t_ang, delta * 7.0)
-		st["door_pivot"].rotation.y = float(st["door_angle"])
+		if absf(float(st["door_angle"]) - t_ang) > 0.001:
+			st["door_angle"] = lerpf(float(st["door_angle"]), t_ang, delta * 7.0)
+			st["door_pivot"].rotation.y = float(st["door_angle"])
 		# Eerie slow distress beacon pulse & subtle derelict flickering interior lamp!
 		var b_pulse := 0.35 + 0.65 * pow(0.5 + 0.5 * sin(t_now * 2.4 + float(i) * 1.7), 2.0)
 		st["beacon_light"].light_energy = 14.0 * b_pulse * _lamp_strength

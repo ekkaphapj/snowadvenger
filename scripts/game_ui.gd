@@ -242,6 +242,7 @@ void fragment() {
 	# get_shader_parameter() returns null until a value is set, even if the shader has a default.
 	sm.set_shader_parameter("frost_amount", 0.0)
 	_frost_rect.material = sm
+	_frost_rect.visible = false
 	add_child(_frost_rect)
 
 func _build_title_screen() -> void:
@@ -1161,6 +1162,17 @@ func _on_notification(text: String, kind: String) -> void:
 	tw.tween_property(toast, "modulate:a", 0.0, 0.6)
 	tw.tween_callback(toast.queue_free)
 
+var _frost_cur: float = 0.0
+var _hud_tick: float = 0.0
+var _last_weather_col_key: int = -1
+var _vit_vis_mask: int = -1
+var _last_hud_mode: int = -1
+var _last_hud_cam: int = -1
+
+func _set_lbl(lbl: Label, txt: String) -> void:
+	if lbl.text != txt:
+		lbl.text = txt
+
 func _process(delta: float) -> void:
 	_show_vote()
 	var cold_factor := clampf((45.0 - GameState.crew_warmth) / 45.0, 0.0, 1.0)
@@ -1169,88 +1181,120 @@ func _process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
 		target_frost = 0.0
 	if _frost_rect and _frost_rect.material is ShaderMaterial:
-		var sm := _frost_rect.material as ShaderMaterial
-		var cur := float(sm.get_shader_parameter("frost_amount"))
-		sm.set_shader_parameter("frost_amount", lerpf(cur, target_frost, delta * 3.0))
+		if absf(_frost_cur - target_frost) > 0.001 or _frost_cur > 0.004:
+			_frost_cur = lerpf(_frost_cur, target_frost, minf(1.0, delta * 3.0))
+			if _frost_cur < 0.004 and target_frost <= 0.004:
+				_frost_cur = 0.0
+			var show_frost := _frost_cur > 0.004
+			_frost_rect.visible = show_frost
+			if show_frost:
+				(_frost_rect.material as ShaderMaterial).set_shader_parameter("frost_amount", _frost_cur)
+		elif _frost_rect.visible:
+			_frost_rect.visible = false
 
 	if GameState.phase == GameState.Phase.PLAYING:
-		_update_hud()
+		_update_hud(delta)
 
-func _update_hud() -> void:
+func _update_hud(delta: float = 0.0) -> void:
 	# Seen from behind, the dot would sit on the explorer's own head: only show it to aim a gun.
 	_crosshair.visible = GameState.player_mode != GameState.PlayerMode.DRIVING and (GameState.camera_view == GameState.CameraView.FIRST_PERSON or GameState.is_aiming) and GameState.aim_amount < 0.4
-	if GameState.mobile_controls_enabled and get_viewport().get_visible_rect().size.x > get_viewport().get_visible_rect().size.y:
-		# Leave room for the companions above the small radar.
-		var crowded := crew_ui.crew != null and not crew_ui.crew.team().is_empty()
-		_hud_radar_panel.position.y = 200.0 if crowded else 152.0
-		_hud_radar_panel.scale = Vector2.ONE * (0.42 if crowded else 0.58)
-	_lbl_location.text = "ตำแหน่ง: " + GameState.current_room_name
-	_lbl_distance.text = "Station Omega อีก %.0f ม. (%.0f%%)" % [
-		GameState.distance_remaining,
-		clampf((1.0 - GameState.distance_remaining / absf(GameState.DESTINATION_Z)) * 100.0, 0.0, 100.0)
-	]
-	_progress_bar.value = absf(GameState.DESTINATION_Z) - GameState.distance_remaining
+	if _avalanche_banner.visible:
+		_avalanche_banner.modulate.a = 0.7 + 0.3 * sin(Time.get_ticks_msec() * 0.015)
 
-	var hr := int(floor(GameState.time_of_day)) % 24
-	var mn := int(floor((GameState.time_of_day - floor(GameState.time_of_day)) * 60.0)) % 60
-	var dn_lbl := GameState.get_day_night_label()
-	var w_names: Array[String] = ["ช่วงสงบ • ฟ้าโปร่ง", "หิมะโปรย", "พายุหิมะรุนแรง!!", "ช่วงสงบ • แสงเหนือ Aurora"]
-	var w_cols: Array[Color] = [
-		Color(1.0, 0.94, 0.68) if not GameState.is_night_time() else Color(0.72, 0.86, 1.0),
-		Color(0.76, 0.86, 0.98),
-		Color(1.0, 0.42, 0.35),
-		Color(0.36, 1.0, 0.74)
-	]
-	_lbl_weather.text = "%02d:%02d (%s) • %s" % [hr, mn, dn_lbl, w_names[GameState.weather]]
-	_lbl_weather.add_theme_color_override("font_color", w_cols[GameState.weather])
-	_lbl_temps.text = "นอก %.0f°C | ในรถ %+.0f°C" % [GameState.outside_temp, GameState.cabin_temp]
-
-	var at_the_wheel := GameState.player_mode == GameState.PlayerMode.DRIVING
-	_bar_warmth.value = GameState.crew_warmth
-	_bar_hunger.value = GameState.crew_hunger
-	_bar_stamina.value = GameState.crew_stamina
-	_bar_health.value = GameState.crew_health
-	_bar_fuel.value = GameState.fuel
-	_bar_hull.value = vehicle_condition()
-	_show_vital(_bar_health, GameState.crew_health < 98.5)
-	_show_vital(_bar_fuel, at_the_wheel)
-	_show_vital(_bar_hull, at_the_wheel)
-	_vit_panel.size.y = 0.0
-	# In first person the dashboard already shows speed and navigation, so keep the windshield clear.
 	var driving := GameState.player_mode == GameState.PlayerMode.DRIVING
 	var at_wheel := driving and GameState.camera_view == GameState.CameraView.FIRST_PERSON
 	_hud_radar_panel.visible = driving and not at_wheel
 	_mode_panel.visible = not at_wheel and not GameState.mobile_controls_enabled and not (GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and GameState.weapon_slot >= 0)
-	if not GameState.mobile_controls_enabled:
-		_vit_panel.pivot_offset = Vector2(0.0, _vit_panel.size.y)
-		_vit_panel.scale = Vector2.ONE * (0.72 if at_wheel else 1.0)
-	else:
-		_vit_panel.pivot_offset = Vector2.ZERO
-
 	_door_btn.visible = GameState.cruiser_door_open and not GameState.mobile_controls_enabled and (GameState.player_mode != GameState.PlayerMode.ON_FOOT_OUTSIDE or GameState.player_world_pos.distance_to(GameState.vehicle_pos) < 9.0)
 	var on_foot := GameState.player_mode != GameState.PlayerMode.DRIVING
 	_armor_btn.visible = not GameState.mobile_controls_enabled and on_foot and (GameState.armor != 0 or GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER)
-	_armor_btn.text = "ถอดชุดเกราะ  [X]" if GameState.armor == 1 else "ใส่ชุดเกราะ  [X]"
+	if _armor_btn.visible:
+		var arm_txt := "ถอดชุดเกราะ  [X]" if GameState.armor == 1 else "ใส่ชุดเกราะ  [X]"
+		if _armor_btn.text != arm_txt:
+			_armor_btn.text = arm_txt
 	_carry_banner.visible = (GameState.carrying_type != "")
 	if _carry_banner.visible:
-		_lbl_carry.text = "ถือ %d/%d: %s%s" % [GameState.carried.size(), GameState.MAX_CARRY, GameState.carrying_label, "" if GameState.mobile_controls_enabled else "  •  [G] วางลงพื้น"]
+		_set_lbl(_lbl_carry, "ถือ %d/%d: %s%s" % [GameState.carried.size(), GameState.MAX_CARRY, GameState.carrying_label, "" if GameState.mobile_controls_enabled else "  •  [G] วางลงพื้น"])
 
-	var cam_str := "มุมมองบุคคลที่ 1 (1st-Person)" if GameState.camera_view == GameState.CameraView.FIRST_PERSON else "มุมมองบุคคลที่ 3 (3rd-Person)"
-	if GameState.player_mode == GameState.PlayerMode.DRIVING:
-		_lbl_mode_title.text = "ขับรถ: %.0f กม./ชม.%s" % [absf(GameState.current_speed_kmh), " [เกียร์ต่ำ]" if GameState.low_gear else ""]
-		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		var ht_names: Array[String] = ["ปิด", "ต่ำ", "กลาง", "สูง"]
-		_lbl_controls_hint.text = "WASD: ขับ | Shift: เกียร์ต่ำ | Space: เบรก | E: ลุกเดินในรถ\n[H] ฮีตเตอร์: %s | [L] ไฟ: %s | [F] ยิงพลุ (%d)" % [
-			ht_names[GameState.heater_level], "เปิด" if GameState.headlights_on else "ปิด", GameState.flares
-		]
-	elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
-		_lbl_mode_title.text = "เดินในรถ " + str(Vehicles.of(GameState.vehicle)["name"])
-		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดิน | E: โต้ตอบ/คุย | C: เปิด/ปิดประตู | T: ทีม | X: เกราะ\n" + ("หน้าไปหลัง: ขับรถ/เรดาร์/ตู้ปืน/ครัว/เก็บของ/นอน" if GameState.vehicle == "rover" else "ชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/ควบคุม/นอน")
-	else:
-		_lbl_mode_title.text = "เดินเท้าสำรวจ (On Foot)"
-		_lbl_speed_or_cam.text = cam_str + "  ([V] สลับ)"
-		_lbl_controls_hint.text = "WASD: เดิน | Shift: วิ่ง | E: โต้ตอบ/คุย/หยิบ | C: ประตูรถ | T: ทีม\nคลิกซ้าย: ยิง | คลิกขวา: เล็ง | 1 2 3: ปืนยาว/ปืนสั้น/มีด | R: บรรจุ | G: วางของ | X: เกราะ"
+	_hud_tick -= delta
+	var mode_changed := GameState.player_mode != _last_hud_mode or GameState.camera_view != _last_hud_cam
+	if _hud_tick > 0.0 and not mode_changed:
+		return
+	_hud_tick = 0.10
+	_last_hud_mode = GameState.player_mode
+	_last_hud_cam = GameState.camera_view
 
-	if _avalanche_banner.visible:
-		_avalanche_banner.modulate.a = 0.7 + 0.3 * sin(Time.get_ticks_msec() * 0.015)
+	if GameState.mobile_controls_enabled and get_viewport().get_visible_rect().size.x > get_viewport().get_visible_rect().size.y:
+		# Leave room for the companions above the small radar.
+		var crowded := crew_ui.crew != null and not crew_ui.crew.team().is_empty()
+		var want_y := 200.0 if crowded else 152.0
+		if _hud_radar_panel.position.y != want_y:
+			_hud_radar_panel.position.y = want_y
+			_hud_radar_panel.scale = Vector2.ONE * (0.42 if crowded else 0.58)
+
+	if _top_panel.visible:
+		_set_lbl(_lbl_location, "ตำแหน่ง: " + GameState.current_room_name)
+		_set_lbl(_lbl_distance, "Station Omega อีก %.0f ม. (%.0f%%)" % [
+			GameState.distance_remaining,
+			clampf((1.0 - GameState.distance_remaining / absf(GameState.DESTINATION_Z)) * 100.0, 0.0, 100.0)
+		])
+		_progress_bar.value = absf(GameState.DESTINATION_Z) - GameState.distance_remaining
+
+		var hr := int(floor(GameState.time_of_day)) % 24
+		var mn := int(floor((GameState.time_of_day - floor(GameState.time_of_day)) * 60.0)) % 60
+		var dn_lbl := GameState.get_day_night_label()
+		var w_names: Array[String] = ["ช่วงสงบ • ฟ้าโปร่ง", "หิมะโปรย", "พายุหิมะรุนแรง!!", "ช่วงสงบ • แสงเหนือ Aurora"]
+		_set_lbl(_lbl_weather, "%02d:%02d (%s) • %s" % [hr, mn, dn_lbl, w_names[GameState.weather]])
+		var night_bit := 1 if GameState.is_night_time() else 0
+		var w_key := GameState.weather * 2 + night_bit
+		if w_key != _last_weather_col_key:
+			_last_weather_col_key = w_key
+			var w_cols: Array[Color] = [
+				Color(1.0, 0.94, 0.68) if night_bit == 0 else Color(0.72, 0.86, 1.0),
+				Color(0.76, 0.86, 0.98),
+				Color(1.0, 0.42, 0.35),
+				Color(0.36, 1.0, 0.74)
+			]
+			_lbl_weather.add_theme_color_override("font_color", w_cols[GameState.weather])
+		_set_lbl(_lbl_temps, "นอก %.0f°C | ในรถ %+.0f°C" % [GameState.outside_temp, GameState.cabin_temp])
+
+	if _vit_panel.visible:
+		_bar_warmth.value = GameState.crew_warmth
+		_bar_hunger.value = GameState.crew_hunger
+		_bar_stamina.value = GameState.crew_stamina
+		_bar_health.value = GameState.crew_health
+		_bar_fuel.value = GameState.fuel
+		_bar_hull.value = vehicle_condition()
+		var show_hp := GameState.crew_health < 98.5
+		var vmask := (1 if show_hp else 0) | (2 if driving else 0)
+		if vmask != _vit_vis_mask:
+			_vit_vis_mask = vmask
+			_show_vital(_bar_health, show_hp)
+			_show_vital(_bar_fuel, driving)
+			_show_vital(_bar_hull, driving)
+			_vit_panel.size.y = 0.0
+		if not GameState.mobile_controls_enabled:
+			var want_scale := Vector2.ONE * (0.72 if at_wheel else 1.0)
+			if _vit_panel.scale != want_scale or _vit_panel.pivot_offset.y != _vit_panel.size.y:
+				_vit_panel.pivot_offset = Vector2(0.0, _vit_panel.size.y)
+				_vit_panel.scale = want_scale
+		elif _vit_panel.pivot_offset != Vector2.ZERO:
+			_vit_panel.pivot_offset = Vector2.ZERO
+
+	if _mode_panel.visible:
+		var cam_str := "มุมมองบุคคลที่ 1 (1st-Person)" if GameState.camera_view == GameState.CameraView.FIRST_PERSON else "มุมมองบุคคลที่ 3 (3rd-Person)"
+		if GameState.player_mode == GameState.PlayerMode.DRIVING:
+			_set_lbl(_lbl_mode_title, "ขับรถ: %.0f กม./ชม.%s" % [absf(GameState.current_speed_kmh), " [เกียร์ต่ำ]" if GameState.low_gear else ""])
+			_set_lbl(_lbl_speed_or_cam, cam_str + "  ([V] สลับ)")
+			var ht_names: Array[String] = ["ปิด", "ต่ำ", "กลาง", "สูง"]
+			_set_lbl(_lbl_controls_hint, "WASD: ขับ | Shift: เกียร์ต่ำ | Space: เบรก | E: ลุกเดินในรถ\n[H] ฮีตเตอร์: %s | [L] ไฟ: %s | [F] ยิงพลุ (%d)" % [
+				ht_names[GameState.heater_level], "เปิด" if GameState.headlights_on else "ปิด", GameState.flares
+			])
+		elif GameState.player_mode == GameState.PlayerMode.ON_FOOT_IN_CRUISER:
+			_set_lbl(_lbl_mode_title, "เดินในรถ " + str(Vehicles.of(GameState.vehicle)["name"]))
+			_set_lbl(_lbl_speed_or_cam, cam_str + "  ([V] สลับ)")
+			_set_lbl(_lbl_controls_hint, "WASD: เดิน | E: โต้ตอบ/คุย | C: เปิด/ปิดประตู | T: ทีม | X: เกราะ\n" + ("หน้าไปหลัง: ขับรถ/เรดาร์/ตู้ปืน/ครัว/เก็บของ/นอน" if GameState.vehicle == "rover" else "ชั้น 1: เครื่อง/ตู้ปืน/ครัว/พยาบาล/เสบียง | ชั้น 2: ขับรถ/แผนที่/ควบคุม/นอน"))
+		else:
+			_set_lbl(_lbl_mode_title, "เดินเท้าสำรวจ (On Foot)")
+			_set_lbl(_lbl_speed_or_cam, cam_str + "  ([V] สลับ)")
+			_set_lbl(_lbl_controls_hint, "WASD: เดิน | Shift: วิ่ง | E: โต้ตอบ/คุย/หยิบ | C: ประตูรถ | T: ทีม\nคลิกซ้าย: ยิง | คลิกขวา: เล็ง | 1 2 3: ปืนยาว/ปืนสั้น/มีด | R: บรรจุ | G: วางของ | X: เกราะ")
