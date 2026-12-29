@@ -59,7 +59,6 @@ var _steps: Dictionary = {}
 var _sack: Array = []          # loot collected on this trip
 var armored: bool = false      # one of the three suits from the truck
 var suit_power: float = 100.0  # its battery
-var wants_suit: bool = false   # told to wear one: puts it on again once a suit is charged
 var stays_in: bool = false     # a survivor who rests in the truck while the others go out
 var _spare_bed: bool = false
 var _seated: bool = false      # at the table of the truck
@@ -244,7 +243,6 @@ func reset() -> void:
 	recruited = false
 	passenger = false
 	stays_in = false
-	wants_suit = false
 	_seated = false
 	_spare_bed = false
 	hideout = Vector3(INF, 0, 0)
@@ -574,6 +572,7 @@ func board(delta: float) -> void:
 			reparent(cruiser.visual_root, false)
 			lp = cruiser.get_interior_entry_local_pos()
 			position = lp
+			_hang_suit() # the rack is right inside the door
 			_path.clear()
 			_stow_gun()
 
@@ -581,6 +580,7 @@ func leave(delta: float) -> void:
 	if not aboard:
 		return
 	if go(cruiser.plan["exit"], false, delta, 0.5):
+		_suit_for_outside()
 		mgr.open_truck()
 		mgr.door_by_crew = true
 		if cruiser.door_angle < -1.0:
@@ -609,6 +609,24 @@ func _go_out(delta: float, work: bool) -> void:
 	_spot = {}
 	task = ""
 	leave(delta)
+
+## Nobody has to be told: armour on before stepping out, and back on the rack to charge after climbing in.
+func _suit_for_outside() -> void:
+	if armored or GameState.rack_power.is_empty() or GameState.rack_power.max() < 10.0:
+		return
+	# The last one is left for the player, unless they are wearing theirs.
+	if GameState.suits_free() <= (1 if GameState.armor == 0 else 0):
+		return
+	set_armor(true)
+	mgr.count_suits()
+	AudioManager.play_at("armor_on", global_position, -6.0, 14.0)
+
+func _hang_suit() -> void:
+	if not armored:
+		return
+	set_armor(false)
+	mgr.count_suits()
+	AudioManager.play_at("armor_off", global_position, -6.0, 14.0)
 
 func _take_gun() -> void:
 	# From the gun locker by the door, the best one there is ammunition for.
@@ -881,7 +899,7 @@ func _live(delta: float) -> void:
 		"operate": _operate(delta)
 		"dine": _dine(delta)
 
-## A flat suit goes on the rack to charge, and on again when one is full.
+## A flat suit goes on the rack to charge.
 func _mind_suit() -> void:
 	if not aboard:
 		return
@@ -889,9 +907,6 @@ func _mind_suit() -> void:
 		set_armor(false)
 		mgr.count_suits()
 		speak("ขอถอดเกราะแขวนชาร์จก่อนนะ{p}")
-	elif not armored and wants_suit and order != "dine" and GameState.suits_free() > 0 and not GameState.rack_power.is_empty() and GameState.rack_power.max() >= 99.0 and _need == "":
-		set_armor(true)
-		mgr.count_suits()
 
 ## Sit down at the table and wait there: in the research centre while the player is about, otherwise in the truck.
 func _dine(delta: float) -> void:

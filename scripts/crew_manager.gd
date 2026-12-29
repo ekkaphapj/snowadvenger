@@ -1037,7 +1037,6 @@ func suit_up(m: CrewMember, on: bool) -> void:
 	if on and GameState.suits_free() <= 0:
 		GameState.notify("ชุดเกราะมีคนใส่ครบ 3 ชุดแล้ว", "warn")
 		return
-	m.wants_suit = on
 	m.set_armor(on)
 	count_suits()
 	AudioManager.play_sfx("armor_on" if on else "armor_off")
