@@ -767,6 +767,9 @@ func attack(kinds: Array, around: Vector3, far: float, whom: Node) -> void:
 			c.provoke(whom if whom else player)
 			if c is Horror:
 				(c as Horror).called = true
+				# Only mission waves at the Choir and beyond. Roaming packs and the early nest keep their look.
+				if around.z <= SITES["choir"][0]:
+					c.set_form(2 if k == "stalker" and around.z <= _spots["ship"].z else 1)
 
 ## A friend finished this one: the reward is already in the truck.
 func done_by_friend(id: String) -> void:

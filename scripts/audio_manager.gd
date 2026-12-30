@@ -28,15 +28,14 @@ func load_rest_async() -> void:
 	# Spreads loading ~80 QOA WAVs across frames so single-threaded Web WASM stays responsive.
 	_load_rest_loops()
 	var sfx_map := _rest_sfx_map()
-	var n := 0
+	var slice := Time.get_ticks_usec()
 	for k in sfx_map:
 		var res = load(sfx_map[k])
 		if res:
 			_sfx_streams[k] = res
-		n += 1
-		if n % 12 == 0:
+		if Time.get_ticks_usec() - slice >= 12000:
 			await get_tree().process_frame
-	await get_tree().process_frame
+			slice = Time.get_ticks_usec()
 	_load_rest_music()
 
 func _load_rest_loops() -> void:

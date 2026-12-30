@@ -167,32 +167,32 @@ $GODOT_HEAD_INCLUDE
 // The engine and the game data start downloading at once, side by side, and are kept on the device
 // under a fingerprint of their contents. An update then only downloads the part that changed.
 (function () {
-	const FILES = { 'index.wasm': '__WASM_HASH__', 'index.pck': '__PCK_HASH__', 'rest.pck': '__REST_HASH__' };
-	const RAW_SIZES = { 'index.pck': Number('__PCK_SIZE__') || 0, 'rest.pck': Number('__REST_SIZE__') || 0 };
-	const known = !FILES['index.wasm'].startsWith('__');
-	const canGunzip = known && typeof DecompressionStream === 'function';
-	const useGz = (file) => canGunzip && (file === 'index.pck' || file === 'rest.pck') && RAW_SIZES[file] > 0;
+	const manifest = "__PACK_MANIFEST__";
+	window.snowManifest = manifest;
+	const known = typeof manifest === 'object';
+	const FILES = known ? manifest : { 'index.wasm': [], 'index.pck': [] };
+	const useGz = (file) => known && typeof DecompressionStream === 'function' && file.endsWith('.pck');
 	const plainFetch = window.fetch.bind(window);
 	const NAME = 'snow-cruiser-files';
-	const url = (file) => (useGz(file) ? file + '.gz' : file) + (known ? '?h=' + FILES[file] : '');
+	const url = (file) => (useGz(file) ? file + '.gz' : file) + (known ? '?h=' + FILES[file][0] : '');
 	const store = known && 'caches' in window ? caches.open(NAME).catch(() => null) : Promise.resolve(null);
 	function unwrap(file, res) {
 		if (!useGz(file) || !res.ok || !res.body || res.headers.get('content-encoding')) return res;
 		const headers = new Headers({ 'Content-Type': 'application/octet-stream' });
-		if (RAW_SIZES[file] > 0) headers.set('Content-Length', String(RAW_SIZES[file]));
+		if (FILES[file][1] > 0) headers.set('Content-Length', String(FILES[file][1]));
 		return new Response(res.body.pipeThrough(new DecompressionStream('gzip')), { status: 200, headers });
 	}
-	async function get(file) {
+	async function get(file, priority = "auto") {
 		const target = url(file);
 		const cache = await store;
 		if (cache) {
 			const hit = await cache.match(target).catch(() => null);
 			if (hit) return unwrap(file, hit);
 		}
-		let res = await plainFetch(target);
+		let res = await plainFetch(target, { priority });
 		if (!res.ok && useGz(file)) {
 			// Fallback to uncompressed .pck if .gz is absent (e.g. local dev server).
-			res = await plainFetch(file + (known ? '?h=' + FILES[file] : ''));
+			res = await plainFetch(file + (known ? '?h=' + FILES[file][0] : ''));
 			return res;
 		}
 		if (cache && res.ok) cache.put(target, res.clone()).catch(() => { /* storage full */ });
@@ -203,41 +203,64 @@ $GODOT_HEAD_INCLUDE
 		early[file] = get(file);
 		early[file].catch(() => {}); // reported when the engine asks for it
 	}
-	// The second half of the game waits until the first has arrived, so the menu shows sooner.
-	let part = 0, bytes = null;
-	const later = async (tries) => {
+	// Give the world the full connection first. Start the cast as soon as it arrives,
+	// even if the engine is still preparing the first frame.
+	let queuedCast;
+	const packs = {};
+	const later = async (file, tries) => {
+		const pack = packs[file];
 		try {
-			const res = await get('rest.pck');
+			const res = await get(file, 'low');
 			if (!res.ok) throw new Error('HTTP ' + res.status);
-			const size = Number(res.headers.get('content-length')) || 11e6;
+			const size = FILES[file][1];
 			const reader = res.body.getReader();
-			let have = 0, room = new Uint8Array(size); // filled in place: a second copy would cost a tablet 26 MB
+			let have = 0;
+			const room = new Uint8Array(size);
 			for (;;) {
 				const { done, value } = await reader.read();
 				if (done) break;
-				if (have + value.length > room.length) {
-					const more = new Uint8Array(Math.max(have + value.length, room.length * 1.5 | 0));
-					more.set(room);
-					room = more;
-				}
 				room.set(value, have);
 				have += value.length;
-				part = Math.min(0.99, have / size);
+				pack.part = Math.min(0.99, have / size);
 			}
-			bytes = have === room.length ? room : room.slice(0, have);
+			if (have !== size) throw new Error('Incomplete pack ' + file);
+			pack.bytes = room;
+			if (file === 'world.pck' && queuedCast) start(queuedCast);
 		} catch (e) {
-			if (tries > 0) setTimeout(() => later(tries - 1), 1500);
-			else console.error('rest.pck', e);
+			const cache = await store;
+			if (cache) await cache.delete(url(file)).catch(() => {});
+			if (tries > 0) setTimeout(() => later(file, tries - 1), 1500);
+			else {
+				console.error(file, e);
+				const box = document.createElement('div');
+				box.id = 'lost';
+				box.setAttribute('role', 'alert');
+				box.textContent = 'โหลดเกมไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง';
+				const retry = document.createElement('button');
+				retry.textContent = 'ลองอีกครั้ง';
+				retry.onclick = () => location.reload();
+				box.append(retry);
+				document.body.append(box);
+			}
 		}
 	};
-	let started = false;
-	window.startRest = () => { if (known && !started) { started = true; later(20); } };
-	// Asked by scripts/main.gd: progress 0..1, or 2 once the file is in place for the engine.
-	window.restPack = () => {
-		if (!bytes || !window.gameEngine) return part;
-		window.gameEngine.copyToFS('/tmp/rest.pck', bytes);
-		bytes = null;
+	function start(file) {
+		if (!known || packs[file]) return;
+		packs[file] = { part: 0 };
+		later(file, 20);
+	}
+	window.startRest = () => start('world.pck');
+	window.restPack = (file) => {
+		start(file);
+		const pack = packs[file];
+		if (!pack.bytes || !window.gameEngine) return pack.part;
+		window.gameEngine.copyToFS('/tmp/' + file, pack.bytes);
+		pack.bytes = null;
 		return 2;
+	};
+	window.queueCast = (file) => {
+		queuedCast = file;
+		if (packs['world.pck']?.bytes) start(file);
 	};
 	window.fetch = function (input, init) {
 		const u = typeof input === 'string' ? input : (input.url || String(input));
@@ -386,12 +409,15 @@ const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
 		fail('เบราว์เซอร์นี้เปิดเกมไม่ได้ ลองใช้ Chrome หรือ Safari รุ่นล่าสุด (' + missing.join(', ') + ')');
 		return;
 	}
+	// Godot exports the original, unsplit byte count. Progress must track only the menu.
+	if (typeof window.snowManifest === 'object') GODOT_CONFIG.fileSizes['index.pck'] = window.snowManifest['index.pck'][1];
 	window.gameEngine = new Engine(GODOT_CONFIG);
 	window.gameEngine.startGame({
 		onProgress: function (current, total) {
 			if (!(current > 0 && total > 0)) return;
 			const part = Math.min(1, current / total);
 			show(part * DOWNLOAD_SHARE);
+			if (part >= 0.75) window.startRest();
 			if (part < 1) {
 				amount.textContent = Math.round(part * 100) + '%';
 			} else {

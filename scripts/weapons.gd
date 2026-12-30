@@ -33,6 +33,7 @@ const AMMO := {
 }
 const SLOTS := ["ปืนยาว", "ปืนสั้น", "มีด"]
 
+static var _gun_meshes: Dictionary = {}
 static var _mats: Dictionary = {}
 
 static func material(id: String) -> StandardMaterial3D:
@@ -66,13 +67,15 @@ static func arms_material(color: Color) -> ShaderMaterial:
 
 static func make_model(id: String) -> MeshInstance3D:
 	# Grip at the origin, barrel towards -Z.
-	var scene: Node = (load("res://assets/life/gun_%s.glb" % id) as PackedScene).instantiate()
-	var src: MeshInstance3D = scene if scene is MeshInstance3D else scene.find_children("*", "MeshInstance3D", true, false)[0]
+	if not _gun_meshes.has(id):
+		var scene := (load("res://assets/life/gun_%s.glb" % id) as PackedScene).instantiate()
+		var src: MeshInstance3D = scene if scene is MeshInstance3D else scene.find_children("*", "MeshInstance3D", true, false)[0]
+		_gun_meshes[id] = src.mesh
+		scene.free()
 	var mi := MeshInstance3D.new()
-	mi.mesh = src.mesh
+	mi.mesh = _gun_meshes[id]
 	mi.material_override = material(id)
 	mi.visibility_range_end = 60.0
-	scene.free()
 	return mi
 
 ## The detailed gun in a pair of gloved hands, for the first-person view. Children: Body, Slide, Mag, ArmR, ArmL.

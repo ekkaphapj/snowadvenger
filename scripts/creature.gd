@@ -26,6 +26,10 @@ const KIND := {
 		"hits": [[Vector3(0, 1.1, 0), 0.46, 0.7], [Vector3(0, 2.8, 0), 0.62, 1.0], [Vector3(0, 3.68, 0.15), 0.28, 2.4]]},
 }
 
+const Crowns = preload("res://scripts/monster_crowns.gd")
+var _crown: MeshInstance3D
+var _hide: StandardMaterial3D
+var _form := -1
 static var _materials: Dictionary = {}
 
 var kind: String
@@ -55,21 +59,45 @@ var _anger: float = 0.0
 var _curious: float = 0.0
 var raid_hits: int = 0
 
-func setup(k: String, w: AntarcticWorld) -> void:
+func setup(k: String, w: AntarcticWorld, source: PackedScene = null) -> void:
 	kind = k
 	info = KIND[k]
 	world = w
-	var scene: Node3D = (load("res://assets/life/%s.glb" % k) as PackedScene).instantiate()
+	if not source:
+		source = load("res://assets/life/%s.glb" % k)
+	var scene := source.instantiate() as Node3D
 	add_child(scene)
 	var mi: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
 	for i in range(mi.mesh.get_surface_count()):
-		mi.set_surface_override_material(i, _material(k, mi.mesh.surface_get_material(i).resource_name))
+		var part := mi.mesh.surface_get_material(i).resource_name
+		var mat := _material(k, part)
+		if part == "hide" and k in Crowns.TINT:
+			# One writable tint per animal, all textures remain shared.
+			_hide = mat.duplicate()
+			mat = _hide
+		mi.set_surface_override_material(i, mat)
 	mi.visibility_range_end = 190.0 if not k in ["leviathan", "white_king"] else 420.0
+	if info["mutant"]:
+		_crown = Crowns.attach(scene, k)
+		set_form(0)
 	ap = scene.find_children("*", "AnimationPlayer", true, false)[0]
 	for a in ["idle", "walk", "run"]:
 		ap.get_animation(a).loop_mode = Animation.LOOP_LINEAR
 	visible = false
 	process_mode = Node.PROCESS_MODE_DISABLED
+
+# Visuals only. The pool slot, combat data and animated skeleton stay the same.
+func set_form(form: int) -> void:
+	if not _crown or form == _form:
+		return
+	_form = form if _hide and form > 0 and form <= Crowns.TINT[kind].size() else 0
+	_crown.mesh = Crowns.design(kind, _form)
+	if _hide:
+		var color := _material(kind, "hide").albedo_color
+		if _form != 0:
+			color = Crowns.TINT[kind][_form - 1]
+		color.a = _hide.albedo_color.a
+		_hide.albedo_color = color
 
 static func _material(k: String, part: String) -> StandardMaterial3D:
 	var key := k + part if part == "hide" else part
@@ -85,17 +113,22 @@ static func _material(k: String, part: String) -> StandardMaterial3D:
 			m.albedo_color = Color(1.9, 1.75, 1.6)
 		elif KIND[k].has("horror"):
 			m.albedo_color = {"stalker": Color(0.84, 0.86, 0.92), "wraith": Color(0.50, 0.58, 0.68), "burrower": Color(0.56, 0.56, 0.60), "hollow_bear": Color(0.80, 0.82, 0.88), "leviathan": Color(0.60, 0.68, 0.78), "white_king": Color(0.62, 0.70, 0.80)}[k]
-			m.roughness = 0.75
+			m.roughness = 0.52
+			m.normal_scale = 1.28
+			m.rim_enabled = true
+			m.rim = 0.29
+			m.rim_tint = 0.7
 			if ResourceLoader.exists("res://assets/life/%s_glow.webp" % k):
 				m.emission_enabled = true
 				m.emission_texture = load("res://assets/life/%s_glow.webp" % k)
 				m.emission_energy_multiplier = 2.4
 		elif k == "zombie_bear" or k == "zombie_seal":
-			m.albedo_color = Color(1.35, 1.35, 1.35)
+			m.albedo_color = Color(1.12, 1.04, 1.08)
+			m.normal_scale = 1.32
 			m.roughness = 0.6
 			m.emission_enabled = true
 			m.emission_texture = load("res://assets/life/%s_glow.webp" % k)
-			m.emission_energy_multiplier = 3.0
+			m.emission_energy_multiplier = 1.75
 	else:
 		m.albedo_color = {"gloss_black": Color(0.02, 0.02, 0.02), "claw": Color(0.08, 0.07, 0.06), "bone": Color(0.78, 0.72, 0.58), "ivory": Color(0.88, 0.80, 0.64), "glow_eye": Color(1.0, 0.22, 0.04), "claw2": Color(0.16, 0.15, 0.15), "ice": Color(0.34, 0.56, 0.70), "eye_blue": Color(0.45, 0.85, 1.0)}[part]
 		m.roughness = 0.35
@@ -127,6 +160,7 @@ func make_boss(title: String, den: Vector3) -> void:
 	info["run"] = 5.4
 	info["sight"] = 30.0
 	hp = info["hp"]
+	set_form(1)
 	boss = true
 	keep = true
 	scale = Vector3.ONE * 1.55
@@ -146,9 +180,10 @@ var _strikes: int = 0
 var _net_move: String = "idle"
 var _net_speed: float = 1.0
 
+# Bits 0 and 1 are the original boss and keep flags. Higher bits only select a visual.
 func row(i: int) -> Array:
 	var p := global_position
-	return [i, snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01), snappedf(yaw, 0.01), STATES.find(state), MOVES.find(_anim), snappedf(ap.speed_scale, 0.01), int(ceilf(hp)), _strikes, (1 if boss else 0) + (2 if keep else 0)] + _more()
+	return [i, snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01), snappedf(yaw, 0.01), STATES.find(state), MOVES.find(_anim), snappedf(ap.speed_scale, 0.01), int(ceilf(hp)), _strikes, (1 if boss else 0) + (2 if keep else 0) + (maxi(_form, 0) << 2)] + _more()
 
 func _more() -> Array: # what only some kinds have to tell
 	return []
@@ -161,6 +196,7 @@ func follow_row(r: Array, ts: float) -> void:
 		_strikes = int(r[9])
 	if int(r[10]) & 1 != 0 and not boss:
 		make_boss("เขี้ยวน้ำแข็ง", at)
+	set_form((int(r[10]) >> 2) & 3)
 	keep = int(r[10]) & 2 != 0
 	hp = float(r[8])
 	var s: String = STATES[int(r[5])]
@@ -216,6 +252,7 @@ func spawn(at: Vector3, facing: float) -> void:
 	_strikes = 0
 	_track.clear()
 	info = KIND[kind]
+	set_form(0)
 	keep = false
 	boss = false
 	scale = Vector3.ONE * float(info.get("base", 1.0))

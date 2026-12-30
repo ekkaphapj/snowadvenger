@@ -33,17 +33,18 @@ var _awake: Dictionary = {}
 var _seen: Dictionary = {}
 
 func build() -> void:
-	var n := 0
+	var slice := Time.get_ticks_usec()
 	for k in POOL:
+		var source: PackedScene = load("res://assets/life/%s.glb" % k)
 		for i in range(POOL[k]):
 			var c: Creature = Horror.new() if Creature.KIND[k].has("horror") else Creature.new()
 			c.name = "%s_%d" % [k, i]
 			add_child(c)
-			c.setup(k, world)
+			c.setup(k, world, source)
 			pool.append(c)
-			n += 1
-			if n % 2 == 0:
+			if Time.get_ticks_usec() - slice >= 5000:
 				await get_tree().process_frame
+				slice = Time.get_ticks_usec()
 	GameState.shot_fired.connect(func(at: Vector3):
 		if not following():
 			heard(at))

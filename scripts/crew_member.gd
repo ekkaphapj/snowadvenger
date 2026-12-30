@@ -222,7 +222,12 @@ func setup(d: Dictionary, m: CrewManager) -> void:
 	_bubble.visibility_range_begin = 3.0 # close by the subtitles are enough
 	_bubble.visibility_range_end = 22.0
 	add_child(_bubble)
+	# Invisible HQ staff and unvisited survivors never tick. Suspend only their visual rig.
+	visibility_changed.connect(_sync_rig)
 	reset()
+
+func _sync_rig() -> void:
+	_model.process_mode = Node.PROCESS_MODE_INHERIT if is_visible_in_tree() else Node.PROCESS_MODE_DISABLED
 
 static func _material(id: String, hair: bool) -> StandardMaterial3D:
 	var key := id + ("h" if hair else "")

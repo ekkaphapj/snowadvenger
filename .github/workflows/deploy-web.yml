@@ -109,13 +109,6 @@ jobs:
           "$GODOT" --headless --path . --import
           "$GODOT" --headless --path . --export-release "Web" web_build/index.html
           python3 tools/split_pack.py web_build
-          gzip -9 -k -f web_build/index.pck web_build/rest.pck
-          WASM_HASH=$(sha256sum web_build/index.wasm | cut -c1-16)
-          PCK_HASH=$(sha256sum web_build/index.pck.gz | cut -c1-16)
-          REST_HASH=$(sha256sum web_build/rest.pck.gz | cut -c1-16)
-          PCK_SIZE=$(stat -c%s web_build/index.pck)
-          REST_SIZE=$(stat -c%s web_build/rest.pck)
-          sed -i "s/__WASM_HASH__/${WASM_HASH}/; s/__PCK_HASH__/${PCK_HASH}/; s/__REST_HASH__/${REST_HASH}/; s/__PCK_SIZE__/${PCK_SIZE}/; s/__REST_SIZE__/${REST_SIZE}/" web_build/index.html
           echo "<!-- build ${GITHUB_SHA} -->" >> web_build/index.html
           touch web_build/.nojekyll
           ls -lh web_build/
@@ -123,8 +116,10 @@ jobs:
           test -s web_build/index.pck
           test -s web_build/index.pck.gz
           test -s web_build/index.wasm
-          test -s web_build/rest.pck
-          test -s web_build/rest.pck.gz
+          for pack in world cast cast_mobile; do
+            test -s "web_build/${pack}.pck"
+            test -s "web_build/${pack}.pck.gz"
+          done
           test -s web_build/index.js
 
       - name: Deploy to gh-pages branch

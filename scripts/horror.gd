@@ -31,13 +31,15 @@ var _call_in: float = 14.0
 var _puff_in: float = 0.0
 var _fury: float = 0.0
 
-func setup(k: String, w: AntarcticWorld) -> void:
-	super.setup(k, w)
+func setup(k: String, w: AntarcticWorld, source: PackedScene = null) -> void:
+	super.setup(k, w, source)
 	_model = get_child(0)
 	if k == "wraith":
 		for mi: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+			if mi == _crown: continue
 			for i in range(mi.mesh.get_surface_count()):
-				var m: StandardMaterial3D = mi.get_active_material(i).duplicate()
+				var original := mi.get_active_material(i)
+				var m: StandardMaterial3D = _hide if original == _hide else original.duplicate()
 				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH # it breaks up into snow
 				mi.set_surface_override_material(i, m)
 				_own.append(m)
@@ -62,6 +64,15 @@ func setup(k: String, w: AntarcticWorld) -> void:
 			mi.position.y = 0.12
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_mound.add_child(mi)
+
+func set_form(form: int) -> void:
+	var before := _form
+	super.set_form(form)
+	if kind == "wraith" and before != _form:
+		var m := _crown.mesh.surface_get_material(0).duplicate() as StandardMaterial3D
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
+		m.albedo_color.a = 1.0 - veil * 0.94
+		_crown.material_override = m
 
 func spawn(at: Vector3, facing: float) -> void:
 	super.spawn(at, facing)
@@ -120,6 +131,7 @@ func _show_veil() -> void:
 		_mound.visible = veil > 0.25 and alive
 	elif kind == "wraith":
 		var a := 1.0 - veil * 0.94
+		(_crown.material_override as StandardMaterial3D).albedo_color.a = a
 		for m in _own:
 			m.albedo_color.a = a
 

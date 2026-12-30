@@ -24,6 +24,10 @@ static func everything(tree: SceneTree) -> void:
 	var n := 0
 	for f in FOLDERS:
 		for p in _pictures(f):
+			# The split web build already starts these at 512px. Native loads
+			# them through animals() above. Neither should be halved twice in lite 2.
+			if p.begins_with("res://assets/life/") and p.ends_with("_col.webp") and Creature.KIND.has(p.get_file().trim_suffix("_col.webp")):
+				continue
 			if ResourceLoader.has_cached(p) and halve(p, least):
 				n += 1
 				if n % 3 == 0:

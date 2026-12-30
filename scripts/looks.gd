@@ -80,31 +80,42 @@ static func cards_material(tex: String, color: Color) -> StandardMaterial3D:
 static func skeleton(model: Node3D) -> Skeleton3D:
 	return model.find_children("*", "Skeleton3D", true, false)[0]
 
+# Keep one source per gender. Instantiating the same imported scenes for every
+# survivor used to reopen them after the temporary source node was freed.
+static var _suits := {}
+static var _animations := {}
+
 ## Adds the suit to a person's own skeleton and returns it, so that it can be put on and taken off.
 static func wear_suit(model: Node3D, gender: String, color: Color) -> MeshInstance3D:
-	var scene: Node = (load("res://assets/life/suit_%s.glb" % gender) as PackedScene).instantiate()
-	var src: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
+	if not _suits.has(gender):
+		var scene := (load("res://assets/life/suit_%s.glb" % gender) as PackedScene).instantiate()
+		var src: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
+		_suits[gender] = [src.mesh, src.skin]
+		scene.free()
 	var mi := MeshInstance3D.new()
 	mi.name = "Suit"
-	mi.mesh = src.mesh
-	mi.skin = src.skin
+	mi.mesh = _suits[gender][0]
+	mi.skin = _suits[gender][1]
 	mi.set_surface_override_material(0, suit_material(color))
 	mi.visibility_range_end = 130.0
 	skeleton(model).add_child(mi)
 	mi.skeleton = NodePath("..")
-	scene.free()
 	return mi
 
 static func add_animations(model: Node3D, gender: String) -> AnimationPlayer:
-	var lib: Node = (load("res://assets/life/people_%s_anims.glb" % gender) as PackedScene).instantiate()
-	var src: AnimationPlayer = lib.find_children("*", "AnimationPlayer", true, false)[0]
+	if not _animations.has(gender):
+		var lib := (load("res://assets/life/people_%s_anims.glb" % gender) as PackedScene).instantiate()
+		var src: AnimationPlayer = lib.find_children("*", "AnimationPlayer", true, false)[0]
+		for a in src.get_animation_list():
+			src.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+		_animations[gender] = {}
+		for key in src.get_animation_library_list():
+			_animations[gender][key] = src.get_animation_library(key)
+		lib.free()
 	var ap := AnimationPlayer.new()
 	model.add_child(ap)
-	for l in src.get_animation_library_list():
-		ap.add_animation_library(l, src.get_animation_library(l))
-	lib.free()
-	for a in ap.get_animation_list():
-		ap.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+	for key in _animations[gender]:
+		ap.add_animation_library(key, _animations[gender][key])
 	return ap
 
 ## Someone in an expedition suit. The model faces +z.

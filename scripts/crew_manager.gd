@@ -31,15 +31,15 @@ var _team_cache: Array = []
 var _team_mask: int = -1
 
 func build() -> void:
-	var n := 0
+	var slice := Time.get_ticks_usec()
 	for d in CrewData.PEOPLE + CrewData.LOST:
 		var m := CrewMember.new()
 		add_child(m)
 		m.setup(d, self)
 		members.append(m)
-		n += 1
-		if n % 2 == 0:
+		if Time.get_ticks_usec() - slice >= 5000:
 			await get_tree().process_frame
+			slice = Time.get_ticks_usec()
 	GameState.player_mode_changed.connect(_on_player_mode)
 	GameState.avalanche_warning.connect(func(on: bool):
 		if on: _anyone("avalanche", 10.0))

@@ -24,6 +24,9 @@ func _ready() -> void:
 	# Built in steps so phones show progress instead of freezing on a finished progress bar.
 	get_viewport().disable_3d = true # nothing worth drawing until the scene is complete
 	await _boot_stage(1)
+	# Keep the network busy while the renderer compiles the first view.
+	if OS.has_feature("web") and not ResourceLoader.exists("res://assets/life/suit_m.glb"):
+		JavaScriptBridge.eval("window.queueCast('%s')" % _cast_file())
 	_ui_bold_font = load("res://assets/fonts/ui_bold.ttf")
 
 	world = AntarcticWorld.new()
@@ -59,23 +62,34 @@ func _ready() -> void:
 
 var governor: QualityGovernor
 
+func _cast_file() -> String:
+	return "cast_mobile.pck" if GameState.is_mobile or GameState.lite > 0 else "cast.pck"
+
+func _mount_pack(file: String, start: float, weight: float) -> bool:
+	while true:
+		var part = JavaScriptBridge.eval("window.restPack('%s')" % file)
+		if part != null and float(part) >= 2.0:
+			break
+		ui.set_world_load_progress(start + clampf(float(part), 0.0, 1.0) * weight, false)
+		await get_tree().create_timer(0.05).timeout
+	if not ProjectSettings.load_resource_pack("/tmp/" + file):
+		push_error(file + " could not be opened")
+		return false
+	return true
+
 func _load_rest() -> void:
-	# People, animals, buildings and far terrain: downloaded and built while the menu is on screen.
-	if OS.has_feature("web") and not ResourceLoader.exists("res://assets/life/suit_m.glb"):
-		while true:
-			var part = JavaScriptBridge.eval("window.restPack ? window.restPack() : -1")
-			if part == null or float(part) >= 2.0:
-				break
-			ui.set_world_load_progress(clampf(float(part), 0.0, 1.0) * 0.6, false)
-			await get_tree().create_timer(0.05).timeout
-		if not ProjectSettings.load_resource_pack("/tmp/rest.pck"):
-			push_error("rest.pck could not be opened")
+	var split := OS.has_feature("web") and not ResourceLoader.exists("res://assets/life/suit_m.glb")
+	if split:
+		if not await _mount_pack("world.pck", 0.0, 0.28):
 			return
-	await TextureDiet.animals(get_tree())
 	await AudioManager.load_rest_async()
-	await get_tree().process_frame
-	world.world_load_progress.connect(func(p, _r): ui.set_world_load_progress(0.6 + 0.3 * p, false))
+	world.world_load_progress.connect(func(p, _r): ui.set_world_load_progress(0.28 + 0.30 * p, false))
 	await world.build_rest()
+	if split:
+		if not await _mount_pack(_cast_file(), 0.58, 0.24):
+			return
+	else:
+		await TextureDiet.animals(get_tree())
 	await cruiser.build_interior()
 	await TextureDiet.everything(get_tree())
 
@@ -151,6 +165,8 @@ func _load_rest() -> void:
 	NetworkManager.room_left.connect(_clear_remote_avatars)
 	NetworkManager.state_synced.connect(_on_coop_state_synced)
 	all_ready = true
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("performance.mark('snow-world-ready')")
 	ui.set_world_load_progress(1.0, true)
 	_warm_up_rest()
 
