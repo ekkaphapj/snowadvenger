@@ -1865,7 +1865,7 @@ func _build_snowfall_particles() -> void:
 	snow_particles.lifetime = 3.2
 	snow_particles.visibility_aabb = AABB(Vector3(-70, -40, -70), Vector3(140, 80, 140))
 
-	snow_pm = ParticleProcessMaterial.new()
+	snow_pm = Scenery.particle_material()
 	snow_pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	snow_pm.emission_box_extents = Vector3(48.0, 16.0, 48.0)
 	snow_pm.direction = Vector3(-0.6, -1.0, 0.3)
@@ -1896,7 +1896,7 @@ func _build_snowfall_particles() -> void:
 	ground_drift_particles.amount = 65 if is_mob else (110 if GameState.is_web else 220)
 	ground_drift_particles.lifetime = 2.6
 	ground_drift_particles.visibility_aabb = AABB(Vector3(-55, -10, -55), Vector3(110, 22, 110))
-	var gpm := ParticleProcessMaterial.new()
+	var gpm := Scenery.particle_material()
 	gpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	gpm.emission_box_extents = Vector3(36.0, 1.1, 36.0)
 	gpm.direction = Vector3(-1.0, 0.05, 0.25)
@@ -2398,7 +2398,7 @@ func _prepare_avalanche_assets() -> void:
 	_boulder_mesh.height = 1.75
 	_boulder_mesh.radial_segments = 14
 	_boulder_mesh.rings = 8
-	_boulder_cloud_process = ParticleProcessMaterial.new()
+	_boulder_cloud_process = Scenery.particle_material()
 	_boulder_cloud_process.spread = 45.0
 	_boulder_cloud_process.initial_velocity_min = 1.5
 	_boulder_cloud_process.initial_velocity_max = 4.0

@@ -609,7 +609,7 @@ func _create_snow_spray(pos: Vector3) -> GPUParticles3D:
 	p.amount = 36
 	p.lifetime = 0.85
 	p.emitting = false
-	var pm := ParticleProcessMaterial.new()
+	var pm := Scenery.particle_material()
 	pm.direction = Vector3(0, 0.55, 1.0)
 	pm.spread = 28.0
 	pm.initial_velocity_min = 3.5
@@ -638,7 +638,7 @@ func _create_exhaust_particles(pos: Vector3) -> GPUParticles3D:
 	p.amount = 20
 	p.lifetime = 1.4
 	p.emitting = true
-	var pm := ParticleProcessMaterial.new()
+	var pm := Scenery.particle_material()
 	pm.direction = Vector3(0, 1.0, 0.4)
 	pm.spread = 18.0
 	pm.initial_velocity_min = 1.8

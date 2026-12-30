@@ -164,6 +164,36 @@ $GODOT_HEAD_INCLUDE
 </div>
 <noscript>เกมนี้ต้องเปิดใช้ JavaScript</noscript>
 <script>
+// Godot 4.8 GLES3 eagerly links a generic program for each 3D material, both
+// instanced and ordinary. The default mask has neither a lightmap selection
+// nor any light specializations. Actual color passes always select a lightmap
+// mode and this game has no AreaLight3D, so those use DISABLE_LIGHT_AREA.
+// Avoid compiling four lighting loops in the unused generic programs only.
+// Keep this scoped to the game's WebGL2 context and the exact 4.8 preamble.
+(function () {
+	const canvas = document.getElementById('canvas');
+	const getContext = canvas.getContext;
+	const version = '#version 300 es\n';
+	const generic = version + '#define DISABLE_REFLECTION_PROBE\n#define USE_RADIANCE_MAP\n#define BASE_PASS\n#define APPLY_TONEMAPPING\n';
+	const unused = '#define DISABLE_LIGHT_AREA\n#define DISABLE_LIGHT_OMNI\n#define DISABLE_LIGHT_SPOT\n#define DISABLE_LIGHT_DIRECTIONAL\n';
+	const specialized = /^#define (?:DISABLE_LIGHT|USE_LIGHTMAP|MODE_RENDER_DEPTH)/m;
+	canvas.getContext = function (type, ...args) {
+		const gl = getContext.call(this, type, ...args);
+		if (type === 'webgl2' && gl) {
+			delete canvas.getContext;
+			const shaderSource = gl.shaderSource;
+			gl.shaderSource = function (shader, source) {
+				if (source.startsWith(generic) && source.includes('#define MAX_FORWARD_LIGHTS ') &&
+					!specialized.test(source)) {
+					source = version + unused + source.slice(version.length);
+				}
+				return shaderSource.call(this, shader, source);
+			};
+		}
+		return gl;
+	};
+})();
+
 // The engine and the game data start downloading at once, side by side, and are kept on the device
 // under a fingerprint of their contents. An update then only downloads the part that changed.
 (function () {
@@ -203,14 +233,13 @@ $GODOT_HEAD_INCLUDE
 		early[file] = get(file);
 		early[file].catch(() => {}); // reported when the engine asks for it
 	}
-	// Give the world the full connection first. Start the cast as soon as it arrives,
-	// even if the engine is still preparing the first frame.
-	let queuedCast;
+	// A blocking WebGL compile can delay stream callbacks for several seconds.
+	// Queue both requests before that first draw, giving priority to the world.
 	const packs = {};
 	const later = async (file, tries) => {
 		const pack = packs[file];
 		try {
-			const res = await get(file, 'low');
+			const res = await get(file, file === 'world.pck' ? 'auto' : 'low');
 			if (!res.ok) throw new Error('HTTP ' + res.status);
 			const size = FILES[file][1];
 			const reader = res.body.getReader();
@@ -225,7 +254,6 @@ $GODOT_HEAD_INCLUDE
 			}
 			if (have !== size) throw new Error('Incomplete pack ' + file);
 			pack.bytes = room;
-			if (file === 'world.pck' && queuedCast) start(queuedCast);
 		} catch (e) {
 			const cache = await store;
 			if (cache) await cache.delete(url(file)).catch(() => {});
@@ -258,10 +286,7 @@ $GODOT_HEAD_INCLUDE
 		pack.bytes = null;
 		return 2;
 	};
-	window.queueCast = (file) => {
-		queuedCast = file;
-		if (packs['world.pck']?.bytes) start(file);
-	};
+	window.queueCast = start;
 	window.fetch = function (input, init) {
 		const u = typeof input === 'string' ? input : (input.url || String(input));
 		const file = u.split('?')[0].split('/').pop();

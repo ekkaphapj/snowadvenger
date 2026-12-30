@@ -9,6 +9,13 @@ static func fx_noise() -> Texture2D:
 		_fx_noise = load("res://assets/textures/fx_noise.png")
 	return _fx_noise
 
+static func particle_material() -> ParticleProcessMaterial:
+	# No GPUParticlesAttractor3D nodes in this world. Keep gravity and wind,
+	# but don't generate the unused attractor force path for each emitter.
+	var material := ParticleProcessMaterial.new()
+	material.attractor_interaction_enabled = false
+	return material
+
 static func shader_material(path: String, params: Dictionary = {}) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load(path)
