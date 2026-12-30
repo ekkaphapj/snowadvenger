@@ -29,6 +29,10 @@ void fragment() {
 	vec3 n = vec3(macro.x * 2.0 - 1.0, 0.0, macro.y * 2.0 - 1.0);
 	n.y = sqrt(max(0.04, 1.0 - dot(n.xz, n.xz)));
 	float open = macro.b;
+	if (COLOR.a < 0.99) { // snow banked up against a building: not in the map, so it brings its own slope
+		n = normalize(mix(normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz), n, COLOR.a));
+		open = mix(0.62, open, COLOR.a);
+	}
 
 	float ice = COLOR.r;
 	float lake = smoothstep(0.35, 0.65, COLOR.b);
@@ -69,7 +73,7 @@ void fragment() {
 	vec3 glow = vec3(0.0);
 
 	// Rock shows where the slope is too steep to hold snow.
-	float rock = (1.0 - smoothstep(0.60, 0.74, n.y + (fx_fine.r - 0.5) * 0.22 + (fx.b - 0.5) * 0.16)) * (1.0 - lake) * (1.0 - ice);
+	float rock = (1.0 - smoothstep(0.60, 0.74, n.y + (fx_fine.r - 0.5) * 0.22 + (fx.b - 0.5) * 0.16)) * (1.0 - lake) * (1.0 - ice) * COLOR.a;
 	if (rock > 0.01) {
 		vec2 w = abs(n.xz);
 		w /= w.x + w.y + 0.001;

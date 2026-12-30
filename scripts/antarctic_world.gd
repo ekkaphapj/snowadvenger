@@ -526,8 +526,96 @@ func get_terrain_height(x: float, z: float) -> float:
 			var h01 := float((_hm_bytes[i01] << 8) | _hm_bytes[i01 + 1])
 			var h11 := float((_hm_bytes[i01 + 2] << 8) | _hm_bytes[i01 + 3])
 			var hq := lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz)
-			return HMAP_MIN + hq * (HMAP_SPAN / 65535.0)
+			var h := HMAP_MIN + hq * (HMAP_SPAN / 65535.0)
+			for m in _mounds:
+				if absf(z - m.z) < 20.0 and absf(x - m.x) < 24.0:
+					h = maxf(h, _mound_height(m, x, z))
+			return h
 	return get_terrain_height_exact(x, z)
+
+# A station stands level with the highest corner of its site. On a slope the others would hang in the air, so
+# snow is banked up below and around it, with a ramp to the door. Everybody walks and drives on it like on the rest.
+const MOUND_HALF := Vector2(5.2, 5.6)
+var _mounds: PackedVector4Array = [] # x, height of the floor, z, the side the door is on
+
+func _mound_height(m: Vector4, x: float, z: float) -> float:
+	var dx := x - m.x
+	var dz := z - m.z
+	var out := Vector2(maxf(0.0, absf(dx) - MOUND_HALF.x), maxf(0.0, absf(dz) - MOUND_HALF.y)).length()
+	var bank := m.y + 0.06 - out * 0.60
+	if out > 0.0:
+		bank += _detail_noise.get_noise_2d(x * 9.0, z * 9.0) * 0.30 * minf(1.0, out * 0.5)
+	var k := dx * m.w - MOUND_HALF.x # how far out of the door
+	if k > -1.0:
+		bank = maxf(bank, m.y + 0.19 - maxf(0.0, k - 2.0) * 0.46 - maxf(0.0, absf(dz) - 1.8) * 0.58)
+	return bank
+
+func _build_mound(m: Vector4) -> void:
+	const STEP := 0.55
+	var nx := int(44.0 / STEP)
+	var nz := int(36.0 / STEP)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	var index := PackedInt32Array()
+	var up := PackedFloat32Array() # how far the bank rises above the ground there
+	var pts := PackedVector3Array()
+	var own := _mounds
+	_mounds = [] # the ground as it was
+	for iz in range(nz + 1):
+		for ix in range(nx + 1):
+			var x := m.x + (ix - nx * 0.5) * STEP
+			var z := m.z + (iz - nz * 0.5) * STEP
+			var ground := get_terrain_height(x, z)
+			var top := _mound_height(m, x, z)
+			up.append(top - ground)
+			pts.append(Vector3(x - m.x, maxf(top, ground - 0.35) - m.y, z - m.z))
+	_mounds = own
+	index.resize(up.size())
+	index.fill(-1)
+	var n := 0
+	for iz in range(nz):
+		for ix in range(nx):
+			var i := iz * (nx + 1) + ix
+			if maxf(maxf(up[i], up[i + 1]), maxf(up[i + nx + 1], up[i + nx + 2])) < 0.0:
+				continue
+			for k in [i, i + 1, i + nx + 1, i + 1, i + nx + 2, i + nx + 1]:
+				if index[k] < 0:
+					index[k] = n
+					n += 1
+					# Alpha: how much of the shading still comes from the ground below (see terrain_snow.gdshader)
+					st.set_color(Color(0, 0, 0, 1.0 - smoothstep(0.0, 0.5, up[k])))
+					st.add_vertex(pts[k])
+				st.add_index(index[k])
+	if n == 0:
+		return
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.name = "Mound"
+	mi.mesh = st.commit()
+	mi.material_override = _mat_terrain
+	mi.position = Vector3(m.x, m.y, m.z)
+	mi.visibility_range_end = 700.0
+	add_child(mi)
+
+## A drift that follows the ground it lies on, instead of a level one.
+func _add_drift_on_slope(root: Node3D, length: float, height: float, depth: float, pos: Vector3, yaw_deg: float) -> void:
+	var src := Scenery.snow_drift(length, height, depth, int(absf(pos.x * 11.0 + pos.z * 5.0 + yaw_deg)))
+	var a := src.surface_get_arrays(0)
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var turn := Basis(Vector3.UP, deg_to_rad(yaw_deg))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	for p in v:
+		var q := root.position + pos + turn * p
+		p.y += get_terrain_height(q.x, q.z) - root.position.y - 0.04 - pos.y
+		st.set_color(Color(0, 0, 0, 0))
+		st.add_vertex(p)
+	for i in a[Mesh.ARRAY_INDEX]:
+		st.add_index(i)
+	st.generate_normals()
+	_add_mesh(root, st.commit(), pos, _mat_terrain, yaw_deg) # the same snow as the ground
 
 func get_terrain_height_exact(x: float, z: float) -> float:
 	# Station flat pads around Alpha (0, 0) and Omega (0, -2400)
@@ -1425,6 +1513,9 @@ func _build_abandoned_stations() -> void:
 		var door_side := -1.0 if dx > 0.0 else 1.0
 		var half_w := 5.2
 		var half_d := 5.6
+		var mound := Vector4(x, y, z, door_side)
+		_mounds.append(mound)
+		_build_mound(mound)
 
 		var root := Node3D.new()
 		root.name = str(d["name"])
@@ -1437,9 +1528,9 @@ func _build_abandoned_stations() -> void:
 		_add_box(root, Vector3(half_w * 2.1, 0.35, half_d * 2.1), Vector3(0.0, 4.45, 0.0), _mat_station)
 		_add_box(root, Vector3(half_w * 2.14, 0.30, half_d * 2.14), Vector3(0.0, 4.25, 0.0), _mat_module_orange)
 		_add_roof_snow(root, Vector2(half_w * 2.1, half_d * 2.1), Vector3(0.0, 4.62, 0.0), 0.75)
-		_add_drift(root, 12.0, 2.9, 6.0, Vector3(-door_side * (half_w + 0.15), -0.1, 0.0), -90.0 * door_side)
-		_add_drift(root, 10.5, 2.0, 4.5, Vector3(0.0, -0.1, half_d + 0.15), 0.0)
-		_add_drift(root, 10.5, 1.5, 3.5, Vector3(0.0, -0.1, -half_d - 0.15), 180.0)
+		_add_drift_on_slope(root, 12.0, 2.9, 6.0, Vector3(-door_side * (half_w + 0.15), 0.0, 0.0), -90.0 * door_side)
+		_add_drift_on_slope(root, 10.5, 2.0, 4.5, Vector3(0.0, 0.0, half_d + 0.15), 0.0)
+		_add_drift_on_slope(root, 10.5, 1.5, 3.5, Vector3(0.0, 0.0, -half_d - 0.15), 180.0)
 		for cz in [-half_d, half_d]:
 			for cx in [-half_w, half_w]:
 				_add_box(root, Vector3(0.42, 4.3, 0.42), Vector3(cx, 2.15, cz), _mat_module_orange)
