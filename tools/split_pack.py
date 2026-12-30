@@ -10,7 +10,7 @@ from pathlib import Path
 
 # Match TextureDiet.animals. Keep the existing WebP mip chain starting at 512px,
 # avoiding a full resolution decode, GPU upload, readback and resize on phones.
-HIDE = re.compile(r"^assets/life/(polar_bear|mammoth|zombie_bear|zombie_seal|stalker|wraith|burrower|hollow_bear|leviathan|white_king)_col\.webp$")
+HIDE = re.compile(r"^assets/life/(polar_bear|mammoth|zombie_bear|zombie_seal|stalker|wraith|burrower|hollow_bear|leviathan|white_king|weaver|queen|watcher|listener)_col\.webp$")
 
 
 def mobile_hide(entry):
@@ -49,7 +49,7 @@ def publish(folder):
 REST = re.compile("|".join([
     r"^assets/life/(?!detail_(?:leather|wood)|outside|grime)", r"^assets/audio/(?!ui_click|wind_loop)",
     r"^assets/terrain/chunk_(0[3-9]|1\d)\.res", r"^assets/terrain/(rock|heightmap)\.res",
-    r"^assets/(models|props)/",
+    r"^assets/(models|props|caves)/",
     r"^assets/pbr/(brown_leather|concrete_floor_02|brown_planks_05|corrugated_iron_02|metal_plate)/",
     r"^assets/pbr/snow_02/diff\.jpg$",
 ]))

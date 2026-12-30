@@ -89,6 +89,8 @@ var creatures_killed: int = 0
 var crew_lost: int = 0
 var npc_driving: bool = false
 var in_hq: bool = false                  # warm and safe
+var in_cave: String = ""                # which of the caves, well away from the daylight
+var webbed: float = 0.0                 # seconds until the threads let go
 var in_ruin: bool = false                # out of the wind, but cold and dark
 signal gun_wanted()                      # the driver reaches for the gun on the roof
 signal picture_changed()
@@ -328,6 +330,8 @@ func start_new_expedition() -> void:
 	crew_lost = 0
 	in_hq = false
 	in_ruin = false
+	in_cave = ""
+	webbed = 0.0
 	hurt_by = ""
 	_hurt_recent = 0.0
 

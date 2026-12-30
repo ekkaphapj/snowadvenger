@@ -167,6 +167,51 @@ static func choir(w: AntarcticWorld, n: Node3D) -> Array:
 	heart.add_child(l)
 	return out
 
+# ------------------------------------------------------------------ a wood where no tree can grow
+static func grove(w: AntarcticWorld, n: Node3D) -> Array:
+	var out: Array = []
+	var bark := Cave.rock(Color(0.085, 0.08, 0.09))
+	var still := Node3D.new()
+	n.add_child(still)
+	for i in range(26):
+		var a := i * 2.39996
+		var r := 3.5 + sqrt(i / 26.0) * 15.0
+		var p := Vector3(cos(a) * r, 0, sin(a) * r)
+		p.y = _y(w, n, p.x, p.z)
+		var tall := 6.0 + (i * 7) % 5
+		var lean := Vector3(sin(i * 1.7), 0, cos(i * 2.3)) * 1.1
+		w._add_mesh(still, _bend(PackedVector3Array([p + Vector3(0, -0.6, 0), p + Vector3(0, tall * 0.35, 0) + lean * 0.5, p + Vector3(0, tall * 0.7, 0) - lean * 0.2, p + Vector3(0, tall, 0) + lean]), 0.30, 0.05), Vector3.ZERO, bark)
+		for k in range(5): # bare branches, like hands
+			var b := a + k * 2.1
+			var y := tall * (0.42 + k * 0.11)
+			var from := p + Vector3(0, y, 0) + lean * 0.2
+			var d := Vector3(cos(b), 0, sin(b)) * (2.3 - k * 0.25)
+			w._add_mesh(still, _bend(PackedVector3Array([from, from + d * 0.45 + Vector3(0, 0.25, 0), from + d * 0.8 + Vector3(0, 0.9, 0), from + d + Vector3(0, 1.9, 0)]), 0.10, 0.02), Vector3.ZERO, bark)
+		if i % 4 == 0:
+			w._add_mesh(still, Scenery.ice_cluster(80 + i % 7), p + Vector3(0.5, -0.3, 0.3), _ice(), i * 40.0).scale = Vector3(1.2, 1.5, 1.2)
+	Scenery.merge_below(still, [], "Wood", 260.0)
+	var m := Scenery.shader_material("res://assets/shaders/flame.gdshader", {"col": Color(0.12, 0.95, 0.62)})
+	for i in range(6):
+		var a := i * TAU / 6.0 + 0.5
+		var r := 6.0 + (i % 3) * 4.2
+		var g := Node3D.new()
+		n.add_child(g)
+		g.position = Vector3(cos(a) * r, 0, sin(a) * r)
+		g.position.y = _y(w, n, g.position.x, g.position.z)
+		var q := QuadMesh.new()
+		q.size = Vector2(0.85, 1.35)
+		q.center_offset = Vector3(0, 0.5, 0)
+		w._add_mesh(g, q, Vector3(0, 1.0, 0), m).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var l := OmniLight3D.new()
+		l.light_color = Color(0.35, 1.0, 0.75)
+		l.light_energy = 1.6
+		l.omni_range = 8.0
+		l.position.y = 1.5
+		w._fade_light(l, 90.0, 20.0)
+		g.add_child(l)
+		out.append(g)
+	return out
+
 # ------------------------------------------------------------------ the convoy that never arrived
 static func convoy(w: AntarcticWorld, n: Node3D) -> Array:
 	for i in range(3):

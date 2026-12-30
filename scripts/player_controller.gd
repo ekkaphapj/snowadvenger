@@ -40,6 +40,7 @@ var _pace: float = 0.0
 var _climb: float = 0.0          # how far recoil has pushed the view up
 var _beat: int = 0               # next sound of the reload
 var _look_was: Vector2
+var _far: float = 1100.0         # how far the camera sees out of doors
 var _cool: float = 0.0
 var _reload_left: float = 0.0
 var _trigger_ready: bool = true
@@ -242,7 +243,7 @@ func surface_at(p: Vector3, aboard: bool) -> String:
 	if world_ref.is_point_inside_warehouse(p) or not world_ref.get_abandoned_station_containing(p).is_empty():
 		return "floor"
 	var b := world_ref.building_at(p)
-	return "floor" if b and b.covers(p) else "snow"
+	return "floor" if b and b.covers(p) and not (b is Cave and (b as Cave).depth(p) < 0.3) else "snow"
 
 var _step_state: Dictionary = {}
 
@@ -932,6 +933,9 @@ func _process_outside_walk(delta: float) -> void:
 	var fatigue_mul := 0.58 if GameState.crew_stamina < 18.0 else 1.0
 	var suit := Armor.FAST if GameState.suit_live() else 1.0
 	var speed := (5.8 if sprinting else 3.6) * suit * (0.82 if GameState.carrying_type != "" else 1.0) * fatigue_mul
+	if GameState.webbed > 0.0:
+		GameState.webbed -= delta
+		speed *= 0.38
 	if sprinting and inp.length() > 0.1:
 		GameState.crew_stamina = maxf(0.0, GameState.crew_stamina - 3.5 * (Armor.TIRING if GameState.suit_live() else 1.0) * delta)
 		if GameState.suit_live():
@@ -957,7 +961,8 @@ func _process_outside_walk(delta: float) -> void:
 		var bd := world_ref.building_at(next_pos)
 		var room := bd.room_at(next_pos) if bd and bd.covers(next_pos) else ""
 		GameState.in_hq = room != "" and bd == world_ref.hq
-		GameState.in_ruin = room != "" and bd != world_ref.hq
+		GameState.in_ruin = room != "" and bd != world_ref.hq and not (bd is Cave and (bd as Cave).depth(next_pos) < 0.35)
+		camera.far = lerpf(camera.far, 130.0 if GameState.in_cave != "" else _far, 0.1) if absf(camera.far - (130.0 if GameState.in_cave != "" else _far)) > 1.0 else camera.far
 		if room != "":
 			GameState.current_room_name = room
 		elif GameState.is_in_warehouse:
@@ -1293,7 +1298,7 @@ func _scan_outside_interactables() -> void:
 			if d < 1.9 and absf(at.y - global_position.y) < 1.6 and d < best_d:
 				best_d = d
 				best = {"kind": "ruin_loot", "loot": l, "prompt": "[E] หยิบ %s%s" % [l["label"], "" if float(l["amount"]) <= 1.0 else " (x%d)" % int(l["amount"])], "sub": bd.title + " — ขนกลับไปที่รถ หรือสั่งเพื่อนให้ช่วยขน"}
-		if bd != world_ref.hq:
+		if bd != world_ref.hq and not bd.doors.is_empty():
 			var door: Dictionary = bd.doors[0]
 			var d := p.distance_to(o + door["pos"])
 			if d < 2.6 and d < best_d:

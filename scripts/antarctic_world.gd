@@ -72,6 +72,10 @@ var warehouse_interactables: Array[Dictionary] = []
 # Buildings people can walk through (see building.gd)
 var hq: Building
 var ruins: Array[Building] = []
+var caves: Dictionary = {}          # "crystal", "city", "hive" -> Cave
+var gate_shut: float = -INF         # nobody passes this line before the gate of Omega is open
+var _cave_k: float = 0.0            # how far from daylight the player is
+var _cave_look: Array = Cave.LOOK["crystal"]
 var buildings: Array[Building] = []
 var furniture: Array[Dictionary] = []      # solid things in the stores and small stations: {r, node}
 var wall_boxes: Array[AABB] = []          # stores and small stations, for sight lines and bullets
@@ -216,6 +220,12 @@ func build_rest() -> void:
 
 	await get_tree().process_frame
 	_build_ruins()
+	for d in [["crystal", "ถ้ำคริสตัลกระซิบ"], ["city", "นครใต้น้ำแข็ง"], ["hive", "รังราชินีใยน้ำแข็ง"]]:
+		await get_tree().process_frame
+		var c := Cave.new()
+		c.setup(self, d[0], d[1])
+		caves[d[0]] = c
+		buildings.append(c)
 	done_steps += 1.0
 	world_load_progress.emit(done_steps / total_steps, false)
 
@@ -960,6 +970,11 @@ func _is_near_station(p: Vector2, radius: float) -> bool:
 	for b in ruins:
 		if b.reach.grow(radius - 4.0).has_point(p - Vector2(b.position.x, b.position.z)):
 			return true
+	for id in caves:
+		if p.distance_to(Vector2(caves[id].position.x + caves[id].side * 5.0, caves[id].position.z)) < radius + 3.0:
+			return true
+	if absf(p.y - Depths.GATE) < 9.0:
+		return true
 	return false
 
 func _build_glacial_ice_formations() -> void:
@@ -1326,6 +1341,12 @@ func building_at(p: Vector3, margin: float = 0.0) -> Building:
 			return b
 	return null
 
+func cave_at(p: Vector3) -> Cave:
+	for id in caves:
+		if caves[id].covers(p):
+			return caves[id]
+	return null
+
 func is_sheltered(p: Vector3) -> bool:
 	# Inside or right next to any building: animals stay out.
 	if absf(p.x - warehouse_center.x) < warehouse_half.x + 1.0 and absf(p.z - warehouse_center.z) < warehouse_half.y + 1.0:
@@ -1387,6 +1408,8 @@ func resolve_people(old_pos: Vector3, new_pos: Vector3, radius: float = 0.3) -> 
 	p = _clear_of_furniture(old_pos, p, radius)
 	for b in buildings:
 		p = b.resolve(old_pos, p, radius)
+	if gate_shut > -INF and (old_pos.z > gate_shut) != (p.z > gate_shut + (1.2 if old_pos.z > gate_shut else -1.2)):
+		p.z = old_pos.z
 	return p
 
 func trace(a: Vector3, b: Vector3, ground: bool = false) -> float:
@@ -1429,7 +1452,7 @@ func vehicle_blocked(p: Vector3) -> bool:
 
 func _update_buildings(delta: float) -> void:
 	var p := GameState.player_world_pos
-	var on_foot := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and GameState.phase == GameState.Phase.PLAYING
+	var on_foot := GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and GameState.phase != GameState.Phase.TITLE
 	var dark := 0.0
 	var others: Array[Vector3] = []
 	if SharedWorld.I:
@@ -1465,7 +1488,9 @@ func _update_buildings(delta: float) -> void:
 				var on: bool = i < 5 and _lamp_rank(order[i], l) < 16.0
 				var full: float = order[i].get_meta("full")
 				var e := full if on else 0.0
-				if b != hq and on:
+				if b is Cave and on:
+					e *= float(b.get_meta("dim", 1.0))
+				elif b != hq and on:
 					e *= 0.45 + 0.55 * clampf(sin(Time.get_ticks_msec() * 0.013 + i * 2.1) * 1.4 + sin(Time.get_ticks_msec() * 0.0031 + i) + 1.2, 0.0, 1.0)
 				if absf(order[i].light_energy - e) > 0.01:
 					order[i].light_energy = lerpf(order[i].light_energy, e, minf(1.0, delta * 8.0))
@@ -1475,6 +1500,11 @@ func _update_buildings(delta: float) -> void:
 			if b != hq and b.covers(p):
 				dark = 1.0 if p.y - b.global_position.y < 2.4 else 0.75
 	_dark = move_toward(_dark, dark, delta * 1.6)
+	var cave := cave_at(p) if on_foot else null
+	if cave:
+		_cave_look = Cave.LOOK[cave.id]
+	_cave_k = move_toward(_cave_k, cave.depth(p) if cave else 0.0, delta * 0.9)
+	GameState.in_cave = cave.id if cave and _cave_k > 0.25 else ""
 	_homely = move_toward(_homely, 1.0 if GameState.in_hq and on_foot else 0.0, delta * 2.0)
 
 func _lamp_rank(lamp: OmniLight3D, l: Vector3) -> float:
@@ -2428,6 +2458,22 @@ func _apply_atmosphere_visuals(_delta: float) -> void:
 	env_res.fog_sun_scatter = maxf(0.002, 0.20 * day_f * (1.0 - s))
 	env_res.volumetric_fog_density = lerpf(lerpf(0.004, 0.0006, day_f), lerpf(0.020, 0.014, day_f), s)
 	env_res.volumetric_fog_albedo = Color(0.20, 0.30, 0.45).lerp(Color(0.80, 0.86, 0.94), day_f)
+
+	if _cave_k > 0.0: # below the mountains: no sun, and the air is the colour of what glows there
+		var k := _cave_k
+		sun_light.light_energy = lerpf(sun_light.light_energy, 0.0015, k)
+		aurora_fill_light.light_energy *= 1.0 - k
+		env_res.ambient_light_color = env_res.ambient_light_color.lerp(_cave_look[4], k)
+		env_res.ambient_light_energy = lerpf(env_res.ambient_light_energy, 0.20, k)
+		env_res.fog_light_color = env_res.fog_light_color.lerp(_cave_look[3], k)
+		env_res.fog_density = lerpf(env_res.fog_density, 0.014, k)
+		env_res.fog_sun_scatter = lerpf(env_res.fog_sun_scatter, 0.002, k)
+		env_res.tonemap_exposure = lerpf(env_res.tonemap_exposure, 1.2, k)
+		env_res.volumetric_fog_density = lerpf(env_res.volumetric_fog_density, 0.004, k)
+	env_res.background_energy_multiplier = 1.0 - smoothstep(0.5, 0.95, _cave_k)
+	snow_particles.visible = _cave_k < 0.4
+	if ground_drift_particles:
+		ground_drift_particles.visible = _cave_k < 0.4
 
 	# Snowfall & Ground Drift intensify smoothly from Calm -> Snowing -> Raging Blizzard!
 	snow_pm.direction = Vector3(lerpf(-0.18, -2.5, s), -1.0, lerpf(0.08, 0.65, s)).normalized()

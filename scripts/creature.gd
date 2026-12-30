@@ -24,6 +24,15 @@ const KIND := {
 		"hits": [[Vector3(0, 1.0, -2.6), 1.15, 0.8], [Vector3(0, 1.7, 0.3), 1.3, 1.0], [Vector3(0, 2.6, 2.4), 1.0, 1.2], [Vector3(0, 1.95, 3.3), 0.48, 2.4]]},
 	"white_king": {"name": "The White King", "hp": 5200.0, "walk": 2.6, "run": 6.4, "nwalk": 2.8, "nrun": 5.4, "dmg": 42.0, "every": 2.3, "reach": 5.2, "sight": 130.0, "r": 1.4, "sfx": "king_roar", "flee": 0.0, "mutant": true, "horror": true, "base": 1.55, "hit": 0.65, "truck": [5.0, 2.0, 1.0],
 		"hits": [[Vector3(0, 1.1, 0), 0.46, 0.7], [Vector3(0, 2.8, 0), 0.62, 1.0], [Vector3(0, 3.68, 0.15), 0.28, 2.4]]},
+	# What lives in the caves, run by Dweller.
+	"weaver": {"name": "แมงมุมน้ำแข็ง Ice Weaver", "hp": 95.0, "walk": 1.8, "run": 6.4, "nwalk": 1.3, "nrun": 4.2, "dmg": 9.0, "every": 1.0, "reach": 2.1, "sight": 26.0, "r": 0.5, "sfx": "weaver_hiss", "flee": 0.0, "mutant": true, "horror": true, "cave": true, "base": 1.0, "hit": 0.38, "truck": [],
+		"hits": [[Vector3(0, 0.62, 0.35), 0.24, 1.6], [Vector3(0, 0.64, 0.05), 0.30, 1.0], [Vector3(0, 0.82, -0.70), 0.42, 1.0]]},
+	"watcher": {"name": "ผู้เฝ้ามอง The Watcher", "hp": 420.0, "walk": 3.0, "run": 7.4, "nwalk": 3.0, "nrun": 7.0, "dmg": 36.0, "every": 1.6, "reach": 2.0, "sight": 60.0, "r": 0.5, "sfx": "watcher_sting", "flee": 0.0, "mutant": true, "horror": true, "cave": true, "base": 1.0, "hit": 0.40, "truck": [],
+		"hits": [[Vector3(0, 0.55, 0), 0.42, 0.6], [Vector3(0, 1.60, 0), 0.32, 1.0], [Vector3(0, 2.62, 0.08), 0.20, 2.6]]},
+	"listener": {"name": "ผู้ฟัง The Listener", "hp": 1700.0, "walk": 1.5, "run": 8.0, "nwalk": 1.6, "nrun": 6.6, "dmg": 48.0, "every": 1.5, "reach": 3.1, "sight": 4.0, "r": 0.9, "sfx": "listener_roar", "flee": 0.0, "mutant": true, "horror": true, "cave": true, "base": 1.15, "hit": 0.52, "truck": [],
+		"hits": [[Vector3(0, 1.15, -0.8), 0.36, 0.9], [Vector3(0, 1.50, 0.15), 0.48, 1.0], [Vector3(0, 1.52, 1.12), 0.26, 2.2]]},
+	"queen": {"name": "ราชินีใยน้ำแข็ง", "hp": 3000.0, "walk": 2.4, "run": 6.6, "nwalk": 2.0, "nrun": 5.4, "dmg": 30.0, "every": 1.7, "reach": 4.4, "sight": 90.0, "r": 1.3, "sfx": "queen_scream", "flee": 0.0, "mutant": true, "horror": true, "cave": true, "base": 1.75, "hit": 0.55, "truck": [],
+		"hits": [[Vector3(0, 0.72, 0.1), 0.34, 0.8], [Vector3(0, 1.40, 0.36), 0.28, 1.2], [Vector3(0, 1.95, 0.45), 0.17, 2.4], [Vector3(0, 1.10, -1.05), 0.58, 0.9]]},
 }
 
 const Crowns = preload("res://scripts/monster_crowns.gd")
@@ -77,7 +86,7 @@ func setup(k: String, w: AntarcticWorld, source: PackedScene = null) -> void:
 			mat = _hide
 		mi.set_surface_override_material(i, mat)
 	mi.visibility_range_end = 190.0 if not k in ["leviathan", "white_king"] else 420.0
-	if info["mutant"]:
+	if info["mutant"] and not info.has("cave"):
 		_crown = Crowns.attach(scene, k)
 		set_form(0)
 	ap = scene.find_children("*", "AnimationPlayer", true, false)[0]
@@ -112,7 +121,7 @@ static func _material(k: String, part: String) -> StandardMaterial3D:
 		if k == "mammoth":
 			m.albedo_color = Color(1.9, 1.75, 1.6)
 		elif KIND[k].has("horror"):
-			m.albedo_color = {"stalker": Color(0.84, 0.86, 0.92), "wraith": Color(0.50, 0.58, 0.68), "burrower": Color(0.56, 0.56, 0.60), "hollow_bear": Color(0.80, 0.82, 0.88), "leviathan": Color(0.60, 0.68, 0.78), "white_king": Color(0.62, 0.70, 0.80)}[k]
+			m.albedo_color = {"stalker": Color(0.84, 0.86, 0.92), "wraith": Color(0.50, 0.58, 0.68), "burrower": Color(0.56, 0.56, 0.60), "hollow_bear": Color(0.80, 0.82, 0.88), "leviathan": Color(0.60, 0.68, 0.78), "white_king": Color(0.62, 0.70, 0.80), "weaver": Color(0.95, 1.0, 1.08), "queen": Color(1.0, 1.0, 1.06), "watcher": Color(0.85, 0.88, 0.95), "listener": Color(0.86, 0.80, 0.82)}[k]
 			m.roughness = 0.52
 			m.normal_scale = 1.28
 			m.rim_enabled = true
@@ -283,6 +292,9 @@ func despawn() -> void:
 	process_mode = Node.PROCESS_MODE_DISABLED
 
 func ray_hit(from: Vector3, dir: Vector3, far: float) -> Vector2:
+	return _ray(from, dir, far)
+
+func _ray(from: Vector3, dir: Vector3, far: float) -> Vector2:
 	# x: distance or -1, y: damage multiplier
 	if (global_position - from).length() > far + 4.0:
 		return Vector2(-1, 1)
@@ -305,6 +317,9 @@ func centre() -> Vector3:
 	return global_position + global_basis * (info["hits"][1][0] as Vector3)
 
 func take_hit(amount: float, from: Node) -> void:
+	_hurt_plain(amount, from)
+
+func _hurt_plain(amount: float, from: Node) -> void:
 	if not alive:
 		return
 	if remote:
@@ -374,6 +389,7 @@ const VOICE := {
 	"zombie_bear": [["mutant_click", "mutant_growl"], ["mutant_growl", "mutant_scream"]], "zombie_seal": [["mutant_click", "seal_moan"], ["seal_moan", "mutant_growl"]],
 	"stalker": [["stalk_click"], ["stalk_click", "stalk_shriek"]], "wraith": [["wraith_wail"], ["wraith_hiss", "wraith_wail"]], "burrower": [["burrow_rumble"], ["burrow_screech", "burrow_rumble"]],
 	"hollow_bear": [["bear_growl"], ["hollow_roar", "bear_growl"]], "leviathan": [["levi_song"], ["levi_roar", "levi_song"]], "white_king": [["king_voice"], ["king_roar", "king_voice"]],
+	"weaver": [["weaver_chitter"], ["weaver_chitter", "weaver_hiss"]], "watcher": [["watcher_scrape"], ["watcher_scrape"]], "listener": [["listener_click", "listener_breath"], ["listener_roar", "listener_breath"]], "queen": [["queen_song"], ["queen_scream", "weaver_hiss"]],
 }
 var _voice_in: float = 4.0
 var _stride: float = 0.0
@@ -387,9 +403,9 @@ func _sounds(delta: float, moved: float) -> void:
 	_stride += moved
 	if _stride > (1.9 if kind in ["mammoth", "white_king", "hollow_bear"] else 1.1):
 		_stride = 0.0
-		if kind in ["wraith", "burrower", "leviathan"]:
+		if kind in ["wraith", "burrower", "leviathan", "weaver", "watcher"]:
 			return
-		if kind in ["mammoth", "white_king", "hollow_bear"]:
+		if kind in ["mammoth", "white_king", "hollow_bear", "listener", "queen"]:
 			AudioManager.play_at("step_giant", global_position, -3.0, 45.0)
 		elif kind != "zombie_seal":
 			AudioManager.play_at("step_floor%d" % (randi() % 3) if home or not home_station.is_empty() else "step_snow%d" % (randi() % 4), global_position, -7.0, 24.0, 0.68)
@@ -561,6 +577,9 @@ func _wander_goal() -> Vector3:
 	return g
 
 func _step(to: Vector3, delta: float) -> void:
+	_step_plain(to, delta)
+
+func _step_plain(to: Vector3, delta: float) -> void:
 	var next := to
 	if home and (home.near(global_position, 1.0) or home.near(to, 1.0)):
 		_path_in -= delta
@@ -598,6 +617,9 @@ func _face(p: Vector3, amount: float) -> void:
 	rotation = Vector3(0, yaw, 0)
 
 func _strike(delta: float) -> void:
+	_strike_plain(delta)
+
+func _strike_plain(delta: float) -> void:
 	_speed = 0.0
 	_next_hit -= delta
 	if _hit_at < 0.0:
@@ -622,8 +644,10 @@ func _strike(delta: float) -> void:
 	if not is_instance_valid(target):
 		return
 	var tp := _target_pos()
-	if Vector2(tp.x - global_position.x, tp.z - global_position.z).length() < float(info["reach"]) + 0.7 and absf(tp.y - global_position.y) < 2.0:
+	if Vector2(tp.x - global_position.x, tp.z - global_position.z).length() < float(info["reach"]) + 0.7 and absf(tp.y - global_position.y) < 2.4:
 		var dmg: float = float(info["dmg"]) * randf_range(0.8, 1.2)
+		if info.has("cave") and target is CrewMember: # companions cannot be expected to know the rules down there
+			dmg *= 0.45
 		if target is PlayerController:
 			GameState.hurt(dmg, info["name"])
 		elif target.has_method("hurt"):

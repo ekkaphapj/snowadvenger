@@ -576,6 +576,29 @@ func stand_at(p: Vector3, y: float) -> void:
 	rotation = Vector3(0, yaw, 0)
 	_path.clear()
 
+## Straight into the truck, as somebody who was already with the team. t: [id, health, hunger, stamina, weapon, trust]
+func come_aboard(t: Array) -> void:
+	leave_spot()
+	recruited = true
+	passenger = false
+	hideout = Vector3(INF, 0, 0)
+	order = "follow"
+	escort = STAYS
+	task = ""
+	health = maxf(40.0, float(t[1]))
+	hunger = maxf(40.0, float(t[2]))
+	stamina = maxf(40.0, float(t[3]))
+	warmth = 90.0
+	weapon = t[4]
+	trust = float(t[5])
+	aboard = true
+	if get_parent() != cruiser.visual_root:
+		reparent(cruiser.visual_root, false)
+	lp = cruiser.get_interior_entry_local_pos()
+	position = lp
+	_path.clear()
+	_stow_gun()
+
 func board(delta: float) -> void:
 	if aboard:
 		return

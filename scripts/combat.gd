@@ -65,6 +65,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_quake(delta)
 	_move_spikes(delta)
+	_move_webs(delta)
 	for f in _fx:
 		if f["left"] <= 0.0:
 			continue
@@ -214,6 +215,12 @@ func fire(id: String, eye: Vector3, dir: Vector3, muzzle: Vector3, shooter: Node
 			target = null
 			best = egg.x
 			Missions.I.part_done("nest", int(egg.y))
+		var knot := Depths.I.node_on_ray(eye, d, best) if Depths.I else Vector2(best, -1)
+		if knot.y >= 0.0:
+			target = null
+			best = knot.x
+			hit_any = true
+			Depths.I.hit_node(int(knot.y), float(w["dmg"]))
 		var end := eye + d * best
 		if target:
 			hit_any = true
@@ -275,6 +282,8 @@ func explode(at: Vector3, r: float, dmg: float, shooter: Node, struck: Creature 
 	explosion(at, r)
 	if Missions.I:
 		Missions.I.eggs_near(at, r)
+	if Depths.I:
+		Depths.I.nodes_near(at, r, dmg)
 	for c in wildlife.alive():
 		if c == struck:
 			continue
@@ -340,9 +349,9 @@ func _make_spikes() -> void:
 		_spikes.append({"node": n, "ring": r, "ice": s, "t": -1.0, "done": true})
 
 ## A ring shows where they will come up; a moment later they do.
-func raise_spikes(spots: Array, tell: bool) -> void:
+func raise_spikes(spots: Array, tell: bool, fall: bool = false) -> void:
 	if tell:
-		NetworkManager.tell({"e": "spikes", "p": spots.map(func(p): return [snappedf(p.x, 0.1), snappedf(p.z, 0.1)])})
+		NetworkManager.tell({"e": "spikes", "p": spots.map(func(p): return [snappedf(p.x, 0.1), snappedf(p.z, 0.1), snappedf(p.y, 0.1)]), "d": 1 if fall else 0})
 	if _spikes.is_empty():
 		_make_spikes()
 	for p in spots:
@@ -351,7 +360,8 @@ func raise_spikes(spots: Array, tell: bool) -> void:
 			if s["t"] < 0.0:
 				best = s
 				break
-		var at := Vector3(p.x, world.get_terrain_height(p.x, p.z), p.z)
+		var at := Vector3(p.x, world.get_floor_height_for_player(p + Vector3(0, 0.4, 0)) if fall else world.get_terrain_height(p.x, p.z), p.z)
+		best["fall"] = fall
 		best["t"] = 0.0
 		best["done"] = false
 		best["node"].global_position = at
@@ -366,8 +376,14 @@ func _move_spikes(delta: float) -> void:
 		s["t"] += delta
 		var t: float = s["t"]
 		var n: Node3D = s["node"]
-		if t < 1.25:
-			s["ring"].scale = Vector3.ONE * lerpf(0.25, 1.0, t / 1.25)
+		var late: float = 1.25 if not s.get("fall", false) else 1.0
+		if t < late:
+			s["ring"].scale = Vector3.ONE * lerpf(0.25, 1.0 if not s.get("fall", false) else 0.7, t / late)
+			if s.get("fall", false) and t > 0.62: # a piece of the roof on its way down
+				s["ice"].visible = true
+				s["ice"].rotation.x = PI
+				s["ice"].scale = Vector3(1.7, 3.0, 1.7)
+				s["ice"].position.y = 3.0 + 11.0 * (1.0 - (t - 0.62) / 0.38)
 			continue
 		if not s["done"]:
 			s["done"] = true
@@ -376,22 +392,84 @@ func _move_spikes(delta: float) -> void:
 			AudioManager.play_at("ice_spikes", n.global_position, 2.0, 90.0)
 			burst_snow(n.global_position, 1.6)
 			shake(n.global_position, 0.4)
-			_spiked(n.global_position)
+			_spiked(n.global_position, s.get("fall", false))
+		if s.get("fall", false):
+			s["ice"].visible = false
+			if t > 1.5:
+				s["ice"].rotation.x = 0.0
+				s["ice"].position.y = 0.0
+				s["t"] = -1.0
+				n.visible = false
+			continue
 		var up := minf(1.0, (t - 1.25) * 9.0) * clampf((4.6 - t) * 1.4, 0.0, 1.0)
 		s["ice"].scale = Vector3(4.6, 5.2 * maxf(0.02, up), 4.6)
 		if t > 4.7:
 			s["t"] = -1.0
 			n.visible = false
 
-func _spiked(at: Vector3) -> void:
+## Pieces of the roof come down on these places.
+func icefall(spots: Array, tell: bool) -> void:
+	raise_spikes(spots, tell, true)
+
+# ------------------------------------------------------------------ the queen's web
+var _webs: Array[Dictionary] = []
+
+func web(from: Vector3, to: Vector3, tell: bool) -> void:
+	if tell:
+		NetworkManager.tell({"e": "web", "m": [snappedf(from.x, 0.1), snappedf(from.y, 0.1), snappedf(from.z, 0.1)], "p": [snappedf(to.x, 0.1), snappedf(to.y, 0.1), snappedf(to.z, 0.1)]})
+	var n: MeshInstance3D
+	for w in _webs:
+		if w["t"] < 0.0:
+			n = w["node"]
+			_webs.erase(w)
+			break
+	if n == null:
+		n = MeshInstance3D.new()
+		var s := SphereMesh.new()
+		s.radius = 0.32
+		s.height = 0.64
+		s.radial_segments = 10
+		s.rings = 5
+		n.mesh = s
+		n.material_override = FarSites._mat("bone")
+		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(n)
+	n.visible = true
+	n.global_position = from
+	AudioManager.play_at("weaver_hiss", from, 2.0, 60.0, 0.7)
+	_webs.append({"node": n, "from": from, "to": to, "t": 0.0, "for": maxf(0.35, from.distance_to(to) / 17.0)})
+
+func _move_webs(delta: float) -> void:
+	for w in _webs:
+		if w["t"] < 0.0:
+			continue
+		w["t"] += delta / float(w["for"])
+		var n: Node3D = w["node"]
+		var t: float = minf(1.0, w["t"])
+		n.global_position = (w["from"] as Vector3).lerp(w["to"], t) + Vector3(0, sin(t * PI) * 1.2, 0)
+		if w["t"] < 1.0:
+			continue
+		w["t"] = -1.0
+		n.visible = false
+		var at: Vector3 = w["to"]
+		AudioManager.play_at("web_snap", at, 0.0, 40.0)
+		burst_snow(at, 0.8, true)
+		if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and player.global_position.distance_to(at) < 1.9:
+			GameState.webbed = 3.0
+			GameState.hurt(6.0, "ราชินีใยน้ำแข็ง")
+			GameState.notify("ติดใย! ขยับช้าลงชั่วครู่", "danger")
+
+func _spiked(at: Vector3, fall: bool = false) -> void:
 	# Every game looks after its own player, its own companions, and the truck if it answers for it.
 	var flat := func(p: Vector3) -> float: return Vector2(p.x - at.x, p.z - at.z).length()
-	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and flat.call(player.global_position) < 3.1:
-		GameState.hurt(27.0, "The White King")
+	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE and flat.call(player.global_position) < (3.1 if not fall else 2.1) and absf(player.global_position.y - at.y) < 5.0:
+		GameState.hurt(27.0 if not fall else 17.0, "The White King" if not fall else "น้ำแข็งที่หล่นจากเพดาน")
 	for m in crew.members:
-		if m.alive and not m.aboard and not m.puppet and m.hideout.x == INF and flat.call(m.global_position) < 3.1:
-			var k := wildlife.pool.filter(func(c): return c.kind == "white_king")
-			m.hurt(22.0, k[0])
+		if m.alive and not m.aboard and not m.puppet and m.hideout.x == INF and flat.call(m.global_position) < (3.1 if not fall else 2.1) and absf(m.global_position.y - at.y) < 5.0:
+			var k := wildlife.pool.filter(func(c): return c.kind == ("white_king" if not fall else "queen"))
+			m.hurt(22.0 if not fall else 9.0, k[0])
+	if fall:
+		return
 	if flat.call(cruiser.hull_point(at)) < 2.4:
 		GameState.wear_vehicle(0.0, 3.4, 1.2, 1.6)
 		AudioManager.play_sfx("impact", -4.0)

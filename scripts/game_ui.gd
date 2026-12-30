@@ -255,6 +255,8 @@ func _build_title_screen() -> void:
 	card.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.17, 0.86), Color(0.88, 0.68, 0.22, 0.80), 14, 26))
 	card.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_title_card = card
+	card.resized.connect(func(): _fit_card.call_deferred(card, card, true))
+	_title_panel.resized.connect(func(): _fit_card.call_deferred(card, card, true))
 	var touch := GameState.mobile_controls_enabled
 	if touch:
 		card.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -401,6 +403,18 @@ func _build_title_screen() -> void:
 	)
 	_play_menu_box.add_child(_btn_start)
 
+	_btn_continue = _make_button("เล่นต่อ", Color(0.14, 0.52, 0.36), 22 if touch else 17)
+	_btn_continue.visible = false
+	_btn_continue.clip_text = true
+	_btn_continue.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		_btn_continue.disabled = true
+		crew_ui.crew.get_parent().continue_journey())
+	_play_menu_box.add_child(_btn_continue)
+	_play_menu_box.move_child(_btn_continue, _btn_start.get_index())
+	if touch:
+		_btn_continue.custom_minimum_size.y = 66.0
+
 	_btn_coop = _make_button(COOP_TEXT, Color(0.12, 0.44, 0.56), 22 if touch else 17)
 	if touch:
 		_btn_start.custom_minimum_size.y = 74.0
@@ -416,6 +430,22 @@ func _build_title_screen() -> void:
 	_coop_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_coop_status_lbl.visible = false
 	_play_menu_box.add_child(_coop_status_lbl)
+
+var _btn_continue: Button
+var _btn_reload: Button
+
+## Shown when there is a journey to go on with.
+func _offer_saved() -> void:
+	if _btn_continue == null or not world_ready:
+		return
+	var d := SaveGame.read()
+	_btn_continue.visible = not d.is_empty()
+	_btn_continue.disabled = false
+	if _btn_reload:
+		_btn_reload.visible = not d.is_empty() and GameState.phase == GameState.Phase.GAME_OVER and not NetworkManager.is_multiplayer
+		_btn_reload.disabled = false
+	if not d.is_empty():
+		_btn_continue.text = "  " + SaveGame.words(d) + "  "
 
 var _truck_btns: Dictionary = {}
 var _lbl_truck: Label
@@ -477,6 +507,7 @@ func _on_auth_succeeded(user: Dictionary) -> void:
 	_login_box.visible = false
 	_play_menu_box.visible = true
 	_title_card.visible = true
+	_offer_saved()
 	if _js_ui: _js_ui.hide()
 	if NetworkManager.just_registered and not NetworkManager.look_chosen: # only once, straight after signing up
 		if world_ready: look_editor.open()
@@ -528,6 +559,7 @@ func set_world_load_progress(pct: float, is_ready: bool) -> void:
 	if is_ready:
 		_btn_start.disabled = false
 		_btn_start.text = START_TEXT
+		_offer_saved()
 		if _btn_coop:
 			_btn_coop.disabled = false
 	else:
@@ -879,7 +911,7 @@ func _ask_new_game() -> void:
 	])
 
 func _ask_exit() -> void:
-	GameState.panel_requested.emit("ออกจากเกม?", "เพื่อนยังเล่นต่อได้ และคุณกลับเข้ามาใหม่ได้ทุกเมื่อ" if NetworkManager.is_multiplayer else "กลับไปหน้าแรก การเดินทางรอบนี้จะไม่ถูกเก็บไว้", [
+	GameState.panel_requested.emit("ออกจากเกม?", "เพื่อนยังเล่นต่อได้ และคุณกลับเข้ามาใหม่ได้ทุกเมื่อ" if NetworkManager.is_multiplayer else "กลับไปหน้าแรก เกมบันทึกให้แล้ว กลับมาเล่นต่อได้", [
 		["ออกไปหน้าแรก", func(): GameState.exit_requested.emit()],
 		["เล่นต่อ", func(): pass],
 	])
@@ -979,6 +1011,13 @@ func _apply_mobile_layout() -> void:
 		_place(_avalanche_banner, Vector2(0.5, 0.0), Rect2(-240, 112, 480, 48))
 		_place(_coop_hud_panel, Vector2.ZERO, Rect2(16, 60, 275, 0))
 
+## Keeps a whole card on a low screen, such as a phone held sideways.
+func _fit_card(card: Control, what: Control, at_bottom: bool) -> void:
+	var room := get_viewport().get_visible_rect().size.y - 16.0
+	var k := clampf(room / maxf(card.size.y, 1.0), 0.6, 1.0)
+	what.pivot_offset = Vector2(0, what.size.y) if at_bottom else Vector2(what.size.x * 0.5, 0.0 if k < 1.0 else what.size.y * 0.5)
+	what.scale = Vector2.ONE * k
+
 func _build_end_screen() -> void:
 	_end_panel = Control.new()
 	_end_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -993,6 +1032,8 @@ func _build_end_screen() -> void:
 	card.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.10, 0.18, 0.92), Color(0.95, 0.78, 0.30, 0.8), 16, 28))
 	card.custom_minimum_size = Vector2(620, 380)
 	center.add_child(card)
+	card.resized.connect(func(): _fit_card.call_deferred(card, center, false))
+	center.resized.connect(func(): _fit_card.call_deferred(card, center, false))
 
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 14)
@@ -1025,6 +1066,15 @@ func _build_end_screen() -> void:
 	vb.add_child(_end_title)
 	vb.add_child(_end_reason)
 	vb.add_child(_end_stats)
+	_btn_reload = _make_button("  กลับไปจุดที่บันทึกล่าสุด  ", Color(0.14, 0.52, 0.36), 22 if GameState.mobile_controls_enabled else 18)
+	if GameState.mobile_controls_enabled:
+		_btn_reload.custom_minimum_size.y = 76.0
+	_btn_reload.visible = false
+	_btn_reload.pressed.connect(func():
+		AudioManager.play_sfx("click")
+		_btn_reload.disabled = true
+		crew_ui.crew.get_parent().continue_journey())
+	vb.add_child(_btn_reload)
 	vb.add_child(btn_retry)
 	vb.add_child(_btn_other)
 
@@ -1033,6 +1083,10 @@ func _on_phase_changed(new_phase: int) -> void:
 	_hud_root.visible = (new_phase == GameState.Phase.PLAYING)
 	_end_panel.visible = (new_phase == GameState.Phase.GAME_OVER or new_phase == GameState.Phase.VICTORY)
 	_refresh_coop_hud()
+	if new_phase == GameState.Phase.VICTORY:
+		SaveGame.clear()
+	if new_phase != GameState.Phase.PLAYING:
+		_offer_saved()
 
 	if new_phase == GameState.Phase.VICTORY:
 		_end_title.text = "ถึงศูนย์วิจัย STATION OMEGA สำเร็จ!"

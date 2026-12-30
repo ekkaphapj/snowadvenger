@@ -44,6 +44,13 @@ func _load_rest_loops() -> void:
 	if _engine_player == null:
 		_engine_player = _make_loop_player("res://assets/audio/engine_loop.wav", -60.0)
 
+	if _cave_player == null:
+		_cave_player = _make_loop_player("res://assets/audio/cave_loop.wav", -60.0)
+		_fall_player = _make_loop_player("res://assets/audio/cave_fall.wav", -60.0)
+
+var _cave_player: AudioStreamPlayer
+var _fall_player: AudioStreamPlayer
+
 func _rest_sfx_map() -> Dictionary:
 	var sfx_map := {
 		"avalanche": "res://assets/audio/avalanche_rumble.wav",
@@ -69,7 +76,8 @@ func _rest_sfx_map() -> Dictionary:
 			"gun_pistol0", "gun_pistol1", "gun_pistol2", "gun_shotgun0", "gun_shotgun1", "gun_shotgun2", "gun_rifle0", "gun_rifle1", "gun_rifle2", "gun_carbine0", "gun_carbine1", "gun_carbine2",
 			"mag_out", "mag_in", "bolt_home", "pistol_out", "pistol_in", "slide_home", "shell_in", "shell_in2", "pump", "bolt", "draw", "draw_small", "knife_swing", "knife_swing2", "knife_hit",
 			"stalk_click", "stalk_shriek", "wraith_wail", "wraith_hiss", "burrow_rumble", "burrow_screech", "hollow_roar", "levi_song", "levi_roar", "king_roar", "king_voice", "ice_crack", "ice_spikes",
-			"gun_mg0", "gun_mg1", "gun_mg2", "gun_cannon0", "blast", "shell_load", "gun_fifty0", "gun_fifty1", "gun_launcher0", "gun_launcher1", "gun_lmg0", "gun_lmg1"]:
+			"gun_mg0", "gun_mg1", "gun_mg2", "gun_cannon0", "blast", "shell_load", "gun_fifty0", "gun_fifty1", "gun_launcher0", "gun_launcher1", "gun_lmg0", "gun_lmg1",
+			"weaver_chitter", "weaver_hiss", "queen_scream", "queen_song", "watcher_scrape", "watcher_sting", "listener_click", "listener_roar", "listener_breath", "crystal0", "crystal_wrong", "ice_heart", "gate_open", "web_snap"]:
 		sfx_map[n] = "res://assets/audio/%s.wav" % n
 	return sfx_map
 
@@ -101,6 +109,7 @@ func _play_music(delta: float) -> void:
 	if GameState.phase == GameState.Phase.PLAYING:
 		if _tense > 0.35: want = "hunt"
 		elif GameState.in_hq: want = "home"
+		elif GameState.in_cave != "": want = "" # only the cave itself
 	for n in _music:
 		var p: AudioStreamPlayer = _music[n]
 		var on: bool = n == want and GameState.music_on
@@ -182,6 +191,10 @@ func _process(delta: float) -> void:
 		return
 	_play_music(delta)
 	_night_sounds(delta)
+	if _cave_player:
+		var deep := GameState.phase == GameState.Phase.PLAYING and GameState.in_cave != ""
+		_cave_player.volume_db = move_toward(_cave_player.volume_db, -7.0 if deep else -60.0, delta * (30.0 if deep else 22.0))
+		_fall_player.volume_db = move_toward(_fall_player.volume_db, -4.0 if deep and Depths.I and Depths.I._fall > 0.0 else -60.0, delta * 40.0)
 	_blizzard_player.volume_db = lerpf(_blizzard_player.volume_db, target_bliz_db, delta * 2.5)
 
 	# Diesel engine sound

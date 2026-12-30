@@ -143,6 +143,7 @@ func _load_rest() -> void:
 	missions.player = player
 	missions.wildlife = wildlife
 	missions.crew = crew
+	missions.main = self
 	add_child(missions)
 	missions.build()
 	ui.set_world_load_progress(0.96, false)
@@ -239,6 +240,9 @@ func _warm_up_rest() -> void:
 		[hq + Vector3(9, 2, 0), hq + Vector3(0, 1.4, 0), false, world.hq],
 		[hq + Vector3(1.6, 2.2, -2.6), hq + Vector3(5, 1, -8), false, world.hq],
 		[hq + Vector3(6, 5.6, 2.4), hq + Vector3(6, 4.6, 9), false, world.hq],
+		[world.caves["crystal"].poi["song0"] + Vector3(0, 3, 2), world.caves["crystal"].poi["song2"], false, world.caves["crystal"]],
+		[world.caves["city"].poi["fire0"] + Vector3(0, 3, -6), world.caves["city"].poi["fire0"] + Vector3(0, 1, 0), false, world.caves["city"]],
+		[world.caves["hive"].poi["heart"] + Vector3(-9, 4, -4), world.caves["hive"].poi["queen"] + Vector3(0, 4, 0), false, world.caves["hive"]],
 		cruiser.plan["warm"][0] + [true],
 		cruiser.plan["warm"][1] + [true],
 		cruiser.plan["warm"][2] + [true],
@@ -264,7 +268,7 @@ func _warm_up_rest() -> void:
 			samples.global_position = v[0] + (v[1] - v[0]).normalized() * 6.0
 		cruiser.warm_up_interior = v[2]
 		world.warm_up_building = v[3] if v.size() > 3 else null
-		cast.visible = i in [0, 2, 16]
+		cast.visible = i in [0, 2, 19]
 		if cast.visible:
 			cast.global_position = v[0] + (v[1] - v[0]).normalized() * 9.0 - Vector3(0, 1.4, 0)
 		await get_tree().process_frame
@@ -293,7 +297,7 @@ func _reset_entities_to_alpha() -> void:
 func _on_phase_changed(new_phase: int) -> void:
 	if new_phase == GameState.Phase.PLAYING:
 		governor.settle(4.0)
-	if new_phase == GameState.Phase.PLAYING and GameState.distance_traveled < 1.0 and not NetworkManager.is_multiplayer:
+	if new_phase == GameState.Phase.PLAYING and GameState.distance_traveled < 1.0 and not NetworkManager.is_multiplayer and not _loading:
 		world.reset_world()
 		_reset_entities_to_alpha()
 		GameState.woke_up.emit("ตื่นนอนที่ศูนย์วิจัย Alpha")
@@ -312,6 +316,28 @@ func _use_vehicle(k: String) -> void:
 	await cruiser.set_vehicle(k)
 	ui.set_vehicle_busy(false)
 
+## The saved journey, from the title or after it went wrong.
+func continue_journey() -> void:
+	var d := SaveGame.read()
+	if d.is_empty():
+		return
+	NetworkManager.leave_room()
+	GameState.choose_vehicle(str(d["truck"]), false)
+	await _use_vehicle(GameState.vehicle)
+	missions.next_draw = int((d["story"] as Dictionary).get("draw", 0))
+	_loading = true
+	GameState.set_phase(GameState.Phase.TITLE)
+	GameState.start_new_expedition()
+	_loading = false
+	missions.next_draw = int((d["story"] as Dictionary).get("draw", 0))
+	world.reset_world()
+	_reset_entities_to_alpha()
+	SaveGame.apply(d, self)
+	if not GameState.mobile_controls_enabled:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+var _loading: bool = false
+
 func _on_restart() -> void:
 	if NetworkManager.is_multiplayer: # the whole team starts over together
 		NetworkManager.ask_restart(GameState.vehicle)
@@ -323,6 +349,7 @@ func _on_restart() -> void:
 	GameState.woke_up.emit("ตื่นนอนที่ศูนย์วิจัย Alpha")
 
 func _on_exit() -> void:
+	SaveGame.write(self)
 	NetworkManager.save_user_progress(GameState.distance_traveled, false)
 	NetworkManager.leave_room()
 	GameState.start_new_expedition() # everything back to how it was before the journey

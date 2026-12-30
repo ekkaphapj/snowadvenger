@@ -232,6 +232,8 @@ func places() -> Array:
 		return _places
 	var w: AntarcticWorld = cruiser.world_ref
 	for b in w.buildings:
+		if b is Cave:
+			continue
 		var ys: Array = []
 		for r in b.rooms:
 			if not ys.any(func(y): return absf(y - float(r["y"])) < 0.5):

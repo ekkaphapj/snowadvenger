@@ -72,7 +72,7 @@ func reset() -> void:
 func hide_survivors() -> void:
 	# Two of the lost are still alive somewhere along the road: one in a small station, one in a laboratory.
 	var rng := RandomNumberGenerator.new()
-	rng.randomize()
+	rng.seed = Missions.I.draw + 17
 	if NetworkManager.is_multiplayer: # everybody in the room looks for the same people in the same places
 		rng.seed = hash(NetworkManager.room_code + "lost")
 	var lost := members.filter(func(m): return m.data.has("look"))

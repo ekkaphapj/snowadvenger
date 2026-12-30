@@ -2,7 +2,7 @@ extends Node3D
 class_name Wildlife
 ## Decides which animals are about. A fixed pool is reused, so nothing is loaded in the middle of play.
 
-const POOL := {"polar_bear": 3, "mammoth": 3, "zombie_bear": 3, "zombie_seal": 3, "stalker": 4, "wraith": 2, "burrower": 2, "hollow_bear": 2, "leviathan": 1, "white_king": 1}
+const POOL := {"polar_bear": 3, "mammoth": 3, "zombie_bear": 3, "zombie_seal": 3, "stalker": 4, "wraith": 2, "burrower": 2, "hollow_bear": 2, "leviathan": 1, "white_king": 1, "weaver": 5, "watcher": 4, "listener": 1, "queen": 1}
 # Where each horror begins to roam (metres from the centre), how often it is chosen, and when it comes out:
 # "storm" only in a blizzard, "night" only in the dark, "dark" in either, "" at any hour.
 const ROAM := {"stalker": [500.0, 1.2, "dark"], "wraith": [900.0, 1.6, "storm"], "burrower": [1230.0, 0.9, ""], "hollow_bear": [1450.0, 1.5, "night"]}
@@ -37,7 +37,7 @@ func build() -> void:
 	for k in POOL:
 		var source: PackedScene = load("res://assets/life/%s.glb" % k)
 		for i in range(POOL[k]):
-			var c: Creature = Horror.new() if Creature.KIND[k].has("horror") else Creature.new()
+			var c: Creature = Dweller.new() if Creature.KIND[k].has("cave") else (Horror.new() if Creature.KIND[k].has("horror") else Creature.new())
 			c.name = "%s_%d" % [k, i]
 			add_child(c)
 			c.setup(k, world, source)
@@ -134,6 +134,12 @@ func add(kind: String, at: Vector3, facing: float) -> Creature:
 	if following():
 		return null
 	var c := _free(kind)
+	if c == null: # the snow has already covered the oldest of the dead
+		for q in pool:
+			if q.kind == kind and not q.alive and q._state_time > 1.5 and (c == null or q._state_time > c._state_time):
+				c = q
+		if c:
+			c.despawn()
 	if c:
 		c.spawn(at, facing)
 	return c
@@ -150,12 +156,14 @@ func _process(delta: float) -> void:
 		if c.visible and not c.keep and (not c.info["mutant"] or (c.home == null and c.home_station.is_empty())) and _away(c.global_position, all) > 175.0:
 			c.despawn()
 	_wake_lairs(all)
-	_check_in -= delta
-	if _check_in <= 0.0:
-		_check_in = randf_range(9.0, 17.0)
-		_maybe_spawn(all.pick_random())
+	var outside := all.filter(func(p): return world.cave_at(p) == null) # nothing new gathers over people below the ground
+	if not outside.is_empty():
+		_check_in -= delta
+		if _check_in <= 0.0:
+			_check_in = randf_range(9.0, 17.0)
+			_maybe_spawn(outside.pick_random())
+		_send_horrors(delta, outside)
 	_watch_cruiser(delta)
-	_send_horrors(delta, all)
 	_hunted(focus)
 
 func _away(p: Vector3, all: Array[Vector3]) -> float:
@@ -251,7 +259,7 @@ func _send_horrors(delta: float, all: Array[Vector3]) -> void:
 	if _horror_in > 0.0:
 		return
 	_horror_in = lerpf(80.0, 42.0, deep) * randf_range(0.8, 1.25)
-	var about := pool.filter(func(c): return c.visible and c.alive and c is Horror and not c.keep).size()
+	var about := pool.filter(func(c): return c.visible and c.alive and c is Horror and not c.keep and not c.info.has("cave")).size()
 	if about >= 1 + int(deep * 2.4) + (1 if all.size() > 2 else 0) or gs.crew_health < 25.0 or world.is_sheltered(focus) and randf() < 0.5:
 		return
 	var kinds: Array = []
@@ -273,6 +281,15 @@ func _send_horrors(delta: float, all: Array[Vector3]) -> void:
 					list.append("stalker")
 			summon(list, focus, 62.0 if k[0] != "burrower" else 46.0)
 			return
+
+## Somebody ran, or something rang: how far away it can be heard.
+func noise(at: Vector3, loud: float) -> void:
+	if following():
+		NetworkManager.tell({"e": "noise", "p": [snappedf(at.x, 0.1), snappedf(at.y, 0.1), snappedf(at.z, 0.1)], "r": loud})
+		return
+	for c in pool:
+		if c.kind == "listener" and c.alive:
+			(c as Dweller).hear(at, loud)
 
 ## Puts horrors around a place and lets them know.
 func summon(kinds: Array, around: Vector3, far: float) -> Array[Creature]:

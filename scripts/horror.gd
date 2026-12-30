@@ -10,8 +10,8 @@ class_name Horror
 ##   white_king   commands the storm, raises spikes of ice and calls stalkers
 
 const RISE := {"burrower": 4.4, "leviathan": 6.4} # how deep it goes
-const REST := {"stalker": 3.5, "wraith": 2.2, "burrower": 2.6, "hollow_bear": 6.0, "leviathan": 5.0, "white_king": 3.0}
-const BOUT := {"stalker": 3, "wraith": 2, "burrower": 3, "hollow_bear": 5, "leviathan": 3, "white_king": 6} # blows before it draws back
+const REST := {"stalker": 3.5, "wraith": 2.2, "burrower": 2.6, "hollow_bear": 6.0, "leviathan": 5.0, "white_king": 3.0, "weaver": 1.3, "watcher": 2.6, "listener": 3.0, "queen": 2.2}
+const BOUT := {"stalker": 3, "wraith": 2, "burrower": 3, "hollow_bear": 5, "leviathan": 3, "white_king": 6, "weaver": 2, "watcher": 1, "listener": 4, "queen": 3} # blows before it draws back
 
 var veil: float = 0.0          # 1: under the snow, or lost in the mist
 var lake: Dictionary = {}      # where the leviathan lives
@@ -102,11 +102,19 @@ func wake() -> void:
 	_think_in = 0.0
 
 func provoke(who: Node) -> void:
+	if sealed():
+		return
 	wake()
 	if who:
 		target = who
 
+## The king cannot be woken, or hurt, before the hearts are in their places.
+func sealed() -> bool:
+	return kind == "white_king" and Depths.I != null and not Depths.I.gate_ready()
+
 func alert(at: Vector3) -> void:
+	if sealed():
+		return
 	if alive and global_position.distance_to(at) < 70.0:
 		_anger = maxf(_anger, 25.0)
 		if asleep and global_position.distance_to(at) < 45.0:
@@ -252,6 +260,8 @@ func _think() -> void:
 			bd = d
 			best = p["who"]
 	var truck := _wants_truck()
+	if asleep and sealed():
+		return
 	if asleep:
 		if (bd < 55.0 or truck and _truck_far() < 60.0) and (kind != "leviathan" or GameState.is_night_time() or GameState.storm_intensity > 0.42):
 			wake()
@@ -296,6 +306,10 @@ func _shot_from_truck() -> void:
 
 func take_hit(amount: float, from: Node) -> void:
 	if hidden_away():
+		return
+	if sealed():
+		if from is PlayerController and _puff_in <= 0.0:
+			GameState.notify("น้ำแข็งผนึกราชาไว้ ยิงไม่เข้า ต้องวางหัวใจน้ำแข็งครบ 3 ดวงก่อน", "warn")
 		return
 	var before := hp
 	super.take_hit(amount, from)

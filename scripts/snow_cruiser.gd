@@ -1208,7 +1208,7 @@ func _autopilot() -> Vector3:
 	var p := global_position
 	if GameState.player_mode == GameState.PlayerMode.ON_FOOT_OUTSIDE or GameState.fuel <= 0.05 or (SharedWorld.I and SharedWorld.I.friends().any(func(f): return not f.aboard)):
 		return Vector3(0, 0, 1) # wait for whoever got off
-	if p.z <= auto_stop_z + maxf(1.0, speed * speed / 26.0):
+	if p.z <= maxf(auto_stop_z, world_ref.gate_shut + 40.0) + maxf(1.0, speed * speed / 26.0):
 		if speed < 0.4:
 			var who := auto_driver
 			stop_autopilot()
@@ -1320,6 +1320,11 @@ func _update_driving(delta: float) -> void:
 			velocity_fwd *= -0.25
 		else:
 			next_pos.z = clampf(next_pos.z, GameState.DESTINATION_Z - 35.0, 50.0)
+			if next_pos.z < world_ref.gate_shut + 11.0 and next_pos.z < global_position.z:
+				next_pos.z = maxf(global_position.z, world_ref.gate_shut + 11.0) if global_position.z < world_ref.gate_shut + 14.0 else next_pos.z
+				if velocity_fwd > 1.0:
+					velocity_fwd *= 0.4
+					GameState.notify("ประตู Omega ปิดอยู่ ต้องวางหัวใจน้ำแข็งครบ 3 ดวง และล้มราชา", "warn")
 			if world_ref.vehicle_blocked(next_pos) and not world_ref.vehicle_blocked(global_position):
 				if absf(velocity_fwd) > 4.0:
 					GameState.apply_damage(4.0, 1.0, 1.0, "รถชนอาคาร! ถอยแล้วอ้อมไป")

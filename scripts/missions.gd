@@ -9,9 +9,9 @@ const SITES := { # z along the road, distance from its middle
 	"plane": [-820.0, -44.0], "mast": [-1010.0, -42.0], "herd": [-1290.0, -52.0],
 	"satellite": [-1405.0, 44.0], "den": [-1760.0, 40.0], "ice": [-910.0, 13.0],
 	"nest": [-765.0, 42.0], "choir": [-1130.0, 46.0], "convoy": [-1355.0, -44.0], "uplink": [-1625.0, 42.0], "ship": [-2148.0, 50.0],
-	"leviathan": [-1845.0, 27.0], "throne": [-2270.0, -36.0],
+	"leviathan": [-1845.0, 27.0], "throne": [-2270.0, -36.0], "grove": [-1262.0, 50.0],
 }
-const ALWAYS := ["uplink", "leviathan"] # these two are never left out
+const ALWAYS := ["uplink", "leviathan", "grove"] # these are never left out
 const HOLD := 85.0                      # seconds the relay station has to be held
 const HQ_NAME := "ศูนย์ Alpha (วิทยุ)"
 
@@ -20,6 +20,11 @@ var cruiser: SnowCruiser
 var player: PlayerController
 var wildlife: Wildlife
 var crew: CrewManager
+var main: Node
+var depths: Depths
+var draw: int = 0                      # decides the jobs, the combination and the song of this expedition
+var next_draw: int = 0                 # the same again, for a saved journey
+var _save_in: float = 30.0
 
 var main_step: int = 0
 var code: String = ""                  # safe combination, written in the K-7 log
@@ -61,9 +66,18 @@ func build() -> void:
 	_build_drill(_spots["ice"])
 	_build_story_props()
 	_build_far_sites()
+	depths = Depths.new()
+	depths.name = "Depths"
+	depths.world = world
+	depths.player = player
+	depths.wildlife = wildlife
+	depths.cruiser = cruiser
+	depths.missions = self
+	add_child(depths)
+	depths.build()
 
 func _build_far_sites() -> void:
-	for id in ["nest", "choir", "convoy", "uplink", "ship", "leviathan", "throne"]:
+	for id in ["nest", "choir", "convoy", "uplink", "ship", "leviathan", "throne", "grove"]:
 		var n := _site(_spots[id], {"nest": 180.0, "convoy": 6.0}.get(id, 0.0))
 		match id:
 			"nest": _parts[id] = FarSites.nest(world, n)
@@ -77,6 +91,7 @@ func _build_far_sites() -> void:
 				world.wall_boxes.append(AABB(c + Vector3(-4.6, -3.0, -18.0), Vector3(9.2, 10.0, 37.0)))
 				_spots[id] = c + Vector3(-7.0, 0, 2.0)
 			"leviathan": FarSites.buoy(world, n)
+			"grove": _parts[id] = FarSites.grove(world, n)
 			"throne": FarSites.throne(world, n)
 		_heart = n.get_node("Heart") if id == "choir" else _heart
 		var skip: Array = [n.get_node("Heart")] if id == "choir" else []
@@ -249,9 +264,13 @@ func reset() -> void:
 	GameState.objective = ""
 	# Friends in the same room get the same jobs and the same combination.
 	var rng := RandomNumberGenerator.new()
-	rng.randomize()
+	draw = next_draw if next_draw != 0 else randi() % 1000000 + 1
+	next_draw = 0
+	rng.seed = draw
 	if NetworkManager.is_multiplayer:
 		rng.seed = hash(NetworkManager.room_code)
+	depths.reset(rng)
+	_save_in = 30.0
 	code = "%d%d%d%d" % [rng.randi() % 10, rng.randi() % 10, rng.randi() % 10, rng.randi() % 10]
 	_log_node.visible = true
 	for k in _props:
@@ -272,6 +291,7 @@ func reset() -> void:
 		{"id": "uplink", "title": "รักษาสถานีส่งสัญญาณ", "text": "เปิดเครื่องส่ง แล้วป้องกันให้ครบเวลา พวกมันจะบุกมาเป็นระลอก จอดรถใกล้ ๆ แล้วให้คนในรถยิงปืนคุ้มกัน", "reward": "กระสุนปืนรถ ยา 2 คะแนนสูงมาก", "call": "ต้องส่งข้อมูลการกลายพันธุ์ออกไปให้ได้! เปิดสถานีทางขวาแล้วรักษาไว้จนส่งเสร็จ สัญญาณจะเรียกพวกมันมาหมด เตรียมปืนรถให้พร้อม", "danger": 5},
 		{"id": "ship", "title": "เรือผีกลางน้ำแข็ง", "text": "ตัดช่องที่ข้างเรือเพื่อเข้าห้องเก็บของ อยู่ใกล้ ๆ จนเสร็จ ระวังเจ้าของเรือคนใหม่", "reward": "เครื่องยิงระเบิด น้ำมัน 80 ลิตร", "call": "เห็นเรือตัดน้ำแข็งทางขวาไหม ทะเลอยู่ห่างไปสามร้อยกิโล มันมาอยู่ตรงนี้ได้ยังไง... ในเรือน่าจะมีอาวุธ", "danger": 5},
 		{"id": "leviathan", "title": "อสูรใต้ทะเลสาบ", "text": "เปิดทุ่นเสียงกลางทะเลสาบแสงเหนือเพื่อเรียก Glacier Leviathan ขึ้นมา แล้วช่วยกันล้มมัน ใช้ปืนใหญ่ประจำรถ กลางคืนและตอนพายุมันจะขึ้นมาเอง", "reward": "ไรเฟิลหนัก .50 น้ำมัน 100 ลิตร อะไหล่ 6 คะแนนสูงสุด", "call": "โซนาร์จับเงาขนาดยักษ์ใต้ทะเลสาบแสงเหนือ! ถ้าข้ามตอนกลางวันเงียบ ๆ มันอาจไม่ตื่น แต่ถ้ากล้าพอ มีทุ่นเสียงอยู่กลางทะเลสาบ", "danger": 5},
+		{"id": "grove", "title": "ป่าโคมวิญญาณ", "text": "เก็บดวงไฟวิญญาณ 6 ดวงในป่าต้นไม้ดำ รูปปั้นในป่าจะขยับเข้ามาเมื่อไม่มีใครมอง อย่าหันหลังให้พวกมัน", "reward": "กระสุน .50 ยา 2 คะแนนสูง", "call": "ทางขวามีป่า... ทั้งที่ทวีปนี้ไม่มีต้นไม้มาสามสิบล้านปีแล้ว ในป่ามีดวงไฟลอยอยู่ แล้วก็มีคนยืนนิ่ง ๆ หลายคน... เดี๋ยวนะ นั่นใช่คนหรือเปล่า", "danger": 4},
 	])
 	for i in range(4): # some are left out each time
 		var k := rng.randi() % pool.size()
@@ -298,6 +318,10 @@ func _process(delta: float) -> void:
 	if GameState.phase != GameState.Phase.PLAYING:
 		return
 	_run_side(delta)
+	_save_in -= delta
+	if _save_in <= 0.0:
+		_save_in = 30.0
+		SaveGame.write(main)
 	_tick -= delta
 	if _tick > 0.0:
 		return
@@ -330,26 +354,38 @@ func _main_line() -> void:
 				_next_step("ถึงสถานี Bravo", 150, "ข้างหน้าทางขวาคือศูนย์วิจัย K-7 ชั้นใต้ดินมีบันทึกของ ดร.วรวุฒิ เราต้องรู้ให้ได้ว่าเขาทดลองอะไร")
 		2:
 			if has_log:
-				_next_step("บันทึกลับของ K-7", 400, "ในบันทึกบอกว่ามีเซรุ่มแก้การกลายพันธุ์อยู่ในตู้นิรภัยที่ศูนย์วิจัย ZERO รหัสคือ " + " ".join(code.split("")))
+				_next_step("บันทึกลับของ K-7", 400, "ในบันทึกบอกว่าประตู Omega ถูกผนึกไว้ ต้องใช้หัวใจน้ำแข็ง 3 ดวงจากใต้ภูเขา ดวงแรกอยู่ในถ้ำคริสตัลทางขวา ส่วนเซรุ่มอยู่ในตู้นิรภัยที่ ZERO รหัส " + " ".join(code.split("")))
 			elif z < -1000.0:
-				_next_step("", 0, "ข้าม K-7 มาแล้วสินะ ไม่เป็นไร ที่ศูนย์วิจัย ZERO มีตู้นิรภัยเก็บเซรุ่มอยู่ แต่ไม่มีรหัสต้องเดาเอา")
+				_next_step("", 0, "ข้าม K-7 มาแล้วสินะ ไม่เป็นไร แต่มีข่าวร้าย ประตู Omega ถูกผนึก ต้องใช้หัวใจน้ำแข็ง 3 ดวง ดวงแรกอยู่ในถ้ำคริสตัลทางขวามือ")
 		3:
-			if has_serum:
-				_next_step("เซรุ่มจากศูนย์วิจัย ZERO", 700, "เยี่ยมมาก! เซรุ่มหลอดนี้ช่วยได้ทั้งทวีป พาทุกคนไปให้ถึง Omega")
-			elif z < -2150.0:
-				_next_step("", 0, "ไม่ได้เซรุ่มมาก็ยังไม่สาย ขอแค่ทุกคนไปถึง Omega อย่างปลอดภัย")
+			if depths.has("c_heart"):
+				_next_step("", 0, "หัวใจดวงแรกอยู่กับคุณแล้ว ดวงที่สองอยู่ในนครใต้ภูเขาทางซ้าย เลยเสาวิทยุและป่าไป คนที่นั่นทิ้งเมืองไว้พร้อมกับรูปปั้นของตัวเอง")
 		4:
+			if depths.has("b_heart"):
+				_next_step("", 0, "ได้ดวงที่สองแล้ว! ก่อนถึงดวงสุดท้าย แวะศูนย์วิจัย ZERO เอาเซรุ่มในตู้นิรภัย" + (" รหัสคือ " + " ".join(code.split("")) if has_log else ""))
+		5:
+			if has_serum:
+				_next_step("เซรุ่มจากศูนย์วิจัย ZERO", 700, "เยี่ยมมาก! เซรุ่มหลอดนี้ช่วยได้ทั้งทวีป เหลือหัวใจดวงสุดท้าย อยู่ในรังราชินีทางซ้ายก่อนถึง Omega")
+			elif z < -2150.0 or depths.has("h_heart"):
+				_next_step("", 0, "ไม่ได้เซรุ่มมาก็ยังไม่สาย ที่เหลือคือหัวใจดวงสุดท้าย ในรังราชินีทางซ้าย")
+		6:
+			if depths.has("h_heart"):
+				_next_step("", 0, "ครบสามดวงแล้ว!! เอาไปวางที่แท่นหน้าประตู Omega พักผ่อน เติมกระสุนปืนรถให้เต็มก่อนนะ เพราะราชาจะตื่น")
+		7:
+			if depths.gate_ready():
+				_next_step("ปลุกประตู Omega", 400, "")
+		8:
 			if _king_dead:
-				_next_step("โค่น The White King", 1500, "ราชาล้มแล้ว... พายุสงบทั้งทวีป! ไม่มีใครเคยทำได้มาก่อน ไป Omega กันเถอะ")
-			elif z < GameState.DESTINATION_Z + 45.0:
-				main_step = 5
+				_next_step("โค่น The White King", 2000, "ราชาล้มแล้ว... พายุสงบทั้งทวีป! ไม่มีใครเคยทำได้มาก่อน")
+				if depths._mine_to_say():
+					depths.raise("g_open")
 	if z < -2040.0 and _once("king"):
-		radio("ระวัง! พายุข้างหน้าไม่ใช่พายุธรรมดา มีบางอย่างนั่งอยู่กลางวงน้ำแข็งทางซ้ายก่อนถึง Omega มันคือราชาของพวกมัน The White King!")
-		if not wildlife.following():
+		radio("ระวัง! พายุข้างหน้าไม่ใช่พายุธรรมดา มีบางอย่างหลับอยู่กลางวงน้ำแข็งทางซ้ายก่อนถึง Omega มันคือราชาของพวกมัน The White King! มันจะตื่นเมื่อหัวใจครบสามดวง")
+		if not wildlife.following() and not _king_dead:
 			_king = wildlife.add("white_king", _spots["throne"], PI * 0.5)
 			if _king:
 				_king.keep = true
-				(_king as Horror).asleep = true
+				(_king as Horror).asleep = not depths.gate_ready()
 	if not _king_dead:
 		for c in wildlife.pool:
 			if c.kind == "white_king" and c.visible and c.state == "dead":
@@ -385,6 +421,10 @@ func _open_and_close() -> void:
 func _let_go(m: Dictionary) -> void:
 	if m["id"] == "choir":
 		world.king_storm = 0.0
+	if m["id"] == "grove":
+		for c in wildlife.pool:
+			if c.kind == "watcher" and c.visible and c.home == null and not c.remote:
+				c.despawn()
 	if m["id"] == "leviathan":
 		for c in wildlife.pool:
 			if c.kind == "leviathan" and not c.remote and c.alive:
@@ -400,8 +440,29 @@ func _make_room(kind: String) -> void:
 		if c.kind == kind and c.visible and not c.keep and c.home == null and c.home_station.is_empty() and c.global_position.distance_to(player.global_position) > 60.0:
 			c.despawn()
 
+## Figures among the trees of the grove.
+func _grove_walkers(n: int) -> void:
+	if wildlife.following():
+		NetworkManager.tell({"e": "grove", "n": n})
+		return
+	for i in range(n):
+		for t in range(8):
+			var a := randf() * TAU
+			var p: Vector3 = _spots["grove"] + Vector3(cos(a), 0, sin(a)) * randf_range(8.0, 15.0)
+			p.y = world.get_terrain_height(p.x, p.z)
+			if p.distance_to(player.global_position) < 7.0:
+				continue
+			var c := wildlife.add("watcher", p, randf() * TAU) as Dweller
+			if c:
+				c.keep = true
+				c.grove = _spots["grove"]
+			break
+
 func _prepare(m: Dictionary) -> void:
 	match m["id"]:
+		"grove":
+			if not wildlife.following():
+				_grove_walkers(1)
 		"herd":
 			if wildlife.following():
 				return
@@ -455,6 +516,8 @@ func _choose_tracker() -> void:
 
 func main_goal() -> Dictionary:
 	var g := {"title": "", "pos": Vector3.ZERO, "text": "", "part": -1.0}
+	if depths.fleeing() != "":
+		return depths.goal(depths.fleeing())
 	match main_step:
 		0:
 			var gs := GameState
@@ -470,13 +533,24 @@ func main_goal() -> Dictionary:
 			g["title"] = "หาบันทึกลับใน K-7"
 			g["text"] = "บันทึกปกแดงอยู่บนโต๊ะในห้องตัวอย่างทดลอง ชั้นใต้ดิน มีตู้กระจกเรืองแสงสีเขียว"
 			g["pos"] = _log_node.global_position if world.ruins[0].covers(player.global_position) else world.ruins[0].global_position + world.ruins[0].gate_out
-		3:
+		3, 4, 6:
+			var id: String = {3: "crystal", 4: "city", 6: "hive"}[main_step]
+			g = depths.goal(id)
+		5:
 			g["title"] = "เปิดตู้นิรภัยใน ZERO" + (" รหัส " + code if has_log else "")
 			g["text"] = "ตู้นิรภัยอยู่ในห้องเครื่องปั่นไฟ ชั้นใต้ดินของศูนย์วิจัย ZERO" + (" รหัสคือ " + code if has_log else " ไม่มีรหัส ต้องเดา ถ้าผิดสัญญาณจะดัง")
 			g["pos"] = _safe_node.global_position if world.ruins[1].covers(player.global_position) else world.ruins[1].global_position + world.ruins[1].gate_out
-		4:
+		7:
+			g["title"] = "วางหัวใจน้ำแข็งหน้าประตู Omega"
+			g["text"] = "แท่นหินสามแท่นอยู่หน้าประตูยักษ์ วางหัวใจทีละดวง ทุกดวงจะเรียกพวกมันมา จอดรถใกล้ ๆ ให้คนยิงปืนรถคุ้มกัน เมื่อครบสามดวง ราชาจะตื่น"
+			g["pos"] = Vector3(world.get_corridor_center_x(Depths.GATE), 0, Depths.GATE + 16.0)
+			for i in range(3):
+				if not depths.has("g_%d" % i):
+					g["pos"] = depths._plinths[i].global_position
+					break
+		8:
 			g["title"] = "โค่น The White King"
-			g["text"] = "ราชาอสูรนั่งอยู่กลางวงน้ำแข็งทางซ้ายก่อนถึง Omega ใช้ปืนใหญ่ประจำรถยิงจากไกล ๆ หลบวงแสงสีฟ้าบนพื้นเพราะหนามน้ำแข็งจะผุดขึ้นมา หรือจะเสี่ยงขับฝ่าไปเลยก็ได้"
+			g["text"] = "ราชาอสูรตื่นแล้ว ใช้ปืนใหญ่ประจำรถยิงจากไกล ๆ หลบวงแสงสีฟ้าบนพื้นเพราะหนามน้ำแข็งจะผุดขึ้นมา ล้มมันแล้วประตู Omega จะเปิด"
 			g["pos"] = _king.global_position if is_instance_valid(_king) and _king.visible else _spots["throne"]
 		_:
 			g["title"] = "พาทุกคนไปให้ถึง Omega"
@@ -707,6 +781,11 @@ func part_done(id: String, i: int, by_friend: bool = false) -> void:
 			AudioManager.play_at("wraith_wail", n.global_position, 0.0, 90.0)
 			if not by_friend and count in [1, 3]:
 				_attack(["wraith"], m["pos"], 26.0)
+		"grove":
+			n.visible = false
+			AudioManager.play_at("crystal0", n.global_position, 2.0, 60.0, 1.0 + count * 0.12)
+			if not by_friend and count in [1, 2, 4]:
+				_grove_walkers(1)
 		"convoy":
 			n.visible = false
 			AudioManager.play_sfx("scavenge")
@@ -847,6 +926,11 @@ func _reward(m: Dictionary) -> void:
 		"convoy":
 			gs.spare_parts += 4
 			radio("ได้กระสุนมาครบ! ในบันทึกรถคันแรกเขียนไว้แค่คำเดียวว่า 'มันอยู่ข้างใต้'")
+		"grove":
+			gs.medkits += 2
+			gs.locker_ammo["50"] = int(gs.locker_ammo.get("50", 0)) + 15
+			_let_go(m)
+			radio("ดวงไฟพวกนั้น... เครื่องวัดบอกว่ามันมีชีพจร พาพวกเขาไป Omega ด้วยกันเถอะ พวกเขารอมานานแล้ว")
 		"uplink":
 			gs.medkits += 2
 			gs.add_rounds("mg", 300)
@@ -877,6 +961,10 @@ func _reward(m: Dictionary) -> void:
 # ------------------------------------------------------------------ what the player can press
 func prompt(p: Vector3) -> Dictionary:
 	var best := {}
+	var deep := depths.prompt(p)
+	if not deep.is_empty():
+		deep["kind"] = "mission"
+		return deep
 	if main_step == 2 and _log_node.visible and p.distance_to(_log_node.global_position) < 2.3:
 		return {"kind": "mission", "do": "log", "prompt": "[E] อ่านบันทึกลับ", "sub": "ปกแดงเปื้อนเลือด เขียนว่า ห้ามเปิดเผย", "d": 0.3}
 	if not has_serum and p.distance_to(_safe_node.global_position + Vector3(-0.8, 0.8, 0)) < 2.2:
@@ -902,19 +990,22 @@ func prompt(p: Vector3) -> Dictionary:
 				var b: Vector3 = _spots["leviathan"]
 				var far := Vector2(b.x - p.x, b.z - p.z).length()
 				if far < 3.0 and m["state"] == "open": best = {"do": "leviathan", "prompt": "[E] เปิดทุ่นเสียงเรียกอสูร", "sub": "เตรียมปืนใหญ่ประจำรถให้พร้อมก่อน!", "d": far}
-			"nest", "choir", "convoy":
+			"nest", "choir", "convoy", "grove":
 				for i in range(_parts[m["id"]].size()):
 					if _done_parts.get(m["id"], {}).has(i):
 						continue
 					var at: Vector3 = (_parts[m["id"]][i] as Node3D).global_position
 					var near := Vector2(at.x - p.x, at.z - p.z).length()
 					if near < 2.4 and (best.is_empty() or near < float(best["d"])):
-						best = {"do": "part:%s:%d" % [m["id"], i], "prompt": {"nest": "[E] ทุบไข่ให้แตก", "choir": "[E] ดับแสงเสาหิน", "convoy": "[E] เก็บลังกระสุนปืนรถ"}[m["id"]], "sub": "%s %d/%d" % [m["title"], _done_parts.get(m["id"], {}).size(), _parts[m["id"]].size()], "d": near}
+						best = {"do": "part:%s:%d" % [m["id"], i], "prompt": {"nest": "[E] ทุบไข่ให้แตก", "choir": "[E] ดับแสงเสาหิน", "convoy": "[E] เก็บลังกระสุนปืนรถ", "grove": "[E] เก็บดวงไฟวิญญาณ"}[m["id"]], "sub": "%s %d/%d" % [m["title"], _done_parts.get(m["id"], {}).size(), _parts[m["id"]].size()], "d": near}
 	if not best.is_empty():
 		best["kind"] = "mission"
 	return best
 
 func use(what: String) -> void:
+	if what.begins_with("deep:"):
+		depths.use(what)
+		return
 	if what.begins_with("part:"):
 		part_done(what.get_slice(":", 1), int(what.get_slice(":", 2)))
 		return
@@ -1012,9 +1103,60 @@ func open_list() -> void:
 	lines.append("สำเร็จแล้ว %d ภารกิจ • %d คะแนน" % [finished.size(), score])
 	GameState.panel_requested.emit("ภารกิจ", "\n".join(lines), [["กลับไปเล่น", func(): pass]])
 
+# ------------------------------------------------------------------ how far the story has come
+func save_soon() -> void:
+	_save_in = minf(_save_in, 1.5)
+
+func win_deep(title: String, points: int, id: String) -> void:
+	_win(title, points, {"crystal": "ยา 2 กระสุนครบทุกชนิด", "city": "กระสุนปืนรถ น้ำมัน 40 ลิตร", "hive": "กระสุนปืนรถจำนวนมาก ยา 3"}[id])
+	var gs := GameState
+	match id: # every game counts this for itself, like the points
+		"crystal":
+			gs.medkits += 2
+			for a in Weapons.AMMO:
+				gs.locker_ammo[a] = int(gs.locker_ammo.get(a, 0)) + int(Weapons.AMMO[a]["box"])
+		"city":
+			gs.store_supply("fuel", 40.0)
+			gs.rounds["mg"] = int(gs.rounds["mg"]) + 200
+			gs.rounds["shell"] = int(gs.rounds["shell"]) + 8
+		"hive":
+			gs.medkits += 3
+			gs.rounds["mg"] = int(gs.rounds["mg"]) + 400
+			gs.rounds["shell"] = int(gs.rounds["shell"]) + 20
+	crew.on_mission_done({"id": "deep", "title": title})
+
+func snapshot() -> Dictionary:
+	var jobs := {}
+	for m in side:
+		if m["state"] in ["done", "missed"]:
+			jobs[m["id"]] = m["state"]
+	return {"draw": draw, "step": main_step, "log": has_log, "serum": has_serum, "score": score, "won": finished, "jobs": jobs, "flags": depths.flags.keys(), "king": _king_dead, "told": _story.keys()}
+
+func restore(d: Dictionary, from_friends: bool) -> void:
+	has_log = has_log or bool(d.get("log", false))
+	_log_node.visible = not has_log
+	has_serum = has_serum or bool(d.get("serum", false))
+	_king_dead = _king_dead or bool(d.get("king", false))
+	score = maxi(score, int(d.get("score", 0)))
+	if (d.get("won", []) as Array).size() > finished.size():
+		finished.assign(d["won"])
+	for k in d.get("told", []):
+		if k != "king" or _king_dead: # he has to be put on his throne again
+			_story[k] = true
+	var jobs: Dictionary = d.get("jobs", {})
+	for m in side:
+		if jobs.has(m["id"]) and m["state"] != "done":
+			m["state"] = jobs[m["id"]]
+			if _props.has(m["id"]) and m["state"] == "done":
+				_props[m["id"]].visible = false
+	main_step = maxi(main_step, int(d.get("step", 0)))
+	depths.restore(d.get("flags", []))
+	if from_friends:
+		world._sync_radar_static_data()
+
 func summary() -> String:
 	var rank := "นักเดินทาง"
-	for r in [[600, "นักสำรวจ"], [1300, "ผู้กล้าแห่งน้ำแข็ง"], [2200, "ตำนานขั้วโลก"], [4200, "ผู้พิชิตราชาน้ำแข็ง"]]:
+	for r in [[900, "นักสำรวจ"], [2500, "ผู้กล้าแห่งน้ำแข็ง"], [5000, "ตำนานขั้วโลก"], [7500, "ผู้พิชิตราชาน้ำแข็ง"]]:
 		if score >= r[0]:
 			rank = r[1]
 	var ending := ""

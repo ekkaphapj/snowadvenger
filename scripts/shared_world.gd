@@ -26,6 +26,7 @@ var _send_in: float = 0.0
 var _quiet: float = 0.0
 var _shot_at: int = 0
 var _company: int = 0
+var _story_in: float = 0.0
 
 func _ready() -> void:
 	I = self
@@ -75,6 +76,11 @@ func _process(delta: float) -> void:
 		_company = nm.remote_players.size()
 		if nm.lead() == nm.player_id:
 			nm.tell({"e": "rounds", "all": GameState.rounds})
+			_story_in = 1.5
+	if _story_in > 0.0:
+		_story_in -= EVERY
+		if _story_in <= 0.0:
+			nm.tell({"e": "story", "s": Missions.I.snapshot()})
 	var d := {}
 	if nm.lead() == nm.player_id and not follow:
 		var rows := wildlife.rows()
@@ -181,7 +187,20 @@ func _event(from: String, d: Dictionary) -> void:
 			if not following:
 				Missions.I.attack(d["k"], Vector3(d["p"][0], d["p"][1], d["p"][2]), float(d["f"]), friend(from))
 		"spikes":
-			Combat.I.raise_spikes(d["p"].map(func(q): return Vector3(q[0], 0, q[1])), false)
+			Combat.I.raise_spikes(d["p"].map(func(q): return Vector3(q[0], q[2] if q.size() > 2 else 0.0, q[1])), false, int(d.get("d", 0)) == 1)
+		"web":
+			Combat.I.web(Vector3(d["m"][0], d["m"][1], d["m"][2]), Vector3(d["p"][0], d["p"][1], d["p"][2]), false)
+		"noise":
+			if not following:
+				wildlife.noise(Vector3(d["p"][0], d["p"][1], d["p"][2]), float(d["r"]))
+		"grove":
+			if not following:
+				Missions.I._grove_walkers(int(d["n"]))
+		"deep":
+			Depths.I.news(d)
+		"story": # somebody who has been here longer says how far the story has come
+			if nm.rank(from) < nm.rank(nm.player_id):
+				Missions.I.restore(d["s"], true)
 		"rounds":
 			if d.has("all"):
 				if nm.rank(from) < nm.rank(nm.player_id):
