@@ -356,7 +356,7 @@ func _build_title_screen() -> void:
 		NetworkManager.auth_logout()
 	)
 	user_row.add_child(_lbl_user_welcome)
-	_btn_look = _make_button("แต่งตัวละคร", Color(0.60, 0.36, 0.08), 18 if touch else 14)
+	_btn_look = _make_button("เปลี่ยนตัวละคร", Color(0.60, 0.36, 0.08), 18 if touch else 14)
 	_btn_look.pressed.connect(func():
 		AudioManager.play_sfx("click")
 		look_editor.open()
@@ -772,9 +772,6 @@ func _build_hud() -> void:
 	_mobile_controls.name = "MobileControls"
 	_mobile_controls.prompt_banner = _interact_banner
 	add_child(_mobile_controls)
-	look_editor = LookEditor.new()
-	look_editor.host = self
-	add_child(look_editor)
 	crew_ui = CrewUI.new()
 	crew_ui.host = self
 	add_child(crew_ui)
@@ -784,6 +781,9 @@ func _build_hud() -> void:
 	gun_view = GunView.new()
 	gun_view.host = self
 	add_child(gun_view)
+	look_editor = LookEditor.new()
+	look_editor.host = self
+	add_child(look_editor) # last: nothing is drawn over it
 	GameState.gun_wanted.connect(func(): gun_view.open(crew_ui.crew.cruiser.turret, false))
 	GameState.desk_lost.connect(func(): control_panel.close())
 	GameState.control_requested.connect(func():
@@ -849,6 +849,7 @@ func open_menu() -> void:
 			open_menu()
 	var view := "ในตัวละคร" if GameState.camera_view == GameState.CameraView.FIRST_PERSON else "จากด้านหลัง"
 	GameState.panel_requested.emit("เมนู", "", [
+		["เปลี่ยนตัวละคร: หน้าตา เพศ สีชุด", look_editor.open],
 		["เริ่มเกมใหม่", _ask_new_game],
 		["ออกจากเกม", _ask_exit],
 		["มุมมอง: " + view, again.call(GameState.toggle_camera_view)],

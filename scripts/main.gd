@@ -540,6 +540,10 @@ func _on_player_moved(p: Dictionary) -> void:
 	if av == null or bool(av["in_cruiser"]) != (int(p.get("mode", 1)) != GameState.PlayerMode.ON_FOOT_OUTSIDE):
 		_on_coop_state_synced({}, []) # somebody new, or stepping in or out
 		return
+	var worn := str(p.get("anim", "")).get_slice("|", 1) if "|" in str(p.get("anim", "")) else ""
+	if worn != "" and worn != av["look"]:
+		_on_coop_state_synced({}, []) # changed face or suit in the middle of the game: seen at once
+		return
 	_feed(av, p)
 
 func _process(delta: float) -> void:

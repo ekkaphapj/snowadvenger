@@ -16,6 +16,8 @@ var _boxes: BoxContainer
 var _panel: PanelContainer
 var _turn: float = 0.35
 var _dragging := false
+var _cancel: Button
+var _playing := false # opened from the menu in the middle of a game
 var _close: float = 0.0 # 0 = whole figure, 1 = the face
 
 func _ready() -> void:
@@ -26,22 +28,49 @@ func _ready() -> void:
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(shade)
 	resized.connect(_arrange)
+	GameState.phase_changed.connect(func(_p): # the expedition ended, or everybody starts over
+		if visible and _playing: _leave())
 
 func open() -> void:
 	if _view == null:
 		_build()
 	_look = NetworkManager.look.duplicate()
+	_cancel.visible = NetworkManager.look_chosen
+	_playing = GameState.phase == GameState.Phase.PLAYING
+	if _playing: # the walking and shooting keys rest meanwhile
+		GameState.ui_modal = true
+		GameState.fire_held = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	visible = true
+	_close = 0.0
 	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_arrange()
 	_refresh()
 
 func _finish(keep: bool) -> void:
 	AudioManager.play_sfx("victory" if keep else "click", -10.0)
-	if keep or not NetworkManager.look_chosen:
+	var changed := _look != NetworkManager.look
+	if (keep and changed) or not NetworkManager.look_chosen:
 		NetworkManager.set_look(_look)
+	if keep and changed and _playing:
+		GameState.notify("เปลี่ยนตัวละครแล้ว" + (" เพื่อนในห้องเห็นเหมือนกัน" if NetworkManager.is_multiplayer else ""), "good")
+	_leave()
+
+func _leave() -> void:
 	visible = false
+	_dragging = false
 	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if not _playing:
+		return
+	_playing = false
+	GameState.ui_modal = false
+	if not GameState.mobile_controls_enabled and GameState.phase == GameState.Phase.PLAYING and GameState.player_mode != GameState.PlayerMode.DRIVING:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _input(event: InputEvent) -> void:
+	if visible and event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_TAB]:
+		_finish(false)
+		get_viewport().set_input_as_handled()
 
 func _build() -> void:
 	_view = SubViewport.new()
@@ -112,10 +141,14 @@ func _build() -> void:
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 8)
 	vb.add_child(bottom)
+	_cancel = host._make_button("ยกเลิก", Color(0.30, 0.34, 0.40), 19)
+	_cancel.custom_minimum_size = Vector2(100, 60)
+	_cancel.pressed.connect(_finish.bind(false))
+	bottom.add_child(_cancel)
 	var dice := host._make_button("สุ่ม", Color(0.34, 0.26, 0.50), 19)
-	dice.custom_minimum_size = Vector2(110, 60)
+	dice.custom_minimum_size = Vector2(84, 60)
 	dice.pressed.connect(func():
-		_look = {"g": ["m", "f"].pick_random(), "face": randi() % Looks.FACES, "hair": randi() % 6, "hc": randi() % 4, "suit": randi() % Looks.SUIT_COLORS.size()}
+		_look = {"g": ["m", "f"].pick_random(), "face": randi() % Looks.FACES, "hair": randi() % 6, "hc": randi() % Looks.HAIR_COLORS.size(), "suit": randi() % Looks.SUIT_COLORS.size()}
 		_changed(0.0))
 	bottom.add_child(dice)
 	var ok := host._make_button("ใช้ตัวละครนี้", Color(0.14, 0.56, 0.38), 22)
